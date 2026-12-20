@@ -1,0 +1,570 @@
+// --render-ui <dir>: draws every onboarding step (with its variants), every settings pane,
+// every HUD state and the Command panel to PNGs, in light and dark appearance, using fake
+// data. Touches no real dependency and needs no permission; settings go to a throwaway
+// UserDefaults suite that is deleted afterwards.
+//
+// NSVisualEffectView can't be captured offscreen, so the HUD and Command panel are drawn
+// with their solid (Reduce Transparency) background, over a neutral backdrop.
+
+import AppKit
+import SaysoShared
+
+enum UIRenderer {
+    /// Renders everything into `dir`; returns how many PNGs were written.
+    static func renderAll(to dir: URL) -> Int {
+        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+        // One fixed throwaway suite, emptied before and after (a per-run name would leave a
+        // new plist in ~/Library/Preferences every time).
+        let suite = "com.sayso.mac.render-ui"
+        UserDefaults.standard.removePersistentDomain(forName: suite)
+        defer {
+            UserDefaults.standard.removePersistentDomain(forName: suite)
+            CFPreferencesAppSynchronize(suite as CFString)
+        }
+        var count = 0
+        for (name, appearanceName) in [("light", NSAppearance.Name.aqua), ("dark", NSAppearance.Name.darkAqua)] {
+            guard let appearance = NSAppearance(named: appearanceName) else { continue }
+            NSApp.appearance = appearance
+            count += renderOnboarding(dir, suffix: name, appearance: appearance, suite: suite)
+            count += renderSettings(dir, suffix: name, appearance: appearance, suite: suite)
+            count += renderHUD(dir, suffix: name, appearance: appearance)
+            count += renderCommandPanel(dir, suffix: name, appearance: appearance)
+        }
+        NSApp.appearance = nil
+        return count
+    }
+
+    // MARK: - Onboarding
+
+    private static func renderOnboarding(_ dir: URL, suffix: String, appearance: NSAppearance, suite: String) -> Int {
+        var n = 0
+        let variants: [(String, Int, (FakeModel) -> Void)] = [
+            ("onboarding-1-permissions", 0, { _ in }),
+            ("onboarding-1-permissions-all-allowed", 0, { m in m.fakePermissions.allGranted() }),
+            ("onboarding-2-voice-found", 1, { m in m.fillSpeechFound() }),
+            ("onboarding-2-voice-scanning", 1, { m in m.store.speechScan = .scanning }),
+            ("onboarding-2-voice-downloading", 1, { m in m.fillSpeechNothingDownloading() }),
+            ("onboarding-3-brain-found", 2, { m in m.fillBrainFound() }),
+            ("onboarding-3-brain-suggest-pulling", 2, { m in m.fillBrainSuggest(pulling: true) }),
+            ("onboarding-3-brain-suggest", 2, { m in m.fillBrainSuggest(pulling: false) }),
+            ("onboarding-3-brain-ollama-stopped", 2, { m in m.fillBrainStopped() }),
+            ("onboarding-3-brain-nothing", 2, { m in m.fillBrainNothing() }),
+            ("onboarding-4-try-it", 3, { m in m.fillSpeechFound(); m.fillBrainFound(); m.store.lastHeard = "open Safari" }),
+        ]
+        for (name, step, setup) in variants {
+            let model = FakeModel(suite: suite)
+            setup(model)
+            let wc = OnboardingWindowController(model: model)
+            guard let window = wc.window else { continue }
+            window.appearance = appearance
+            wc.go(to: step)
+            if snapshot(window: window, to: dir.appendingPathComponent("\(name)-\(suffix).png")) { n += 1 }
+            window.close()
+        }
+        return n
+    }
+
+    // MARK: - Settings
+
+    private static func renderSettings(_ dir: URL, suffix: String, appearance: NSAppearance, suite: String) -> Int {
+        var n = 0
+        let model = FakeModel(suite: suite)
+        model.fillSpeechFound()
+        model.fillBrainFound()
+        model.fakePermissions.states[.screenRecording] = .notDetermined
+        model.store.hotKeyProblems = []
+        model.store.hotKeyNotes = []
+        // The light pass leaves the "moved" shortcut in the shared render suite; start each
+        // appearance from the default ⌃⌥Space so the problem shot matches its text.
+        model.settings.hotKeyCode = 49
+        model.settings.hotKeyModifiers = 0x0800 | 0x1000
+        let wc = SettingsWindowController(model: model)
+        guard let window = wc.window else { return 0 }
+        window.appearance = appearance
+        for pane in SettingsPane.allCases {
+            wc.select(pane)
+            // The tab view controller resizes the window to the pane; do it directly offscreen.
+            let h = SettingsPaneViewController.height(for: pane)
+            let frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: SettingsWindowController.paneWidth, height: h))
+            window.setFrame(frame, display: false)
+            if snapshot(window: window, to: dir.appendingPathComponent("settings-\(pane.rawValue)-\(suffix).png")) { n += 1 }
+        }
+        // General with a talk-key problem showing.
+        model.store.hotKeyProblems = [ProblemText.hotKeyTaken("⌃⌥Space")]
+        wc.select(.general)
+        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-problem-\(suffix).png")) { n += 1 }
+        // General after Sayso moved the talk shortcut off ⌃⌥Space (input sources).
+        model.store.hotKeyProblems = []
+        model.store.hotKeyNotes = ["macOS uses ⌃⌥Space to switch keyboard input sources on this Mac, so Sayso uses ⌃⇧Space instead."]
+        model.settings.hotKeyModifiers = 0x1000 | 0x0200
+        wc.select(.voice); wc.select(.general)
+        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-moved-\(suffix).png")) { n += 1 }
+        // General with Only listen to my voice on: learned from 4 phrases, then while teaching.
+        model.store.hotKeyNotes = []
+        model.settings.handsFree = true
+        model.settings.voiceOnlyMine = true
+        model.settings.voicePrint = [Float](repeating: 0.044, count: 512)
+        model.settings.voicePrintCount = 4
+        model.settings.voicePrintDate = Date(timeIntervalSince1970: 1_797_724_800)
+        wc.select(.voice); wc.select(.general)
+        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-voice-\(suffix).png")) { n += 1 }
+        model.store.voiceTeaching = true
+        wc.select(.voice); wc.select(.general)
+        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-voice-teaching-\(suffix).png")) { n += 1 }
+        model.store.voiceTeaching = false
+        model.settings.voiceOnlyMine = false
+        model.settings.voicePrint = nil
+        model.settings.handsFree = false
+        // General with Speak replies out loud on (the Caramel-2 voice installed).
+        model.store.talkBackAvailable = true
+        model.settings.talkBack = true
+        wc.select(.voice); wc.select(.general)
+        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-replies-\(suffix).png")) { n += 1 }
+        model.store.talkBackAvailable = false
+
+        // Brain: a download that failed (long reason), then the moment after a download switched
+        // models, then Ollama stopped. Switching panes re-reads the store.
+        let brainFrame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: SettingsWindowController.paneWidth,
+                                                                 height: SettingsPaneViewController.height(for: .brain)))
+        let brainShots: [(String, () -> Void)] = [
+            ("settings-brain-failed", { model.fillBrainFound(); model.store.pull = FakeModel.failedPull }),
+            ("settings-brain-switched", { model.fillBrainSwitched() }),
+            ("settings-brain-ollama-stopped", { model.fillBrainStopped() }),
+        ]
+        for (name, setup) in brainShots {
+            setup()
+            wc.select(.general); wc.select(.brain)
+            window.setFrame(brainFrame, display: false)
+            if snapshot(window: window, to: dir.appendingPathComponent("\(name)-\(suffix).png")) { n += 1 }
+        }
+        // The end of the Brain pane: models already on this Mac, with each job's runs.
+        model.fillBrainFound()
+        wc.select(.general); wc.select(.brain)
+        window.setFrame(brainFrame, display: false)
+        window.contentView?.layoutSubtreeIfNeeded()
+        if let scroll = UIRenderer.firstScrollView(in: window.contentView), let doc = scroll.documentView {
+            doc.scroll(NSPoint(x: 0, y: doc.isFlipped ? doc.bounds.maxY : 0))
+            scroll.reflectScrolledClipView(scroll.contentView)
+        }
+        if snapshot(window: window, to: dir.appendingPathComponent("settings-brain-end-\(suffix).png")) { n += 1 }
+        window.close()
+        return n
+    }
+
+    static func firstScrollView(in view: NSView?) -> NSScrollView? {
+        guard let v = view else { return nil }
+        if let s = v as? NSScrollView { return s }
+        for sub in v.subviews { if let s = firstScrollView(in: sub) { return s } }
+        return nil
+    }
+
+    // MARK: - HUD
+
+    private static func renderHUD(_ dir: URL, suffix: String, appearance: NSAppearance) -> Int {
+        let states: [(String, HUDState)] = [
+            ("hud-1-listening", .listening(hint: "Let go of Right ⌥ to send")),
+            ("hud-2-transcribing", .transcribing(detail: nil)),
+            ("hud-3-acting", .acting(step: "Opening Safari", heard: "open safari and go to youtube.com")),
+            ("hud-4-confirming", .confirming(prompt: "Press “Send” in Mail? It sends the message to Dana.", secondsLeft: 12)),
+            ("hud-5-done", .done(summary: "Opened youtube.com in Safari", heard: "open safari and go to youtube.com")),
+            ("hud-6-problem", .problem(ProblemText.needsAccessibility())),
+            ("hud-6-problem-no-model", .problem(ProblemText.noVoiceModel())),
+            ("hud-7-notice", .notice("Didn’t catch that", detail: "Hold Right ⌥ while you speak.")),
+        ]
+        var n = 0
+        for (name, state) in states {
+            let hud = HUDView()
+            hud.solidBackground = true
+            hud.show(state)
+            if case .listening = state { hud.bars.showSample() }
+            if snapshot(floating: hud, appearance: appearance, to: dir.appendingPathComponent("\(name)-\(suffix).png")) { n += 1 }
+        }
+        // Acting on a long request: which model is at work, and the plan as a checklist (✓ done,
+        // ● now, ○ next, five at most, the rest folded); then the planner asked again after a
+        // pop-up, with the revised plan; then the first planning call.
+        do {
+            let hud = HUDView()
+            hud.solidBackground = true
+            hud.show(.acting(step: "Clicking “humanity_v1.mp4”", heard: "open my trash can and delete only video files"))
+            hud.setRole(ModelRoleNote(role: .clicker, model: "Qwen3.5-4B", reason: nil))
+            hud.setPlan(PlanProgress(steps: ["Open the Trash from the Dock", "Sort the files by kind", "Select humanity_v1.mp4",
+                                             "Add the other videos to the selection", "Choose Delete Immediately",
+                                             "Confirm the delete", "Check that only videos are gone"], current: 2))
+            if let picture = fakeAIView() { hud.setAIView(picture) }
+            if snapshot(floating: hud, appearance: appearance, to: dir.appendingPathComponent("hud-3d-acting-plan-\(suffix).png")) { n += 1 }
+
+            let hud2 = HUDView()
+            hud2.solidBackground = true
+            hud2.show(.acting(step: "Deciding what to do", heard: "open my trash can and delete only video files"))
+            hud2.setRole(ModelRoleNote(role: .planner, model: "qwen4", reason: ModelRoleNote.plainReason("popup")))
+            hud2.setPlan(PlanProgress(steps: ["Open the Trash from the Dock", "Click Cancel on the pop-up",
+                                              "Select the video files", "Delete them immediately"], current: 1))
+            if snapshot(floating: hud2, appearance: appearance, to: dir.appendingPathComponent("hud-3e-acting-interrupted-\(suffix).png")) { n += 1 }
+
+            let hud3 = HUDView()
+            hud3.solidBackground = true
+            hud3.show(.acting(step: "Planning the steps", heard: "open my trash can and delete only video files"))
+            hud3.setRole(ModelRoleNote(role: .planner, model: "qwen4", reason: nil))
+            if snapshot(floating: hud3, appearance: appearance, to: dir.appendingPathComponent("hud-3f-acting-planning-\(suffix).png")) { n += 1 }
+        }
+        // Acting while the AI looks at a window: the picture row, with the AI cursor on it,
+        // then a wide window (letterboxed) whose app is unknown.
+        if let picture = fakeAIView() {
+            let hud = HUDView()
+            hud.solidBackground = true
+            hud.show(.acting(step: "Pressing “trial video”", heard: "open my Instagram, see my latest trial video, what are its views"))
+            hud.setAIView(picture)
+            if snapshot(floating: hud, appearance: appearance, to: dir.appendingPathComponent("hud-3b-acting-viewing-\(suffix).png")) { n += 1 }
+            var wide = picture
+            wide.frame = CGRect(x: 0, y: 25, width: 1800, height: 700)
+            wide.appName = nil
+            wide.target = nil
+            if let image = fakeWindowImage(width: 1800, height: 700) { wide.image = image }
+            hud.setAIView(wide)
+            if snapshot(floating: hud, appearance: appearance, to: dir.appendingPathComponent("hud-3c-acting-viewing-wide-\(suffix).png")) { n += 1 }
+        }
+        return n
+    }
+
+    /// A made-up browser window, sent through the real JPEG → thumbnail path.
+    static func fakeAIView() -> AIViewPicture? {
+        guard let full = fakeWindowImage(width: 1280, height: 800) else { return nil }
+        let rep = NSBitmapImageRep(cgImage: full)
+        guard let jpeg = rep.representation(using: .jpeg, properties: [.compressionFactor: 0.7]),
+              let thumb = AIViewFeed.thumbnail(jpeg) else { return nil }
+        let frame = CGRect(x: 120, y: 60, width: 1280, height: 800)
+        // The AI cursor on the second post of the grid.
+        let target = CGPoint(x: frame.minX + frame.width * 0.5, y: frame.minY + frame.height * 0.64)
+        return AIViewPicture(image: thumb, frame: frame, appName: "Microsoft Edge", target: target, receivedAt: nowMillis(),
+                             modelName: "GUI-Owl")
+    }
+
+    /// A light browser page: tab strip, toolbar with an address field, a profile header and a
+    /// grid of posts. Drawn in CG (y up).
+    static func fakeWindowImage(width: Int, height: Int) -> CGImage? {
+        guard let ctx = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpace(name: CGColorSpace.sRGB) ?? CGColorSpaceCreateDeviceRGB(),
+                                  bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { return nil }
+        let w = CGFloat(width), h = CGFloat(height)
+        func fill(_ r: CGRect, _ gray: CGFloat, _ color: (CGFloat, CGFloat, CGFloat)? = nil) {
+            if let c = color { ctx.setFillColor(red: c.0, green: c.1, blue: c.2, alpha: 1) }
+            else { ctx.setFillColor(gray: gray, alpha: 1) }
+            ctx.fill(r)
+        }
+        fill(CGRect(x: 0, y: 0, width: w, height: h), 1)
+        fill(CGRect(x: 0, y: h - 44, width: w, height: 44), 0.86)                    // tab strip
+        fill(CGRect(x: 90, y: h - 40, width: 260, height: 36), 0.97)                  // active tab
+        fill(CGRect(x: 0, y: h - 92, width: w, height: 48), 0.97)                     // toolbar
+        let field = CGRect(x: 150, y: h - 84, width: w - 300, height: 32)
+        ctx.setFillColor(gray: 0.9, alpha: 1)
+        ctx.addPath(CGPath(roundedRect: field, cornerWidth: 16, cornerHeight: 16, transform: nil)); ctx.fillPath()
+        fill(CGRect(x: 0, y: h - 93, width: w, height: 1), 0.8)
+        // Profile header: avatar and three lines of text.
+        let cx = w * 0.32, top = h - 140
+        ctx.setFillColor(red: 0.93, green: 0.55, blue: 0.35, alpha: 1)
+        ctx.fillEllipse(in: CGRect(x: cx - 60, y: top - 120, width: 120, height: 120))
+        fill(CGRect(x: cx + 100, y: top - 40, width: 240, height: 22), 0.2)
+        fill(CGRect(x: cx + 100, y: top - 76, width: 320, height: 14), 0.55)
+        fill(CGRect(x: cx + 100, y: top - 100, width: 280, height: 14), 0.55)
+        // Grid of posts, 3 across.
+        let gridW = min(w * 0.6, 900), gx = (w - gridW) / 2, cell = (gridW - 8) / 3
+        let colors: [(CGFloat, CGFloat, CGFloat)] = [(0.35, 0.45, 0.6), (0.75, 0.62, 0.5), (0.45, 0.6, 0.5),
+                                                     (0.6, 0.4, 0.45), (0.3, 0.35, 0.4), (0.7, 0.7, 0.55)]
+        var y = top - 160 - cell
+        var i = 0
+        while y > -cell, i < 9 {
+            for col in 0..<3 {
+                fill(CGRect(x: gx + CGFloat(col) * (cell + 4), y: y, width: cell, height: cell), 0, colors[(i + col) % colors.count])
+            }
+            y -= cell + 4
+            i += 3
+        }
+        return ctx.makeImage()
+    }
+
+    private static func renderCommandPanel(_ dir: URL, suffix: String, appearance: NSAppearance) -> Int {
+        let c = CommandPanelController()
+        c.buildContent(solid: true)
+        guard let content = c.panel.contentView else { return 0 }
+        content.translatesAutoresizingMaskIntoConstraints = false
+        content.removeFromSuperview()
+        let holder = NSView()
+        holder.translatesAutoresizingMaskIntoConstraints = false
+        UI.pin(content, in: holder)
+        NSLayoutConstraint.activate([
+            holder.widthAnchor.constraint(equalToConstant: CommandPanelController.width),
+            holder.heightAnchor.constraint(equalToConstant: CommandPanelController.height),
+        ])
+        var n = 0
+        if snapshot(floating: holder, appearance: appearance, to: dir.appendingPathComponent("command-panel-\(suffix).png")) { n += 1 }
+        c.field.stringValue = "open youtube.com and search for lofi"
+        if snapshot(floating: holder, appearance: appearance, to: dir.appendingPathComponent("command-panel-typed-\(suffix).png")) { n += 1 }
+        return n
+    }
+
+    // MARK: - Capture
+
+    /// Captures a whole window including its title bar and toolbar.
+    private static func snapshot(window: NSWindow, to url: URL) -> Bool {
+        guard let content = window.contentView else { return false }
+        content.layoutSubtreeIfNeeded()
+        window.displayIfNeeded()
+        let view = content.superview ?? content   // the frame view: title bar + toolbar + content
+        view.layoutSubtreeIfNeeded()
+        return write(view: view, to: url)
+    }
+
+    /// Captures a floating view (HUD, Command panel) over a plain desktop-like backdrop.
+    private static func snapshot(floating view: NSView, appearance: NSAppearance, to url: URL) -> Bool {
+        let backdrop = BackdropView()
+        backdrop.appearance = appearance
+        backdrop.addSubview(view)
+        view.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            view.leadingAnchor.constraint(equalTo: backdrop.leadingAnchor, constant: 32),
+            view.trailingAnchor.constraint(equalTo: backdrop.trailingAnchor, constant: -32),
+            view.topAnchor.constraint(equalTo: backdrop.topAnchor, constant: 32),
+            view.bottomAnchor.constraint(equalTo: backdrop.bottomAnchor, constant: -32),
+        ])
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 800, height: 400), styleMask: [.borderless],
+                              backing: .buffered, defer: true)
+        // NSWindow releases itself on close() by default; with ARC also releasing it that
+        // was an over-release that crashed --render-ui at exit (autorelease pool pop).
+        window.isReleasedWhenClosed = false
+        window.appearance = appearance
+        window.contentView = backdrop
+        backdrop.layoutSubtreeIfNeeded()
+        let size = backdrop.fittingSize
+        window.setContentSize(size)
+        backdrop.layoutSubtreeIfNeeded()
+        let ok = write(view: backdrop, to: url)
+        view.removeFromSuperview()
+        window.close()
+        return ok
+    }
+
+    private static func write(view: NSView, to url: URL) -> Bool {
+        guard view.bounds.width > 0, view.bounds.height > 0,
+              let rep = view.bitmapImageRepForCachingDisplay(in: view.bounds) else {
+            Log.error("render: empty view for \(url.lastPathComponent)", "render")
+            return false
+        }
+        view.cacheDisplay(in: view.bounds, to: rep)
+        guard let png = rep.representation(using: .png, properties: [:]) else { return false }
+        do {
+            try png.write(to: url)
+            return true
+        } catch {
+            Log.error("render: \(error.localizedDescription)", "render")
+            return false
+        }
+    }
+}
+
+/// A neutral "desktop" behind the HUD captures, with a hint of a window to show contrast.
+private final class BackdropView: NSView {
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = effectiveAppearance.bestMatch(from: [.darkAqua, .aqua]) == .darkAqua
+        (dark ? NSColor(calibratedRed: 0.13, green: 0.14, blue: 0.17, alpha: 1)
+              : NSColor(calibratedRed: 0.84, green: 0.86, blue: 0.9, alpha: 1)).setFill()
+        bounds.fill()
+    }
+}
+
+// MARK: - Fakes
+
+final class FakePermissions: PermissionChecking {
+    var states: [Permission: PermissionState] = [
+        .microphone: .granted, .accessibility: .denied, .screenRecording: .notDetermined, .speechRecognition: .notDetermined,
+    ]
+    func allGranted() { for p in Permission.allCases { states[p] = .granted } }
+    func state(_ p: Permission) -> PermissionState { states[p] ?? .notDetermined }
+    func request(_ p: Permission, completion: @escaping (PermissionState) -> Void) { completion(state(p)) }
+    func openSettings(for p: Permission) {}
+}
+
+final class FakeModel: AppModel {
+    let store = ModelStore()
+    let settings: Settings
+    let fakePermissions = FakePermissions()
+    var permissions: PermissionChecking { fakePermissions }
+
+    init(suite: String) {
+        settings = Settings(defaults: UserDefaults(suiteName: suite))
+        store.catalog = FakeModel.catalog
+        store.speechScan = .done
+        store.llmScan = .done
+        store.talkKeyName = "Right ⌥"
+        store.talkHint = "Hold Right ⌥ (or ⌃⌥Space) to talk"
+        store.handsFreeAvailable = true
+    }
+
+    static let catalog: [SpeechDownloadOption] = [
+        SpeechDownloadOption(id: "parakeet-110m-q4", name: "Parakeet Small", family: "parakeet",
+                             url: URL(string: "https://huggingface.co/handy-computer/parakeet-tdt_ctc-110m-gguf/resolve/main/parakeet-tdt_ctc-110m-Q4_K_M.gguf")!,
+                             fileName: "parakeet-tdt_ctc-110m-Q4_K_M.gguf", sizeBytes: 90_000_000, sha256: nil,
+                             blurb: "English. Fast and accurate", recommended: true),
+        SpeechDownloadOption(id: "whisper-small-q4", name: "Whisper Small", family: "whisper",
+                             url: URL(string: "https://huggingface.co/handy-computer/whisper-small-gguf/resolve/main/whisper-small-Q4_K_M.gguf")!,
+                             fileName: "whisper-small-Q4_K_M.gguf", sizeBytes: 171_600_000, sha256: nil,
+                             blurb: "99 languages", recommended: false),
+        SpeechDownloadOption(id: "moonshine-tiny-q8", name: "Moonshine Tiny", family: "moonshine",
+                             url: URL(string: "https://huggingface.co/handy-computer/moonshine-tiny-gguf/resolve/main/moonshine-tiny-Q8_0.gguf")!,
+                             fileName: "moonshine-tiny-Q8_0.gguf", sizeBytes: 35_500_000, sha256: nil,
+                             blurb: "English. The smallest", recommended: false),
+        SpeechDownloadOption(id: "parakeet-0.6b-v2-q4", name: "Parakeet Best", family: "parakeet",
+                             url: URL(string: "https://huggingface.co/handy-computer/parakeet-tdt-0.6b-v2-gguf/resolve/main/parakeet-tdt-0.6b-v2-Q4_K_M.gguf")!,
+                             fileName: "parakeet-tdt-0.6b-v2-Q4_K_M.gguf", sizeBytes: 475_500_000, sha256: nil,
+                             blurb: "English. The most accurate", recommended: false),
+    ]
+
+    func fillSpeechFound() {
+        let parakeet = SpeechModelInfo(id: "/Users/me/Library/Application Support/hex/models/parakeet-unified-en-0.6b-Q8_0.gguf",
+                                       name: "Parakeet 0.6B unified (English)", family: "parakeet",
+                                       path: "/Users/me/Library/Application Support/hex/models/parakeet-unified-en-0.6b-Q8_0.gguf",
+                                       sizeBytes: 690_000_000, format: .gguf, source: "Hex app", runnable: true, englishOnly: true)
+        let whisper = SpeechModelInfo(id: "/Users/me/.cache/whisper/ggml-base.en.bin", name: "Whisper base (English)",
+                                      family: "whisper", path: "/Users/me/.cache/whisper/ggml-base.en.bin",
+                                      sizeBytes: 147_900_000, format: .ggmlBin, source: "whisper.cpp cache", runnable: true, englishOnly: true)
+        let onnx = SpeechModelInfo(id: "/Users/me/Library/Application Support/com.pais.handy/models/parakeet-v3",
+                                   name: "Parakeet V3 (ONNX)", family: "parakeet",
+                                   path: "/Users/me/Library/Application Support/com.pais.handy/models/parakeet-v3",
+                                   sizeBytes: 670_000_000, format: .onnx, source: "Handy app", runnable: false,
+                                   note: "An ONNX model. Sayso can't run this format; download Parakeet Small instead.")
+        let apple = SpeechModelInfo(id: "apple:en-US", name: "Apple Speech (built in)", family: "apple", path: "",
+                                    sizeBytes: 0, format: .appleBuiltIn, source: "macOS", runnable: true)
+        store.speechModels = [parakeet, whisper, onnx]
+        store.appleModel = apple
+        store.activeSpeech = parakeet
+        store.engineState = .ready
+    }
+
+    func fillSpeechNothingDownloading() {
+        store.speechModels = []
+        store.appleModel = nil
+        store.activeSpeech = nil
+        store.engineState = .none
+        store.download = ModelStore.Download(option: FakeModel.catalog[0], fraction: 0.42,
+                                             received: 37_800_000, total: 90_000_000)
+    }
+
+    private static let ollama = "http://127.0.0.1:11434"
+
+    static let guiOwl = LLMModelInfo(server: .ollama, baseURL: ollama, name: "hf.co/mradermacher/GUI-Owl-1.5-4B-Instruct-GGUF:Q4_K_M",
+                                     sizeBytes: 2_950_000_000, vision: true, tools: false, loaded: true, parameterSize: "4.0B")
+    static let qwen35 = LLMModelInfo(server: .ollama, baseURL: ollama, name: "qwen3.5:4b", sizeBytes: 3_300_000_000,
+                                     vision: true, tools: true, loaded: true, parameterSize: "4.7B")
+    static let qwen4 = LLMModelInfo(server: .ollama, baseURL: ollama, name: "qwen4:35b-a3b", sizeBytes: 35_891_786_705,
+                                    vision: true, tools: true, loaded: false, parameterSize: "35B")
+    static let llama = LLMModelInfo(server: .ollama, baseURL: ollama, name: "llama3.2:3b", sizeBytes: 2_000_000_000,
+                                    vision: false, tools: true, loaded: false, parameterSize: "3.2B")
+    static let runningOllama = LLMServerStatus(kind: .ollama, baseURL: ollama, running: true, installedAppPath: "/Applications/Ollama.app")
+
+    /// The download in the middle: Qwen3.5-4B at 45 %.
+    static let qwenPull = ModelStore.Pull(tag: "qwen3.5:4b", name: "Qwen3.5-4B", status: "Downloading 1.5 GB of 3.3 GB",
+                                          fraction: 0.45, finished: false, error: nil)
+    /// A download that stopped, with Ollama's long reason.
+    static let failedPull = ModelStore.Pull(tag: "hf.co/mradermacher/UI-TARS-1.5-7B-GGUF:Q4_K_M", name: "UI-TARS-1.5-7B",
+                                            status: "Downloading", fraction: 0.2, finished: false,
+                                            error: "Ollama couldn't find a model called hf.co/mradermacher/UI-TARS-1.5-7B-GGUF:Q4_K_M.")
+
+    private func fillStats() {
+        store.modelStats = [
+            FakeModel.guiOwl.name: ModelRunStats(runs: 12, worked: 10, failed: 2, steps: 30, stepMillis: 42_000),
+            FakeModel.qwen4.name: ModelRunStats(runs: 5, worked: 4, failed: 1, steps: 12, stepMillis: 30_600),
+        ]
+        store.roleStats = [
+            ModelRunStats.roleKey(.clicker, FakeModel.guiOwl.name): ModelRunStats(runs: 12, worked: 10, failed: 2, steps: 30, stepMillis: 42_000),
+            ModelRunStats.roleKey(.planner, FakeModel.qwen4.name): ModelRunStats(runs: 5, worked: 4, failed: 1, steps: 6, stepMillis: 12_600),
+            ModelRunStats.roleKey(.clicker, FakeModel.qwen4.name): ModelRunStats(runs: 1, worked: 0, failed: 1, steps: 3, stepMillis: 9_900),
+        ]
+    }
+
+    /// qwen4 plans, GUI-Owl (the default) clicks, Qwen3.5-4B downloading, a text model also here.
+    func fillBrainFound() {
+        store.llmReport = LLMScanReport(
+            servers: [FakeModel.runningOllama],
+            models: [FakeModel.guiOwl, FakeModel.qwen4, FakeModel.llama],
+            bestPlanner: FakeModel.qwen4, bestVision: FakeModel.qwen4, suggestions: [])
+        store.planner = FakeModel.qwen4      // the big model plans
+        store.vision = FakeModel.guiOwl      // the small, fast one clicks
+        store.pull = FakeModel.qwenPull
+        store.switchNote = nil
+        fillStats()
+    }
+
+    /// Right after Qwen3.5-4B finished downloading: it clicks now (qwen4 still plans) and Sayso says so.
+    func fillBrainSwitched() {
+        store.llmReport = LLMScanReport(
+            servers: [FakeModel.runningOllama],
+            models: [FakeModel.guiOwl, FakeModel.qwen35, FakeModel.qwen4],
+            bestPlanner: FakeModel.qwen4, bestVision: FakeModel.qwen4, suggestions: [])
+        store.planner = FakeModel.qwen4
+        store.vision = FakeModel.qwen35
+        store.pull = nil
+        store.switchNote = "Now clicking with Qwen3.5-4B"
+        fillStats()
+    }
+
+    private static let suggestion = VisionSuggestion(name: "Qwen3.5 4B", ollamaTag: "qwen3.5:4b", sizeBytes: 3_300_000_000,
+                                                     why: "Fast on Apple silicon with 16 GB or more")
+
+    /// Nothing that can see yet; `pulling`: GUI-Owl (the default) is on its way.
+    func fillBrainSuggest(pulling: Bool) {
+        store.llmReport = LLMScanReport(
+            servers: [FakeModel.runningOllama],
+            models: [FakeModel.llama], bestPlanner: FakeModel.llama, bestVision: nil, suggestions: [FakeModel.suggestion])
+        store.planner = FakeModel.llama
+        store.vision = nil
+        store.switchNote = nil
+        store.modelStats = [:]
+        store.pull = pulling
+            ? ModelStore.Pull(tag: ModelChoice.builtIn[0].ollamaTag, name: "GUI-Owl-1.5-4B",
+                              status: "Downloading 1.1 GB of 3.0 GB", fraction: 0.37, finished: false, error: nil)
+            : nil
+    }
+
+    func fillBrainStopped() {
+        store.llmReport = LLMScanReport(
+            servers: [LLMServerStatus(kind: .ollama, baseURL: FakeModel.ollama, running: false, installedAppPath: "/Applications/Ollama.app")],
+            models: [], bestPlanner: nil, bestVision: nil, suggestions: [FakeModel.suggestion])
+        store.planner = nil
+        store.vision = nil
+        store.pull = nil
+        store.switchNote = nil
+    }
+
+    func fillBrainNothing() {
+        store.llmReport = LLMScanReport(
+            servers: [LLMServerStatus(kind: .ollama, baseURL: FakeModel.ollama, running: false, installedAppPath: nil)],
+            models: [], bestPlanner: nil, bestVision: nil, suggestions: [FakeModel.suggestion])
+        store.planner = nil
+        store.vision = nil
+        store.pull = nil
+    }
+
+    // Actions do nothing in a render.
+    func useSpeechModel(_ model: SpeechModelInfo) {}
+    func startDownload(_ option: SpeechDownloadOption) {}
+    func cancelDownload() {}
+    func rescanSpeechModels() {}
+    func useLLMs(planner: LLMModelInfo?, vision: LLMModelInfo?) {}
+    func useModel(_ model: LLMModelInfo) {}
+    func useModel(_ model: LLMModelInfo, for role: ModelRole) {}
+    func rescanLLMs() {}
+    func downloadAndUse(_ choice: ModelChoice, for role: ModelRole) {}
+    func cancelPull() {}
+    func startOllama() {}
+    func requestPermission(_ p: Permission) {}
+    func openPermissionSettings(_ p: Permission) {}
+    func talkKeysChanged() {}
+    func setTalkKeysPaused(_ paused: Bool) {}
+    func finishOnboarding() {}
+    func showCommandPanel() {}
+    var memoryStatus: String { "Remembers 12 recent requests, a summary of 30 older ones and 2 facts you asked it to keep." }
+    func showMemory() {}
+    func forgetMemory() {}
+    func startTeachingVoice() { store.voiceTeaching = true }
+    func finishTeachingVoice() { store.voiceTeaching = false }
+    func forgetVoice() {}
+}

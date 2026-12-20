@@ -1,0 +1,179 @@
+// Sayso.app entry point: a regular app with a Dock icon plus a menu bar item. Builds AppDependencies from the
+// module factories and hands everything to SaysoAppController.
+//
+// Flags (see SaysoAppController.start): --render-ui <dir>, --allow-cli, --onboarding.
+
+import AppKit
+import SaysoShared
+import SaysoSpeech
+import SaysoBrain
+import SaysoControl
+import SaysoApp
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private var controller: SaysoAppController?
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        let settings = Settings.shared
+        let screen = ControlModule.makeScreenReader()
+        let executor = ControlModule.makeExecutor()
+        // Control's visual settle (main window + popups, page-load rules) replaces the Brain's
+        // built-in one, and Control learns when each request starts and ends.
+        // screenChanged: the live stream's "did anything change after the last action" (nil = unknown,
+        // the Brain then diffs its own pictures), so "that click changed nothing" is only said when true.
+        let agent = RunHookedAgent(BrainModule.makeAgent(screen: screen, executor: executor, settings: settings,
+                                                         settler: ControlSettler(screen),
+                                                         screenChanged: { ControlModule.screenChangedSinceLastAction() }))
+        let deps = AppDependencies(
+            permissions: ControlModule.makePermissions(),
+            recorder: SpeechModule.makeRecorder(),
+            speechScanner: SpeechModule.makeScanner(),
+            makeSpeechEngine: { SpeechModule.makeEngine(for: $0) },
+            speechCatalog: SpeechModule.catalog,
+            downloader: SpeechModule.makeDownloader(),
+            appleSpeechModel: { SpeechModule.appleBuiltInModel() },
+            llmScanner: BrainModule.makeLLMScanner(),
+            makeLLMClient: { BrainModule.makeClient(for: $0) },
+            puller: BrainModule.makePuller(),
+            agent: agent,
+            inputGuard: ControlModule.makeInputGuard(),
+            screen: screen,
+            speechEngineAvailable: { SpeechModule.engineAvailable },
+            makeListener: { SpeechModule.makeListener() },
+            voice: SpeechModule.voiceMatcher,
+            speaker: SpeechModule.replySpeaker)
+        ControlModule.setAccessibilityTimeout()
+        BrainModule.factsProvider = { ControlModule.appFacts(pid: $0) }
+        BrainModule.waitForProvider = { ControlModule.waitForElement(pid: $0, label: $1, seconds: $2, baseline: $3, completion: $4) }
+        BrainModule.backgroundClickIgnored = { ControlModule.backgroundClickIgnored(pid: $0) }
+        BrainModule.snapProvider = { ControlModule.snapToLabel(point: $0, label: $1, preferPID: $2, radius: 150) }
+        let c = SaysoAppController(deps: deps, settings: settings)
+        controller = c
+        c.setModelCatalog(appModelCatalog())
+        // status.json (--allow-cli) also says whether the live view of the screen is running.
+        c.statusExtras = {
+            ["liveStream": ["running": ControlModule.liveStreamRunning, "status": ControlModule.liveStreamStatus]]
+        }
+        c.start(arguments: CommandLine.arguments)
+        // Live view of the app Sayso works in (macOS 12.3+, nothing before): pictures for the AI
+        // are its newest frame. It follows Screen Recording and the Screen sharing setting by
+        // itself and stops when Sayso quits. Not while --render-ui draws PNGs and exits.
+        if !CommandLine.arguments.contains("--render-ui") { ControlModule.startLiveStream() }
+    }
+
+    /// The Brain's model list (VisionModelCatalog) in the app's own type: SaysoApp can't import
+    /// SaysoBrain. Wording comes straight from the Brain's table; the app only lays it out.
+    private func appModelCatalog() -> [ModelChoice] {
+        return VisionModelCatalog.entries.map { e in
+            ModelChoice(id: e.id, name: e.name,
+                        maker: e.licence.isEmpty ? e.maker : "\(e.maker) · \(e.licence) licence",
+                        goodAt: e.summary, ollamaTag: e.ollamaName, sizeBytes: e.downloadBytes,
+                        clicksRight: e.clicksRight.isEmpty ? nil : e.clicksRight,
+                        finishesTasks: e.finishesTasks.isEmpty ? nil : e.finishesTasks,
+                        speed: e.speed, isDefault: e.isDefault)
+        }
+    }
+
+    /// Free the speech model before exit(): a model still loaded at exit() makes ggml-metal's
+    /// static destructor abort, which was a crash report on every Quit. (The controller's own
+    /// willTerminate observer stops the agent, mic and keys.)
+    func applicationWillTerminate(_ notification: Notification) {
+        SpeechModule.prepareForExit()
+    }
+
+    /// Closing the last window (Settings, the setup guide) must not quit a menu bar app.
+    func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
+}
+
+/// Bridges SaysoControl's ScreenSettling to SaysoBrain's VisualSettling (the Brain can't import
+/// Control). nil when the screen reader isn't Control's.
+final class ControlSettler: VisualSettling {
+    private let s: ScreenSettling
+    init?(_ screen: ScreenReading) {
+        guard let s = ControlModule.settler(for: screen) else { return nil }
+        self.s = s
+    }
+    func settledScreenshot(pid: pid_t, maxWait: TimeInterval, maxLongEdge: Int, expectContent: Bool,
+                           completion: @escaping (Screenshot?) -> Void) {
+        s.settledScreenshot(pid: pid, maxWait: maxWait, maxLongEdge: maxLongEdge, expectContent: expectContent,
+                            completion: completion)
+    }
+}
+
+/// Tells Control when a request starts and ends (ControlModule.runBegan/runEnded: the window
+/// picture picks the main window afresh; browser page accessibility is put back at the end).
+/// A run replaced by a newer one doesn't end the newer run.
+final class RunHookedAgent: AgentRunning {
+    private let inner: AgentRunning
+    private var generation = 0
+    init(_ inner: AgentRunning) { self.inner = inner }
+
+    var isRunning: Bool { return inner.isRunning }
+
+    func run(text: String, mode: ActMode, dryRun: Bool, onEvent: @escaping (AgentEvent) -> Void) {
+        guard Thread.isMainThread else {
+            DispatchQueue.main.async { self.run(text: text, mode: mode, dryRun: dryRun, onEvent: onEvent) }
+            return
+        }
+        generation += 1
+        let mine = generation
+        ControlModule.runBegan()
+        inner.run(text: text, mode: mode, dryRun: dryRun) { [weak self] event in
+            if case .finished = event, let self = self, self.generation == mine { ControlModule.runEnded() }
+            onEvent(event)
+        }
+    }
+
+    func cancel() { inner.cancel() }
+    func cancelForNewWords() { inner.cancelForNewWords() }
+    func setModels(planner: LLMClient?, vision: LLMClient?) { inner.setModels(planner: planner, vision: vision) }
+    var memoryStatus: String { return inner.memoryStatus }
+    func memoryReadableFile() -> URL? { return inner.memoryReadableFile() }
+    func forgetMemory() { inner.forgetMemory() }
+}
+
+/// App menu + Edit menu. An accessory app shows no menu bar, but key equivalents still route
+/// through the main menu, so without Edit items ⌘V/⌘C/⌘X/⌘A/⌘Z would not work in Sayso's
+/// text fields. The controller adds Settings… (⌘,) to the app menu.
+func installMainMenu() {
+    let main = NSMenu()
+
+    let appItem = NSMenuItem()
+    let appMenu = NSMenu(title: "Sayso")
+    appMenu.addItem(withTitle: "About Sayso", action: #selector(NSApplication.orderFrontStandardAboutPanel(_:)), keyEquivalent: "")
+    appMenu.addItem(.separator())
+    appMenu.addItem(withTitle: "Hide Sayso", action: #selector(NSApplication.hide(_:)), keyEquivalent: "h")
+    appMenu.addItem(.separator())
+    appMenu.addItem(withTitle: "Quit Sayso", action: #selector(NSApplication.terminate(_:)), keyEquivalent: "q")
+    appItem.submenu = appMenu
+    main.addItem(appItem)
+
+    let editItem = NSMenuItem()
+    let edit = NSMenu(title: "Edit")
+    edit.addItem(withTitle: "Undo", action: Selector(("undo:")), keyEquivalent: "z")
+    let redo = edit.addItem(withTitle: "Redo", action: Selector(("redo:")), keyEquivalent: "z")
+    redo.keyEquivalentModifierMask = [.command, .shift]
+    edit.addItem(.separator())
+    edit.addItem(withTitle: "Cut", action: #selector(NSText.cut(_:)), keyEquivalent: "x")
+    edit.addItem(withTitle: "Copy", action: #selector(NSText.copy(_:)), keyEquivalent: "c")
+    edit.addItem(withTitle: "Paste", action: #selector(NSText.paste(_:)), keyEquivalent: "v")
+    edit.addItem(withTitle: "Select All", action: #selector(NSText.selectAll(_:)), keyEquivalent: "a")
+    editItem.submenu = edit
+    main.addItem(editItem)
+
+    let windowItem = NSMenuItem()
+    let window = NSMenu(title: "Window")
+    window.addItem(withTitle: "Close", action: #selector(NSWindow.performClose(_:)), keyEquivalent: "w")
+    window.addItem(withTitle: "Minimize", action: #selector(NSWindow.performMiniaturize(_:)), keyEquivalent: "m")
+    windowItem.submenu = window
+    main.addItem(windowItem)
+
+    NSApp.mainMenu = main
+}
+
+let app = NSApplication.shared
+app.setActivationPolicy(.regular)     // Dock icon + menu bar item; clicking the Dock icon opens Settings / the setup guide
+installMainMenu()
+let delegate = AppDelegate()          // NSApplication.delegate is weak: keep a strong reference here
+app.delegate = delegate
+app.run()

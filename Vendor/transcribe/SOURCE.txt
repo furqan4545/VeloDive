@@ -1,0 +1,1 @@
+v0.6.0 from https://github.com/handy-computer/transcribe.cpp/releases/tag/v0.6.0 (MIT). Universal = lipo of macos-arm64-metal + macos-x86_64-cpu. libggml-metal is arm64 only.

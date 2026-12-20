@@ -1,0 +1,8 @@
+// Only the shim is visible to Swift. transcribe.h stays private to shim.c, so no
+// Swift code can call a real transcribe_* symbol (nothing links libtranscribe;
+// the library is dlopen'ed at run time).
+module CTranscribe {
+    header "ctranscribe_shim.h"
+    header "csherpa_voice.h"
+    export *
+}

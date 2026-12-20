@@ -1,0 +1,20 @@
+# Build output
+/build/
+/.build/
+.swiftpm/
+*.xcodeproj/
+xcuserdata/
+DerivedData/
+
+# macOS
+.DS_Store
+Icon?
+
+# Raw research notes (they hold local paths); summaries live in docs/*.md
+/docs/study/
+
+# Local secrets, never committed
+.env
+.env.*
+*.pem
+*.p12

@@ -1,0 +1,728 @@
+// The shared contract every Sayso module codes against.
+// Rules (see docs/ARCHITECTURE.md): Swift 5 mode, no async/await / actors / Task
+// (macOS 10.15 Intel has no back-deployed concurrency runtime in this toolchain),
+// GCD + completion handlers only, AppKit only (no SwiftUI), every API newer than
+// 10.15 behind `if #available`.
+//
+// Coordinates: "global points" everywhere = Quartz/CGEvent space: origin at the top-left
+// of the main display, y grows downward, units are points (not pixels). AX frames are
+// already in this space. Only AppKit window code converts to NSScreen's bottom-left space.
+
+import Foundation
+import CoreGraphics
+import ApplicationServices
+
+// MARK: - Small utilities
+
+/// Anything that can be stopped. Calling cancel() twice is harmless.
+public protocol Cancellable: AnyObject {
+    func cancel()
+}
+
+/// A thread-safe cancel flag that can also run one handler on cancel.
+public final class CancelToken: Cancellable {
+    private let lock = NSLock()
+    private var _cancelled = false
+    private var handler: (() -> Void)?
+
+    public init(onCancel: (() -> Void)? = nil) { handler = onCancel }
+
+    public var isCancelled: Bool {
+        lock.lock(); defer { lock.unlock() }
+        return _cancelled
+    }
+
+    public func setHandler(_ h: @escaping () -> Void) {
+        lock.lock()
+        if _cancelled { lock.unlock(); h(); return }
+        handler = h
+        lock.unlock()
+    }
+
+    public func cancel() {
+        lock.lock()
+        if _cancelled { lock.unlock(); return }
+        _cancelled = true
+        let h = handler
+        handler = nil
+        lock.unlock()
+        h?()
+    }
+}
+
+/// Monotonic milliseconds, for timing logs.
+public func nowMillis() -> Double {
+    return Double(DispatchTime.now().uptimeNanoseconds) / 1_000_000
+}
+
+public struct SaysoError: Error, CustomStringConvertible, LocalizedError {
+    public let message: String
+    public init(_ message: String) { self.message = message }
+    public var description: String { message }
+    public var errorDescription: String? { message }
+}
+
+// MARK: - Speech
+
+public enum SpeechModelFormat: String, Codable {
+    case gguf          // transcribe.cpp GGUF (handy-computer, ggml-org) - runnable
+    case ggmlBin       // legacy whisper.cpp ggml-*.bin - runnable by transcribe.cpp
+    case onnx          // sherpa-onnx / onnx-asr - not runnable (reported only)
+    case coreml        // WhisperKit / FluidAudio - not runnable
+    case mlx           // MLX safetensors - not runnable
+    case ctranslate2   // faster-whisper - not runnable
+    case appleBuiltIn  // Apple's on-device speech (SFSpeechRecognizer) - fallback engine
+    case unknown
+}
+
+/// A speech-to-text model found on disk (or Apple's built-in recognizer).
+public struct SpeechModelInfo: Codable, Equatable {
+    public var id: String            // stable id: the absolute path, or "apple:<locale>"
+    public var name: String          // human name, e.g. "Parakeet 0.6B unified (English)"
+    public var family: String        // "parakeet" | "whisper" | "moonshine" | "apple" | ...
+    public var path: String          // absolute file path ("" for apple)
+    public var sizeBytes: Int64
+    public var format: SpeechModelFormat
+    public var source: String        // where we found it: "Sayso", "Hex app", "Hugging Face cache", ...
+    public var runnable: Bool        // Sayso can run it right now
+    public var note: String?         // e.g. why it can't run, languages
+    public var englishOnly: Bool?
+
+    public init(id: String, name: String, family: String, path: String, sizeBytes: Int64,
+                format: SpeechModelFormat, source: String, runnable: Bool,
+                note: String? = nil, englishOnly: Bool? = nil) {
+        self.id = id; self.name = name; self.family = family; self.path = path
+        self.sizeBytes = sizeBytes; self.format = format; self.source = source
+        self.runnable = runnable; self.note = note; self.englishOnly = englishOnly
+    }
+}
+
+/// A model Sayso offers to download when nothing usable is installed.
+public struct SpeechDownloadOption: Equatable {
+    public var id: String            // e.g. "parakeet-110m-q4"
+    public var name: String          // "Parakeet Small"
+    public var family: String
+    public var url: URL
+    public var fileName: String
+    public var sizeBytes: Int64      // exact expected size, checked after download
+    public var sha256: String?       // optional, checked when present
+    public var blurb: String         // one plain sentence: languages, speed, size
+    public var recommended: Bool
+
+    public init(id: String, name: String, family: String, url: URL, fileName: String,
+                sizeBytes: Int64, sha256: String?, blurb: String, recommended: Bool) {
+        self.id = id; self.name = name; self.family = family; self.url = url
+        self.fileName = fileName; self.sizeBytes = sizeBytes; self.sha256 = sha256
+        self.blurb = blurb; self.recommended = recommended
+    }
+}
+
+public protocol SpeechModelScanning: AnyObject {
+    /// Finds speech models already on this Mac. Synchronous; call it off the main thread.
+    /// Should finish in well under a second. Includes non-runnable finds (runnable == false).
+    func scan() -> [SpeechModelInfo]
+    /// The best runnable model from a scan, or nil.
+    func best(from models: [SpeechModelInfo]) -> SpeechModelInfo?
+}
+
+public protocol SpeechEngine: AnyObject {
+    var displayName: String { get }   // "transcribe.cpp (Metal)" or "Apple Speech (built in)"
+    var isLoaded: Bool { get }
+    /// Loads (and warms up) the model on a background queue. Completion on the main queue.
+    func load(model: SpeechModelInfo, completion: @escaping (Result<Void, Error>) -> Void)
+    /// 16 kHz mono Float32 samples in -1...1. Completion on the main queue.
+    func transcribe(samples: [Float], completion: @escaping (Result<String, Error>) -> Void)
+    func unload()
+}
+
+public protocol AudioCapturing: AnyObject {
+    /// Mic level 0...1, about 20 times a second, on the main queue.
+    var onLevel: ((Float) -> Void)? { get set }
+    var isRunning: Bool { get }
+    /// Optional: prepare the audio engine early so start() is quick.
+    func prepare()
+    func start() throws
+    /// Stops and returns everything heard since start(), as 16 kHz mono Float32.
+    func stop() -> [Float]
+}
+
+public protocol ModelDownloading: AnyObject {
+    /// Downloads into Paths.models with a .part file + rename, checks the size (and sha256
+    /// when given). progress(fraction, receivedBytes, totalBytes) on the main queue.
+    func download(_ option: SpeechDownloadOption,
+                  progress: @escaping (Double, Int64, Int64) -> Void,
+                  completion: @escaping (Result<SpeechModelInfo, Error>) -> Void) -> Cancellable
+}
+
+// MARK: - Local LLMs (planner + vision)
+
+public enum LLMServerKind: String, Codable {
+    case ollama, lmStudio, llamaCpp, jan, mlx, openAICompatible
+}
+
+public struct LLMModelInfo: Codable, Equatable {
+    public var server: LLMServerKind
+    public var baseURL: String       // e.g. "http://127.0.0.1:11434"
+    public var name: String          // e.g. "qwen4:35b-a3b"
+    public var sizeBytes: Int64?
+    public var vision: Bool          // from the server's capability data, never from the name
+    public var tools: Bool
+    public var thinking: Bool
+    public var loaded: Bool?         // currently in memory, when the server tells us
+    public var parameterSize: String?
+    public var id: String { "\(server.rawValue):\(name)" }
+
+    public init(server: LLMServerKind, baseURL: String, name: String, sizeBytes: Int64? = nil,
+                vision: Bool, tools: Bool = false, thinking: Bool = false,
+                loaded: Bool? = nil, parameterSize: String? = nil) {
+        self.server = server; self.baseURL = baseURL; self.name = name; self.sizeBytes = sizeBytes
+        self.vision = vision; self.tools = tools; self.thinking = thinking
+        self.loaded = loaded; self.parameterSize = parameterSize
+    }
+}
+
+extension LLMModelInfo {
+    /// Meta's Muse Glimmer (1.5: a dense 30B that sees, served by llama-server on :9931). It always
+    /// thinks: its levels are low, medium, high and xhigh (its default), and there is no "off".
+    public var isMuseGlimmer: Bool { name.lowercased().contains("glimmer") }
+}
+
+public struct LLMServerStatus: Equatable {
+    public var kind: LLMServerKind
+    public var baseURL: String
+    public var running: Bool
+    public var installedAppPath: String?   // e.g. /Applications/Ollama.app when not running
+    public init(kind: LLMServerKind, baseURL: String, running: Bool, installedAppPath: String?) {
+        self.kind = kind; self.baseURL = baseURL; self.running = running
+        self.installedAppPath = installedAppPath
+    }
+}
+
+public struct VisionSuggestion: Equatable {
+    public var name: String          // "Qwen3.5 4B"
+    public var ollamaTag: String     // "qwen3.5:4b"
+    public var sizeBytes: Int64
+    public var why: String           // one plain sentence
+    public init(name: String, ollamaTag: String, sizeBytes: Int64, why: String) {
+        self.name = name; self.ollamaTag = ollamaTag; self.sizeBytes = sizeBytes; self.why = why
+    }
+}
+
+public struct LLMScanReport {
+    public var servers: [LLMServerStatus]
+    public var models: [LLMModelInfo]
+    public var bestPlanner: LLMModelInfo?     // fastest good text model (may equal bestVision)
+    public var bestVision: LLMModelInfo?      // best model that can see
+    public var suggestions: [VisionSuggestion] // filled when bestVision == nil
+    public init(servers: [LLMServerStatus], models: [LLMModelInfo], bestPlanner: LLMModelInfo?,
+                bestVision: LLMModelInfo?, suggestions: [VisionSuggestion]) {
+        self.servers = servers; self.models = models; self.bestPlanner = bestPlanner
+        self.bestVision = bestVision; self.suggestions = suggestions
+    }
+}
+
+public protocol LLMScanning: AnyObject {
+    /// Probes local servers in parallel with short timeouts. Completion on the main queue.
+    func scan(completion: @escaping (LLMScanReport) -> Void)
+}
+
+public struct ChatMessage {
+    public enum Role: String { case system, user, assistant }
+    public var role: Role
+    public var text: String
+    public var imagesJPEG: [Data]
+    public init(role: Role, text: String, imagesJPEG: [Data] = []) {
+        self.role = role; self.text = text; self.imagesJPEG = imagesJPEG
+    }
+}
+
+public struct ChatOptions {
+    public var temperature: Double = 0
+    public var maxTokens: Int = 400
+    public var numCtx: Int = 8192
+    public var keepAlive: String = "30m"
+    public var think: Bool = false
+    /// With think: how hard to think, for models that take a level ("low", "high"; Ollama's
+    /// /api/show thinking.values). Models that only take on/off treat a level as on.
+    public var thinkLevel: String? = nil
+    public var stop: [String] = []
+    /// A thinking model's reasoning as it streams (think: true), on a background queue. The
+    /// answer itself still arrives through onDelta.
+    public var onThinking: ((String) -> Void)? = nil
+    public init() {}
+}
+
+public struct LLMUsage {
+    public var promptTokens: Int
+    public var outputTokens: Int
+    public var firstTokenMillis: Double   // from request start to first text
+    public var totalMillis: Double
+    public init(promptTokens: Int, outputTokens: Int, firstTokenMillis: Double, totalMillis: Double) {
+        self.promptTokens = promptTokens; self.outputTokens = outputTokens
+        self.firstTokenMillis = firstTokenMillis; self.totalMillis = totalMillis
+    }
+}
+
+public protocol LLMClient: AnyObject {
+    var model: LLMModelInfo { get }
+    /// Streams text. onDelta is called on a background queue with each new piece of text,
+    /// in order. completion is called exactly once (also on a background queue), after
+    /// the last onDelta, unless the returned handle was cancelled first.
+    func stream(messages: [ChatMessage], options: ChatOptions,
+                onDelta: @escaping (String) -> Void,
+                completion: @escaping (Result<LLMUsage, Error>) -> Void) -> Cancellable
+    /// Loads the model into memory ahead of time (fire and forget).
+    func warmUp()
+}
+
+public protocol ModelPulling: AnyObject {
+    /// Pulls an Ollama model (POST /api/pull, streamed). progress on the main queue.
+    func pull(tag: String, baseURL: String,
+              progress: @escaping (String, Double) -> Void,
+              completion: @escaping (Result<Void, Error>) -> Void) -> Cancellable
+}
+
+// MARK: - Screen (what the agent sees)
+
+/// One accessibility element offered to the planner. `index` is what the model writes
+/// as #N. `ax` lets the executor act on it without any coordinates.
+public struct UIElement {
+    public var index: Int
+    public var role: String          // short role: "button", "textfield", "link", "menuitem", ...
+    public var title: String         // best human label (title, description, placeholder, help)
+    public var value: String?        // current value, truncated (never for secure fields)
+    public var frame: CGRect         // global points
+    public var enabled: Bool
+    public var focused: Bool
+    public var isSecure: Bool        // password field: never read or log its value
+    public var context: String?      // "menu", "sheet", "dialog", "popover", "toolbar", ...
+    public var pid: pid_t
+    public var ax: AXUIElement?
+
+    public init(index: Int, role: String, title: String, value: String?, frame: CGRect,
+                enabled: Bool, focused: Bool, isSecure: Bool, context: String?,
+                pid: pid_t, ax: AXUIElement?) {
+        self.index = index; self.role = role; self.title = title; self.value = value
+        self.frame = frame; self.enabled = enabled; self.focused = focused
+        self.isSecure = isSecure; self.context = context; self.pid = pid; self.ax = ax
+    }
+
+    public var center: CGPoint { CGPoint(x: frame.midX, y: frame.midY) }
+
+    /// One compact prompt line: `#12 button "Send" @830,512 (in sheet)`.
+    public var promptLine: String {
+        var s = "#\(index) \(role)"
+        if !title.isEmpty { s += " \"\(title)\"" }
+        if let v = value, !v.isEmpty, !isSecure { s += " = \"\(v)\"" }
+        s += " @\(Int(frame.midX)),\(Int(frame.midY))"
+        if focused { s += " (focused)" }
+        if !enabled { s += " (disabled)" }
+        if let c = context { s += " (in \(c))" }
+        return s
+    }
+}
+
+public struct ScreenSnapshot {
+    public var timestamp: Double          // nowMillis()
+    public var appName: String
+    public var bundleID: String?
+    public var pid: pid_t
+    public var windowTitle: String?
+    public var windowFrame: CGRect?       // global points
+    public var elements: [UIElement]      // capped (about 150), menus/sheets/dialogs first
+    public var truncated: Bool            // more elements existed than were listed
+    public var axAvailable: Bool          // false when Accessibility is not granted
+    public var screenFrame: CGRect        // the display the window is on, global points
+    public var readMillis: Double
+    public var otherApps: [String]        // names of other running regular apps (for "switch to")
+
+    public init(timestamp: Double, appName: String, bundleID: String?, pid: pid_t,
+                windowTitle: String?, windowFrame: CGRect?, elements: [UIElement],
+                truncated: Bool, axAvailable: Bool, screenFrame: CGRect, readMillis: Double,
+                otherApps: [String]) {
+        self.timestamp = timestamp; self.appName = appName; self.bundleID = bundleID
+        self.pid = pid; self.windowTitle = windowTitle; self.windowFrame = windowFrame
+        self.elements = elements; self.truncated = truncated; self.axAvailable = axAvailable
+        self.screenFrame = screenFrame; self.readMillis = readMillis; self.otherApps = otherApps
+    }
+
+    public func element(_ index: Int) -> UIElement? {
+        return elements.first { $0.index == index }
+    }
+}
+
+/// A JPEG of part of the screen. `globalFrame` is the region it covers in global points,
+/// so grid (0...1000) or pixel answers from a vision model map back exactly.
+public struct Screenshot {
+    public var jpeg: Data
+    public var pixelWidth: Int
+    public var pixelHeight: Int
+    public var globalFrame: CGRect
+    public init(jpeg: Data, pixelWidth: Int, pixelHeight: Int, globalFrame: CGRect) {
+        self.jpeg = jpeg; self.pixelWidth = pixelWidth; self.pixelHeight = pixelHeight
+        self.globalFrame = globalFrame
+    }
+
+    /// Maps a 0...1000 grid point in this image to global points. Returns nil when out of range.
+    public func globalPoint(gridX: Double, gridY: Double) -> CGPoint? {
+        guard gridX >= 0, gridX <= 1000, gridY >= 0, gridY <= 1000 else { return nil }
+        return CGPoint(x: globalFrame.minX + gridX / 1000 * globalFrame.width,
+                       y: globalFrame.minY + gridY / 1000 * globalFrame.height)
+    }
+
+    /// Maps an image pixel to global points (through the pixel's centre). nil when off image.
+    public func globalPoint(pixelX: Double, pixelY: Double) -> CGPoint? {
+        guard pixelX >= 0, pixelY >= 0, pixelX < Double(pixelWidth), pixelY < Double(pixelHeight) else { return nil }
+        return CGPoint(x: globalFrame.minX + (pixelX + 0.5) * globalFrame.width / Double(pixelWidth),
+                       y: globalFrame.minY + (pixelY + 0.5) * globalFrame.height / Double(pixelHeight))
+    }
+}
+
+public protocol ScreenReading: AnyObject {
+    /// Reads the accessibility elements of the target app (frontmost app when nil).
+    /// Must never block longer than about 400 ms total (per-call AX timeouts).
+    /// Completion on the main queue.
+    func snapshot(targetPID: pid_t?, completion: @escaping (ScreenSnapshot) -> Void)
+    /// Screenshot of a region in global points (the target app's window, or the screen
+    /// with the pointer when nil), long edge at most maxLongEdge pixels, JPEG ~0.7.
+    /// nil when Screen Recording is not granted. Completion on the main queue.
+    func screenshot(region: CGRect?, maxLongEdge: Int, completion: @escaping (Screenshot?) -> Void)
+    /// Screenshot of one app's main/front window as the AI should see it, even when the window
+    /// is BEHIND other windows (background mode): ScreenCaptureKit desktop-independent window
+    /// capture on 12.3+, CGWindowListCreateImage(.optionIncludingWindow) before that. If the app
+    /// has no window, the screen with the pointer. Should be served from a live frame cache when
+    /// one is fresh (< 150 ms old and taken after the last action), so a turn rarely waits.
+    /// nil when Screen Recording is not granted. Completion on the main queue.
+    func windowScreenshot(pid: pid_t, maxLongEdge: Int, completion: @escaping (Screenshot?) -> Void)
+}
+
+public extension ScreenReading {
+    /// Default for older conformers (fakes in tests): a plain screen-region capture.
+    func windowScreenshot(pid: pid_t, maxLongEdge: Int, completion: @escaping (Screenshot?) -> Void) {
+        screenshot(region: nil, maxLongEdge: maxLongEdge, completion: completion)
+    }
+}
+
+// MARK: - Actions (the command language)
+
+public enum MouseButton: String { case left, right }
+public enum ScrollDirection: String { case up, down, left, right }
+
+public enum SystemAction: String {
+    case volumeUp, volumeDown, mute, playPause, nextTrack, previousTrack
+    case screenshot          // saves a screenshot to the Desktop (like Shift-Cmd-3)
+    case showDesktop, missionControl
+}
+
+/// A point the model gave: either a 0...1000 grid point on the last screenshot,
+/// or global points (from an element centre or the user's pointer).
+public enum PointSpec: Equatable {
+    case grid(Double, Double)
+    case global(Double, Double)
+}
+
+/// Everything Sayso can do. Instant commands and the planner both produce these.
+public enum Action: Equatable {
+    case open(String)                      // app name, bundle id, file path, or URL
+    case switchTo(String)                  // bring an app to the front
+    case quit(String)                      // quit an app by name
+    case press(Int)                        // AXPress (or click) element #N
+    case typeInto(Int, String)             // focus element #N and enter text
+    case type(String)                      // type into whatever has keyboard focus
+    case key(String)                       // "cmd+t", "enter", "esc", "cmd+shift+4"
+    case click(PointSpec, MouseButton, Int) // point, button, click count
+    case scroll(ScrollDirection, Int, Int?) // direction, amount (lines*), optional element #N
+    case wait(Double)                      // seconds, capped at 5
+    case look                              // ask for a screenshot next turn
+    case say(String)                       // tell the user something (HUD)
+    case system(SystemAction)
+    case done(String?)
+
+    /// Short plain-English description for the HUD: "Opening Safari", "Pressing “Send”".
+    public var humanDescription: String {
+        switch self {
+        case .open(let s): return "Opening \(s)"
+        case .switchTo(let s): return "Switching to \(s)"
+        case .quit(let s): return "Quitting \(s)"
+        case .press(let n): return "Pressing #\(n)"
+        case .typeInto(_, let t), .type(let t):
+            return "Typing “\(t.count > 40 ? String(t.prefix(40)) + "…" : t)”"
+        case .key(let k): return "Pressing \(k)"
+        case .click(_, let b, let n): return n > 1 ? "Double-clicking" : (b == .right ? "Right-clicking" : "Clicking")
+        case .scroll(let d, _, _): return "Scrolling \(d.rawValue)"
+        case .wait: return "Waiting"
+        case .look: return "Looking at the screen"
+        case .say(let s): return s
+        case .system(let a): return a.rawValue
+        case .done(let s): return s ?? "Done"
+        }
+    }
+}
+
+public enum ActMode: String, Codable {
+    case foreground   // real mouse and keyboard, apps come to the front
+    case background   // accessibility actions and per-app events; the user's cursor never moves
+}
+
+public struct ActionContext {
+    public var mode: ActMode
+    public var snapshot: ScreenSnapshot?   // the element table #N refers to
+    public var screenshot: Screenshot?     // the image grid points refer to
+    public var targetPID: pid_t?           // app being worked in (background mode)
+    public var dryRun: Bool                // describe, do not post anything
+    public init(mode: ActMode, snapshot: ScreenSnapshot?, screenshot: Screenshot?,
+                targetPID: pid_t?, dryRun: Bool) {
+        self.mode = mode; self.snapshot = snapshot; self.screenshot = screenshot
+        self.targetPID = targetPID; self.dryRun = dryRun
+    }
+}
+
+public struct ActionResult {
+    public var ok: Bool
+    public var message: String           // plain words, fed back to the planner on failure
+    public var verified: Bool?           // true = read back / saw change; nil = not checked
+    public var fallback: String?         // e.g. "moved the pointer for this click"
+    public var newTargetPID: pid_t?      // e.g. the app that was opened
+    public var millis: Double
+    /// A pointer-free click (BackgroundClick) went to this app; whether it landed is judged on the
+    /// next screen (an app that ignores those gets real clicks from then on).
+    public var pointerFreePID: pid_t?
+    public init(ok: Bool, message: String, verified: Bool? = nil, fallback: String? = nil,
+                newTargetPID: pid_t? = nil, millis: Double = 0, pointerFreePID: pid_t? = nil) {
+        self.ok = ok; self.message = message; self.verified = verified
+        self.fallback = fallback; self.newTargetPID = newTargetPID; self.millis = millis
+        self.pointerFreePID = pointerFreePID
+    }
+}
+
+public protocol ActionExecuting: AnyObject {
+    /// Runs one action on the executor's own serial queue (never the main thread).
+    /// Completion on the main queue. Must never block longer than about 3 s
+    /// (open/launch waits are capped and cancellable).
+    func execute(_ action: Action, context: ActionContext, completion: @escaping (ActionResult) -> Void)
+    /// Drops queued actions, releases held keys/buttons. Safe from any thread.
+    func cancelAll()
+}
+
+// MARK: - Input guard (stop switch)
+
+public protocol InputGuarding: AnyObject {
+    /// Esc pressed twice within 1 s. Called on the main queue.
+    var onKill: (() -> Void)? { get set }
+    /// The user moved/clicked/typed for real (foreground mode only). Main queue.
+    var onUserInput: (() -> Void)? { get set }
+    func start()
+    func stop()
+}
+
+/// Every CGEvent Sayso posts carries this value in .eventSourceUserData so the input
+/// guard can tell our events from the user's.
+public let saysoSyntheticEventTag: Int64 = 0x5A59_5053   // "SAYS"
+
+// MARK: - Permissions
+
+public enum Permission: String, CaseIterable {
+    case microphone, accessibility, screenRecording, speechRecognition
+}
+
+public enum PermissionState: String { case granted, denied, notDetermined }
+
+public protocol PermissionChecking: AnyObject {
+    /// Never prompts. Fast; safe on the main thread.
+    func state(_ p: Permission) -> PermissionState
+    /// Triggers the system prompt when possible. Completion on the main queue.
+    func request(_ p: Permission, completion: @escaping (PermissionState) -> Void)
+    /// Opens the exact System Settings / Preferences privacy pane.
+    func openSettings(for p: Permission)
+}
+
+// MARK: - Agent
+
+public enum AgentEvent {
+    case started(String)                         // the request text
+    case instant(String)                         // matched an instant command (description)
+    case thinking(String)                        // e.g. "Asking qwen4:35b-a3b"
+    case step(Action)                            // about to run this action
+    case result(Action, ActionResult)            // finished it
+    case needsConfirmation(String, (Bool) -> Void) // ask the user; call the closure once
+    case said(String)                            // message for the user
+    case asked(String)                           // a question for the user; the run ends next and their next request is the answer
+    case timing(String, Double)                  // label, milliseconds (for logs/bench)
+    case finished(success: Bool, summary: String)
+}
+
+/// Sayso's spoken replies (CaramelSpeaker.swift: Caramel-2 on this Mac). Main queue.
+public protocol ReplySpeaking: AnyObject {
+    /// The voice is installed on this Mac (the model and its server script).
+    var available: Bool { get }
+    var isSpeaking: Bool { get }
+    /// Main queue, when speaking starts and when it ends (or is stopped).
+    var onSpeakingChanged: ((Bool) -> Void)? { get set }
+    /// Loads the voice in the background so the first reply comes quickly.
+    func warmUp()
+    /// Says `text` (cutting off anything still being said). `voice`: "caramel-2-female" or "caramel-2-male".
+    func speak(_ text: String, voice: String)
+    func stop()
+    /// Quitting: stop, and end the voice server Sayso started.
+    func shutdown()
+}
+
+public protocol AgentRunning: AnyObject {
+    var isRunning: Bool { get }
+    /// What Sayso remembers (the conversation memory): one line for Settings.
+    var memoryStatus: String { get }
+    /// Writes a readable copy of the memory and returns where (nil = nothing to show / failed).
+    func memoryReadableFile() -> URL?
+    /// Forgets every request, the summary and the kept facts.
+    func forgetMemory()
+    /// Runs one spoken or typed request. Events arrive on the main queue; the last one is
+    /// always .finished. A new run() cancels the previous one.
+    func run(text: String, mode: ActMode, dryRun: Bool, onEvent: @escaping (AgentEvent) -> Void)
+    /// Stops on purpose. With nothing running: a request cut off for new words that never came
+    /// is kept as stopped on purpose.
+    func cancel()
+    /// The person started talking over the running request: the next request may finish,
+    /// correct or replace it, or go on with it if the words weren't for Sayso.
+    func cancelForNewWords()
+    /// Points the agent at different models (nil = none available).
+    func setModels(planner: LLMClient?, vision: LLMClient?)
+}
+
+public extension AgentRunning {
+    func cancelForNewWords() { cancel() }
+    var memoryStatus: String { return "" }
+    func memoryReadableFile() -> URL? { return nil }
+    func forgetMemory() {}
+}
+
+// MARK: - Hands-free listening
+
+/// The microphone stays open; finished phrases are cut out by voice-activity detection
+/// (speech start, ~0.6-0.8 s of silence = end, 300 ms pre-roll, 0.35-20 s long).
+public protocol ContinuousListening: AnyObject {
+    var isRunning: Bool { get }
+    var isPaused: Bool { get }
+    /// Mic level 0...1 about 20 times a second. Main queue.
+    var onLevel: ((Float) -> Void)? { get set }
+    /// Someone started talking (for the HUD). Main queue.
+    var onSpeechStart: (() -> Void)? { get set }
+    /// One finished phrase as 16 kHz mono Float32. Main queue.
+    var onUtterance: (([Float]) -> Void)? { get set }
+    func start() throws
+    func stop()
+    /// Stop delivering phrases (e.g. while push-to-talk records) without closing the mic.
+    func pause()
+    func resume()
+}
+
+// MARK: - App wiring
+
+/// Everything the app UI/controller needs, as protocols. Built in Sources/Sayso/main.swift
+/// from the module factories (SpeechModule, BrainModule, ControlModule) so that the
+/// SaysoApp target compiles against this contract alone.
+public struct AppDependencies {
+    public var permissions: PermissionChecking
+    public var recorder: AudioCapturing
+    public var speechScanner: SpeechModelScanning
+    public var makeSpeechEngine: (SpeechModelInfo) -> SpeechEngine
+    public var speechCatalog: [SpeechDownloadOption]
+    public var downloader: ModelDownloading
+    /// Apple's on-device recognizer as a fallback model, or nil when this Mac can't do it on device.
+    public var appleSpeechModel: () -> SpeechModelInfo?
+    public var llmScanner: LLMScanning
+    public var makeLLMClient: (LLMModelInfo) -> LLMClient
+    public var puller: ModelPulling
+    public var agent: AgentRunning
+    public var inputGuard: InputGuarding
+    public var screen: ScreenReading
+    /// Whether Sayso's own speech engine (transcribe.cpp) can run on this Mac: false on macOS
+    /// 10.15 or when its libraries are missing, and then downloaded models could never run.
+    /// The first call may load the library (~10 ms+): call it off the main thread.
+    /// (Added after v1; defaults to "available" for callers that don't pass it.)
+    public var speechEngineAvailable: () -> Bool
+    /// Hands-free listener factory (nil = hands-free unavailable). Added after v1.
+    public var makeListener: (() -> ContinuousListening)?
+    /// The voiceprint maker for "Only listen to my voice" (nil = not in this build). Added 20 Dec 2026.
+    public var voice: VoiceMatching?
+    /// Spoken replies (Caramel-2; nil = not in this build). Added 20 Dec 2026.
+    public var speaker: ReplySpeaking?
+
+    public init(permissions: PermissionChecking, recorder: AudioCapturing,
+                speechScanner: SpeechModelScanning,
+                makeSpeechEngine: @escaping (SpeechModelInfo) -> SpeechEngine,
+                speechCatalog: [SpeechDownloadOption], downloader: ModelDownloading,
+                appleSpeechModel: @escaping () -> SpeechModelInfo?,
+                llmScanner: LLMScanning, makeLLMClient: @escaping (LLMModelInfo) -> LLMClient,
+                puller: ModelPulling, agent: AgentRunning, inputGuard: InputGuarding,
+                screen: ScreenReading, speechEngineAvailable: @escaping () -> Bool = { true },
+                makeListener: (() -> ContinuousListening)? = nil, voice: VoiceMatching? = nil,
+                speaker: ReplySpeaking? = nil) {
+        self.speaker = speaker
+        self.permissions = permissions; self.recorder = recorder; self.speechScanner = speechScanner
+        self.makeSpeechEngine = makeSpeechEngine; self.speechCatalog = speechCatalog
+        self.downloader = downloader; self.appleSpeechModel = appleSpeechModel
+        self.llmScanner = llmScanner; self.makeLLMClient = makeLLMClient; self.puller = puller
+        self.agent = agent; self.inputGuard = inputGuard; self.screen = screen
+        self.speechEngineAvailable = speechEngineAvailable
+        self.makeListener = makeListener
+        self.voice = voice
+    }
+}
+
+// MARK: - Only my voice
+
+/// Makes a voiceprint (speaker embedding) of a phrase, for "Only listen to my voice" in
+/// hands-free: a phrase whose voiceprint isn't close to the person's is ignored. Runs on this
+/// Mac only (sherpa-onnx + the CAM++ model, loaded at first use).
+public protocol VoiceMatching: AnyObject {
+    /// Whether the voice library and model load on this Mac. The first call loads them (~0.3 s):
+    /// call it off the main thread.
+    var available: Bool { get }
+    /// Why it isn't available ("the library wasn't found"), or nil.
+    var problem: String? { get }
+    /// The voiceprint of 16 kHz mono samples, unit length; nil when the audio is too short to
+    /// tell or nothing loaded. Takes ~10-30 ms: call it off the main thread. Thread-safe.
+    func voiceprint(_ samples: [Float]) -> [Float]?
+}
+
+public enum VoiceGateRule {
+    /// The match (cosine) a phrase needs to count as the person's voice. Short phrases ("stop",
+    /// "yes") carry less of a voice, so the bar slides from the short value at 0.8 s or less to the
+    /// long value at 3 s or more. Calibrated 20 Dec 2026 on CAM++ (VoxCeleb): the same voice
+    /// scored 0.92 on a 4 s sentence and 0.47 on "Stop." (0.7 s); other voices 0.14-0.17, and a
+    /// similar female voice 0.50 on a long sentence (Normal and Strict keep it out).
+    public static func threshold(_ s: Settings.VoiceStrictness, seconds: Double) -> Float {
+        let (short, long): (Float, Float)
+        switch s {
+        case .loose: (short, long) = (0.28, 0.45)
+        case .normal: (short, long) = (0.35, 0.55)
+        case .strict: (short, long) = (0.42, 0.65)
+        }
+        let t = Float(min(1, max(0, (seconds - 0.8) / 2.2)))
+        return short + (long - short) * t
+    }
+}
+
+public enum VoicePrintMath {
+    /// Cosine similarity of two voiceprints, -1...1 (the same voice is typically 0.5-0.85).
+    public static func similarity(_ a: [Float], _ b: [Float]) -> Float {
+        guard a.count == b.count, !a.isEmpty else { return -1 }
+        var dot: Float = 0, na: Float = 0, nb: Float = 0
+        for i in 0..<a.count { dot += a[i] * b[i]; na += a[i] * a[i]; nb += b[i] * b[i] }
+        let d = (na * nb).squareRoot()
+        return d > 0 ? dot / d : -1
+    }
+
+    public static func unit(_ v: [Float]) -> [Float] {
+        let n = v.reduce(0) { $0 + $1 * $1 }.squareRoot()
+        return n > 0 ? v.map { $0 / n } : v
+    }
+
+    /// The saved voiceprint after one more sample: the running mean of unit voiceprints, made unit.
+    public static func adding(_ sample: [Float], to print: [Float]?, count: Int) -> [Float] {
+        let s = unit(sample)
+        guard let p = print, p.count == s.count, count > 0 else { return s }
+        let w = Float(count)
+        return unit(zip(p, s).map { ($0 * w + $1) / (w + 1) })
+    }
+}

@@ -1,0 +1,667 @@
+// Hands-free listening: the mic stays open (ContinuousListening from SaysoSpeech) and every
+// finished phrase becomes a request, with no key to hold.
+//
+//   phrase → transcribed on the same engine, one at a time (push to talk goes first)
+//          → wake word, when one is set: required, then stripped ("Sayso" alone = listen for
+//            the next phrase without it)
+//            (a bare "yes" / "no" / "stop" to the question on screen needs no wake word)
+//          → dropped: nothing, fillers ("um", "okay"), speech-model hallucinations, one stray word
+//          → a run is going: "stop" / "cancel" / "wait" stops it, "yes" / "no" answers its
+//            question (a filler alone doesn't), anything else stops it and goes to the brain
+//            with it: the rest of the sentence or a correction joins it, something else
+//            replaces it, talk not meant for Sayso lets it go on (CutOff.swift)
+//          → otherwise: run it.
+//
+// Holding the talk key pauses the listener. ⌃⌥H, the menu, Settings, the CLI, or saying
+// "stop listening" / "hands-free off" turn it off. Transcripts are never logged, only counts.
+//
+// The listener has no error callback: a mic that can't start, or stops for good later, only
+// shows as isRunning turning false. A watch timer checks it 0.3 s after starting and then every
+// second, turns hands-free off and says so in plain words. The same timer starts listening once
+// Microphone access is allowed when hands-free was on at launch.
+
+import AppKit
+import SaysoShared
+
+extension SaysoAppController {
+    // MARK: - On and off
+
+    /// ⌃⌥H and the menu item. "On" means the mic is actually open, so a wish that couldn't
+    /// start yet (no mic access) is retried rather than flipped off.
+    func toggleHandsFree(source: String) {
+        let on = !store.handsFreeListening
+        Log.info("hands-free \(on ? "on" : "off") from \(source)", "handsfree")
+        setHandsFree(on, announce: true)
+    }
+
+    /// Writes the wish (persisted) and applies it now. The Settings observer applies it again
+    /// a turn later, which is a no-op.
+    func setHandsFree(_ on: Bool, announce: Bool) {
+        if settings.handsFree != on { settings.handsFree = on }
+        applyHandsFree(announce: announce)
+    }
+
+    /// Makes the listener match Settings.handsFree. Safe to call any number of times.
+    func applyHandsFree(announce: Bool = false) {
+        store.handsFreeAvailable = deps.makeListener != nil
+        if settings.handsFree {
+            startHandsFree(announce: announce)
+        } else {
+            stopHandsFree(announce: announce)
+        }
+    }
+
+    /// At launch: back on if it was on, but only when the mic is already allowed (no prompt).
+    /// If it isn't yet, the watch starts listening as soon as access is allowed.
+    func restoreHandsFree() {
+        store.handsFreeAvailable = deps.makeListener != nil
+        guard settings.handsFree, store.handsFreeAvailable else { return }
+        guard deps.permissions.state(.microphone) == .granted else {
+            Log.info("hands-free was on, but the mic isn't allowed yet: waiting for access", "handsfree")
+            startHandsFreeWatch()
+            return
+        }
+        startHandsFree(announce: false)
+    }
+
+    private func startHandsFree(announce: Bool) {
+        if let l = listener, l.isRunning {
+            store.handsFreeListening = true
+            startHandsFreeWatch()
+            return
+        }
+        guard let make = deps.makeListener else {
+            settings.handsFree = false
+            if announce {
+                showProblem(Problem("Hands-free listening isn't available in this version of Sayso.",
+                                    fix: "Hold \(store.talkKeyName) to talk instead."))
+            }
+            return
+        }
+        switch deps.permissions.state(.microphone) {
+        case .denied:
+            settings.handsFree = false
+            showProblem(ProblemText.micDenied())
+            return
+        case .notDetermined:
+            // Asked in context: the user just turned it on. Once: turning it on also writes the
+            // setting, whose observer applies it again a turn later.
+            guard !handsFreeAskingForMic else { return }
+            handsFreeAskingForMic = true
+            deps.permissions.request(.microphone) { [weak self] state in
+                guard let self = self else { return }
+                self.handsFreeAskingForMic = false
+                if state == .granted {
+                    self.prepareRecorderIfAllowed()
+                    if self.settings.handsFree { self.startHandsFree(announce: true) }
+                } else {
+                    self.settings.handsFree = false
+                    self.showProblem(ProblemText.micDenied())
+                }
+            }
+            showProblem(ProblemText.handsFreeMicAsking())
+            return
+        case .granted:
+            break
+        }
+
+        let l = listener ?? make()
+        listener = l
+        l.onLevel = { [weak self] level in self?.handsFreeLevel(level) }
+        l.onSpeechStart = { [weak self] in self?.handsFreeSpeechStarted() }
+        l.onUtterance = { [weak self] samples in self?.handsFreeUtterance(samples) }
+        do {
+            try l.start()
+        } catch {
+            Log.error("hands-free couldn't start: \(error.localizedDescription)", "handsfree")
+            settings.handsFree = false
+            store.handsFreeListening = false
+            showProblem(ProblemText.micFailed(error))
+            return
+        }
+        // The talk key is held right now (it owns the mic), or Sayso is speaking (the mic would
+        // hear its voice; speakingChanged resumes it when the line ends).
+        if recording || isSpeaking { l.pause() }
+        store.handsFreeListening = true
+        handsFreeStartedAt = nowMillis()
+        startHandsFreeWatch()
+        refreshStatus()
+        statusMenu?.refresh()
+        Log.info("hands-free listening on (wake word \(settings.wakeWord.isEmpty ? "off" : "on"))", "handsfree")
+        if announce {
+            let wake = settings.wakeWord.trimmingCharacters(in: .whitespacesAndNewlines)
+            let detail = wake.isEmpty ? "Just say what you want. \(KeyCombo.handsFree.display) turns it off."
+                                      : "Start with “\(wake)”. \(KeyCombo.handsFree.display) turns it off."
+            announceHandsFree(.notice("Hands-free listening is on", detail: detail, glyph: .mic))
+        }
+    }
+
+    private func stopHandsFree(announce: Bool) {
+        let wasOn = store.handsFreeListening || listener?.isRunning == true
+        stopHandsFreeWatch()
+        listener?.stop()
+        store.handsFreeListening = false
+        resetHandsFreeWork()
+        endHandsFreeListeningUI()
+        handsFreeWakeArmedUntil = 0
+        refreshStatus()
+        statusMenu?.refresh()
+        guard wasOn else { return }
+        Log.info("hands-free listening off", "handsfree")
+        if announce { announceHandsFree(.notice("Hands-free listening is off", detail: nil)) }
+    }
+
+    // MARK: - Watching the mic
+
+    /// First check 0.3 s after starting (a mic that can't open fails within a moment, or after
+    /// a few retries ~2 s), then every second while hands-free is wished on.
+    private func startHandsFreeWatch() {
+        guard handsFreeWatchTimer == nil else { return }
+        let t = Timer(fire: Date().addingTimeInterval(0.3), interval: 1.0, repeats: true) { [weak self] timer in
+            guard let self = self else { timer.invalidate(); return }
+            self.handsFreeWatchTick()
+        }
+        RunLoop.main.add(t, forMode: .common)   // also while a menu is open
+        handsFreeWatchTimer = t
+    }
+
+    func stopHandsFreeWatch() {
+        handsFreeWatchTimer?.invalidate()
+        handsFreeWatchTimer = nil
+    }
+
+    private func handsFreeWatchTick() {
+        guard settings.handsFree else { stopHandsFreeWatch(); return }
+        if store.handsFreeListening {
+            if let l = listener, !l.isRunning { handsFreeMicStopped() }
+        } else if !handsFreeAskingForMic, deps.permissions.state(.microphone) == .granted {
+            // On at launch before Microphone access was allowed: it is now.
+            Log.info("microphone allowed: hands-free listening starts", "handsfree")
+            startHandsFree(announce: false)
+        }
+    }
+
+    /// The listener gave up by itself: its mic didn't open, or stopped and couldn't be
+    /// restarted. Hands-free turns off (menu, ⌃⌥H and Settings show it) and the problem says
+    /// what to check; turning it on again tries again.
+    private func handsFreeMicStopped() {
+        let justStarted = nowMillis() - handsFreeStartedAt < 5_000
+        Log.error("hands-free: the microphone \(justStarted ? "didn't start" : "stopped"); hands-free is off", "handsfree")
+        stopHandsFreeWatch()
+        listener?.stop()
+        store.handsFreeListening = false
+        resetHandsFreeWork()
+        endHandsFreeListeningUI()
+        handsFreeWakeArmedUntil = 0
+        settings.handsFree = false
+        refreshStatus()
+        statusMenu?.refresh()
+        let problem = deps.permissions.state(.microphone) == .granted
+            ? ProblemText.handsFreeMicFailed(justStarted: justStarted)
+            : ProblemText.micDenied()
+        showHandsFreeProblemWhenFree(problem)
+    }
+
+    /// Shows `p` now, or once a run, a question or the talk key no longer owns the HUD (and a
+    /// run's result on it has had its time; a short note like "Hands-free listening is on" is
+    /// simply replaced). Dropped if hands-free was turned back on meanwhile.
+    private func showHandsFreeProblemWhenFree(_ p: Problem, tries: Int = 0) {
+        guard !store.handsFreeListening, tries < 60 else { return }
+        var resultOnScreen = false
+        if phase == .finished, hud.isVisible, let s = hud.view.state {
+            switch s {
+            case .done, .problem, .question: resultOnScreen = true
+            default: break
+            }
+        }
+        let busy = recording || deps.agent.isRunning || pendingConfirmation != nil
+            || phase == .listening || phase == .transcribing || phase == .acting || phase == .confirming
+            || resultOnScreen
+        guard busy else {
+            showProblem(p)
+            return
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            self?.showHandsFreeProblemWhenFree(p, tries: tries + 1)
+        }
+    }
+
+    /// A short note, only when nothing else owns the HUD (a run's steps, a question, the key).
+    private func announceHandsFree(_ state: HUDState) {
+        guard !recording, phase == .idle || phase == .finished else { return }
+        phase = .finished
+        showHUD(state, hideAfter: 2.2)
+    }
+
+    func stopHandsFreeForQuit() {
+        stopHandsFreeWatch()
+        listener?.stop()
+        resetHandsFreeWork()
+        handsFreeQuietTimer?.invalidate(); handsFreeQuietTimer = nil
+    }
+
+    // MARK: - Push to talk and stops
+
+    /// Holding the talk key: the listener drops audio meanwhile, phrases not yet transcribed are
+    /// dropped (new speech replaces older speech), and the key's HUD takes over.
+    func pauseHandsFreeForTalk() {
+        guard let l = listener, l.isRunning else { return }
+        l.pause()
+        handsFreeQueue.removeAll()
+        handsFreeShowsListening = false
+        handsFreeQuietTimer?.invalidate(); handsFreeQuietTimer = nil
+    }
+
+    func resumeHandsFreeAfterTalk() {
+        // Not while Sayso is speaking: the mic would hear its voice as a new request.
+        guard !recording, !isSpeaking, !store.voiceTeaching, store.handsFreeListening, let l = listener, l.isRunning,
+              l.isPaused else { return }
+        l.resume()
+    }
+
+    /// Drops queued phrases and makes a transcription still running come back to nothing.
+    func resetHandsFreeWork() {
+        handsFreeGeneration += 1
+        handsFreeQueue.removeAll()
+        handsFreeBusy = false
+        handsFreeWatchdog?.invalidate(); handsFreeWatchdog = nil
+        // Its answer is moot now, so a replaced engine it runs on can go.
+        if handsFreeEngineInUse != nil {
+            handsFreeEngineInUse = nil
+            releaseRetiredEngines()
+        }
+    }
+
+    // MARK: - Listening HUD
+
+    private var canShowHandsFreeHUD: Bool {
+        return !recording && (phase == .idle || phase == .finished || handsFreeShowsListening)
+    }
+
+    private func handsFreeSpeechStarted() {
+        guard store.handsFreeListening, !recording else { return }
+        let armed = nowMillis() < handsFreeWakeArmedUntil
+        // With a wake word, talk around the Mac shows nothing until the word is heard.
+        guard settings.wakeWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || armed else { return }
+        // A run's steps or its question stay on screen; what's said is handled when it ends.
+        guard canShowHandsFreeHUD else { return }
+        showHandsFreeListening(hint: armed ? "Say what you want" : "Hands-free · Sayso acts when you pause")
+    }
+
+    private func showHandsFreeListening(hint: String) {
+        let now = nowMillis()
+        if !handsFreeShowsListening { handsFreeListeningSince = now }
+        handsFreeShowsListening = true
+        handsFreeLastLoud = now
+        showHUD(.listening(hint: hint))
+        startQuietTimer()
+    }
+
+    private func handsFreeLevel(_ level: Float) {
+        // The room's own level: follows quiet moments at once and loud ones slowly (~10 s), so
+        // a café that is always above a fixed level doesn't keep "Listening" up for 25 s after
+        // a sound the detector dropped. Loud = like the detector's start: ~10 dB over the room.
+        if handsFreeAmbientLevel < 0 || level < handsFreeAmbientLevel {
+            handsFreeAmbientLevel = level
+        } else {
+            handsFreeAmbientLevel += (level - handsFreeAmbientLevel) * 0.005
+        }
+        guard handsFreeShowsListening else { return }
+        if level > max(0.2, handsFreeAmbientLevel + 0.24) { handsFreeLastLoud = nowMillis() }   // 0.2 ≈ -42 dBFS
+        hud.pushLevel(level)
+    }
+
+    /// A phrase ends after ~0.7 s of quiet and arrives at once. Still nothing 1.6 s after the
+    /// last loud moment means the detector dropped it as noise: take "Listening" down.
+    private func startQuietTimer() {
+        handsFreeQuietTimer?.invalidate()
+        handsFreeQuietTimer = Timer.scheduledTimer(withTimeInterval: 0.4, repeats: true) { [weak self] timer in
+            guard let self = self, self.handsFreeShowsListening else {
+                timer.invalidate()
+                return
+            }
+            let now = nowMillis()
+            let quiet = now - self.handsFreeLastLoud > 1_600 && now > self.handsFreeWakeArmedUntil
+            if quiet || now - self.handsFreeListeningSince > 25_000 {
+                self.endHandsFreeListeningUI()
+            }
+        }
+    }
+
+    /// Takes down hands-free "Listening" — only our own: a run, a question or the talk key own
+    /// the HUD otherwise.
+    func endHandsFreeListeningUI() {
+        handsFreeQuietTimer?.invalidate(); handsFreeQuietTimer = nil
+        guard handsFreeShowsListening else { return }
+        handsFreeShowsListening = false
+        guard !recording, phase == .idle || phase == .finished else { return }
+        if case .listening? = hud.view.state {
+            // Nothing came of it: a clarifying question that was on screen comes back.
+            if !restoreOpenQuestion() { hud.hide() }
+        }
+    }
+
+    // MARK: - Phrases → text
+
+    private func handsFreeUtterance(_ samples: [Float]) {
+        guard store.handsFreeListening, !recording else { return }
+        handsFreeQuietTimer?.invalidate(); handsFreeQuietTimer = nil
+        guard SpeechGate.check(samples) == .speech else {
+            endHandsFreeListeningUI()
+            return
+        }
+        // Only listen to my voice: another voice (YouTube, the TV) is dropped here, before it is
+        // transcribed (VoiceOnly.swift). Off or not learned yet: every phrase goes on.
+        let gen = handsFreeGeneration
+        voiceAllows(samples) { [weak self] mine in
+            guard let self = self, self.store.handsFreeListening, !self.recording, gen == self.handsFreeGeneration else { return }
+            guard mine else {
+                self.endHandsFreeListeningUI()
+                return
+            }
+            self.handsFreeQueue.append(samples)
+            if self.handsFreeQueue.count > 3 { self.handsFreeQueue.removeFirst(self.handsFreeQueue.count - 3) }
+            self.pumpHandsFree()
+        }
+    }
+
+    /// Transcribes the next waiting phrase when the engine is free. Push to talk goes first:
+    /// transcriptionEnded() pumps again when its transcription is over.
+    func pumpHandsFree() {
+        guard !handsFreeBusy, !handsFreeQueue.isEmpty, !recording, activeTranscription == nil else { return }
+        // Like push to talk: while another model loads, the one already loaded keeps working.
+        let usable = store.engineState == .ready || store.engineState == .loading
+        guard let engine = engine, usable else {
+            // Still looking for models (hands-free comes back on at launch before the scan is
+            // done): the same wait as a model that is loading, not "no voice model".
+            if store.engineState == .loading || (store.engineState == .none && store.speechScan != .done) {
+                scheduleHandsFreeRetry()
+            } else {
+                handsFreeQueue.removeAll()
+                endHandsFreeListeningUI()
+                if case .failed(let msg) = store.engineState {
+                    handsFreeProblem(ProblemText.voiceModelFailed(msg))
+                } else {
+                    handsFreeProblem(ProblemText.noVoiceModel())
+                }
+            }
+            return
+        }
+        let samples = handsFreeQueue.removeFirst()
+        handsFreeBusy = true
+        let gen = handsFreeGeneration
+        handsFreeTranscribeToken += 1
+        let token = handsFreeTranscribeToken
+        handsFreeEngineInUse = (token, engine)   // a model switch now keeps this engine until it answers
+        let t0 = nowMillis()
+        let seconds = SpeechGate.seconds(samples)
+        var ended = false
+        let finish: (Result<String, Error>) -> Void = { [weak self] result in
+            guard let self = self, !ended else { return }
+            ended = true
+            if self.handsFreeEngineInUse?.token == token {
+                self.handsFreeEngineInUse = nil
+                self.releaseRetiredEngines()
+            }
+            // Push to talk or a stop replaced it (they already cleared `busy`).
+            guard gen == self.handsFreeGeneration else { return }
+            self.handsFreeBusy = false
+            self.handsFreeWatchdog?.invalidate(); self.handsFreeWatchdog = nil
+            defer { DispatchQueue.main.async { [weak self] in self?.pumpHandsFree() } }
+            if self.recording {
+                Log.info("hands-free phrase dropped: the talk key is held", "handsfree")
+                return
+            }
+            switch result {
+            case .success(let raw):
+                Log.info("hands-free: \(String(format: "%.1f", seconds)) s of speech transcribed in \(Int(nowMillis() - t0)) ms", "handsfree")
+                self.handleHandsFreeTranscript(raw)
+            case .failure(let e):
+                Log.error("hands-free transcription failed: \(e.localizedDescription)", "handsfree")
+                self.endHandsFreeListeningUI()
+                self.handsFreeProblem(ProblemText.transcribeFailed(e))
+            }
+        }
+        // An engine unloaded under a transcription never answers: skip the phrase, don't stall.
+        let limit = max(8, 4 + seconds * 1.5)
+        handsFreeWatchdog?.invalidate()
+        handsFreeWatchdog = Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { _ in
+            Log.error("hands-free: no transcription after \(Int(limit)) s; skipping that phrase", "handsfree")
+            finish(.failure(SaysoError("The voice model didn't answer in \(Int(limit)) seconds.")))
+        }
+        engine.transcribe(samples: samples, completion: finish)
+    }
+
+    private func scheduleHandsFreeRetry() {
+        guard !handsFreeRetryScheduled else { return }
+        handsFreeRetryScheduled = true
+        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+            self?.handsFreeRetryScheduled = false
+            self?.pumpHandsFree()
+        }
+    }
+
+    /// At most one problem every 20 s (an open mic hears a lot), never over a run or a question.
+    private func handsFreeProblem(_ p: Problem) {
+        let now = nowMillis()
+        guard now - handsFreeLastProblemAt > 20_000 else { return }
+        guard !recording, phase != .acting, phase != .confirming, !deps.agent.isRunning else { return }
+        handsFreeLastProblemAt = now
+        showProblem(p)
+    }
+
+    // MARK: - Text → what happens
+
+    func handleHandsFreeTranscript(_ raw: String) {
+        var text = SpeechGate.cleanTranscript(raw, keepShortWords: true)
+        let now = nowMillis()
+
+        // 1. The wake word, when one is set.
+        let wake = settings.wakeWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        let armed = now < handsFreeWakeArmedUntil
+        let questionOnScreen = pendingConfirmation != nil && phase == .confirming
+        if !wake.isEmpty {
+            if let rest = HandsFreeText.strippingWakeWord(wake, from: text) {
+                if SpeechGate.normalize(rest).isEmpty {
+                    // "Sayso" on its own: the request comes next, without the word.
+                    handsFreeWakeArmedUntil = now + 8_000
+                    Log.info("hands-free: wake word heard; listening for the request", "handsfree")
+                    if canShowHandsFreeHUD { showHandsFreeListening(hint: "Say what you want") }
+                    return
+                }
+                text = rest
+                handsFreeBypassUsed = false
+            } else if !armed {
+                // The question on screen says "Say yes or no": a bare answer or "stop" needs no
+                // wake word (like a follow-up question from Siri). Anything else still does,
+                // so talk nearby can't replace the question with a new request.
+                // Sayso's own clarifying question is open: a short answer needs no wake word
+                // either ("Messages", "it's apple.com").
+                // Only once in a row: an answer taken without the wake word that brings another
+                // question back needs the wake word again (talk nearby can't keep a loop of
+                // questions going).
+                let shortAnswer = questionIsOpen && !handsFreeBypassUsed && SpeechGate.normalize(text).split(separator: " ").count <= 8
+                let bareAnswer = questionOnScreen && (HandsFreeText.isBareAnswer(text) || HandsFreeText.isStop(text))
+                guard bareAnswer || shortAnswer else {
+                    Log.debug("hands-free: no wake word; ignored", "handsfree")
+                    endHandsFreeListeningUI()
+                    return
+                }
+                if shortAnswer && !bareAnswer { handsFreeBypassUsed = true }
+            }
+        }
+        handsFreeWakeArmedUntil = 0
+
+        // 2. Turning it off by voice.
+        if HandsFreeText.isTurnOff(text) {
+            endHandsFreeListeningUI()
+            setHandsFree(false, announce: true)
+            return
+        }
+
+        // 3. A run is going: stop it, or answer its question.
+        let running = deps.agent.isRunning || phase == .acting || phase == .confirming
+        if running {
+            if HandsFreeText.isStop(text) {
+                Log.info("hands-free: stop", "handsfree")
+                endHandsFreeListeningUI()
+                stopEverything(reason: "Stopped")
+                return
+            }
+            if pendingConfirmation != nil {
+                // An open mic hears fillers, and speech models write "Okay." on near-silence:
+                // "okay" / "yeah" / "right" alone don't confirm anything here (push to talk,
+                // where the key is held on purpose, still takes them). The question stays.
+                if HandsFreeText.isFillerOnly(text) {
+                    Log.info("hands-free: a filler is not an answer; the question stays", "handsfree")
+                    endHandsFreeListeningUI()
+                    return
+                }
+                switch SpeechGate.confirmationAnswer(text) {
+                case .yes: answerConfirmation(true, by: "voice (hands-free)"); return
+                case .no: answerConfirmation(false, by: "voice (hands-free)"); return
+                case .other: break
+                }
+            }
+        }
+
+        // 4. Not a request: nothing, fillers, speech-model hallucinations, one stray word, a
+        //    yes/no to no question, "stop" with nothing to stop.
+        let request = SpeechGate.cleanTranscript(text)
+        let words = SpeechGate.normalize(request).split(separator: " ").count
+        var ignore: String?
+        if request.isEmpty || HandsFreeText.isFillerOnly(request) {
+            ignore = "nothing to do"
+        } else if words == 1 && !HandsFreeText.isOneWordCommand(request) && !questionIsOpen {
+            ignore = "one word"
+        } else if HandsFreeText.isStop(request) {
+            ignore = "nothing to stop"
+        } else if pendingConfirmation == nil && !questionIsOpen && HandsFreeText.isBareAnswer(request) {
+            ignore = "a yes or no with no question"
+        }
+        if let why = ignore {
+            Log.debug("hands-free: ignored (\(why))", "handsfree")
+            endHandsFreeListeningUI()
+            return
+        }
+
+        // 5. Run it. While a run is going, the brain decides whether these words continue,
+        //    correct or replace it (Agent.run keeps it as the cut-off request).
+        if running { Log.info("hands-free: more words while a request runs; the brain decides whether they continue, correct or replace it", "handsfree") }
+        Log.info("hands-free: heard \(words) words", "handsfree")
+        handsFreeQuietTimer?.invalidate(); handsFreeQuietTimer = nil
+        handsFreeShowsListening = false
+        store.lastHeard = request
+        handleRequestText(request, origin: .voice)
+    }
+}
+
+/// Pure text checks for hands-free phrases (normalized with SpeechGate: lowercase words only).
+enum HandsFreeText {
+    private static let fillers: Set<String> = [
+        "um", "umm", "uh", "uhh", "uhm", "hmm", "hm", "mm", "mmm", "mhm", "ah", "ahh", "oh", "er", "erm",
+        "eh", "okay", "ok", "so", "like", "well", "yeah", "right", "alright", "huh", "whoa", "wow", "hey",
+    ]
+
+    /// Commands that make sense as one word. Destructive ones ("quit", "close", "delete") are
+    /// left out on purpose: an open mic hears stray words.
+    private static let oneWordCommands: Set<String> = [
+        "stop", "cancel", "wait", "undo", "redo", "copy", "paste", "cut", "save", "mute", "unmute",
+        "play", "pause", "resume", "next", "previous", "back", "forward", "refresh", "reload",
+        "screenshot", "enter", "return", "escape", "louder", "quieter", "minimize",
+    ]
+
+    private static let stopPhrases: Set<String> = [
+        "stop", "cancel", "wait", "abort", "stop it", "stop that", "cancel it", "cancel that",
+        "never mind", "nevermind", "forget it", "hold on", "hang on", "wait wait", "stop stop",
+        "stop stop stop", "no stop", "please stop", "stop please", "wait a second", "wait a minute",
+    ]
+
+    private static let offPhrases: Set<String> = [
+        "stop listening", "stop listening please", "please stop listening",
+        "hands free off", "handsfree off", "hands free mode off", "turn off hands free",
+        "turn hands free off", "turn off hands free mode", "turn off handsfree", "disable hands free",
+        "stop hands free", "stop hands free mode", "exit hands free", "end hands free",
+    ]
+
+    private static let onPhrases: Set<String> = [
+        "hands free on", "handsfree on", "hands free mode on", "turn on hands free", "turn hands free on",
+        "turn on hands free mode", "turn on handsfree", "enable hands free", "start hands free",
+        "start hands free mode", "start listening",
+    ]
+
+    private static let answerWords: Set<String> = [
+        "yes", "yeah", "yep", "yup", "no", "nope", "nah", "sure", "ok", "okay", "confirm", "confirmed",
+        "correct", "absolutely", "please", "thanks", "thank", "you", "not", "never", "do", "it", "go",
+        "ahead", "of", "course", "right", "sounds", "good", "fine", "great",
+    ]
+
+    /// Only answer words ("yes", "no thanks", "go ahead"): an answer to a question that isn't there.
+    static func isBareAnswer(_ text: String) -> Bool {
+        let words = SpeechGate.normalize(text).split(separator: " ")
+        return !words.isEmpty && words.count <= 4 && words.allSatisfy { answerWords.contains(String($0)) }
+    }
+
+    static func isFillerOnly(_ text: String) -> Bool {
+        let words = SpeechGate.normalize(text).split(separator: " ")
+        return !words.isEmpty && words.allSatisfy { fillers.contains(String($0)) }
+    }
+
+    static func isOneWordCommand(_ text: String) -> Bool {
+        return oneWordCommands.contains(SpeechGate.normalize(text))
+    }
+
+    static func isStop(_ text: String) -> Bool {
+        let n = SpeechGate.normalize(text)
+        return stopPhrases.contains(n) || SpeechGate.isStopUtterance(text)
+    }
+
+    static func isTurnOff(_ text: String) -> Bool { offPhrases.contains(SpeechGate.normalize(text)) }
+    static func isTurnOn(_ text: String) -> Bool { onPhrases.contains(SpeechGate.normalize(text)) }
+
+    private static let greetings: Set<String> = ["hey", "ok", "okay", "hi", "yo", "oh"]
+
+    /// The text after the wake word when the phrase starts with it ("Sayso, open Safari" →
+    /// "open Safari"; also "Say so open…", "Hey Sayso…", and one letter off for words of five
+    /// letters or more), or nil when it doesn't. Keeps the rest's own spelling and case.
+    static func strippingWakeWord(_ wake: String, from text: String) -> String? {
+        let target = SpeechGate.normalize(wake).replacingOccurrences(of: " ", with: "")
+        guard !target.isEmpty else { return text }
+        let tokens = text.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).map(String.init)
+        guard !tokens.isEmpty else { return nil }
+        for skip in [0, 1] {
+            guard skip < tokens.count else { break }
+            if skip == 1 && !greetings.contains(SpeechGate.normalize(tokens[0])) { continue }
+            var joined = ""
+            for k in skip..<min(tokens.count, skip + 4) {
+                joined += SpeechGate.normalize(tokens[k]).replacingOccurrences(of: " ", with: "")
+                let close = target.count >= 5 && joined.count >= target.count - 1
+                    && editDistance(joined, target) <= 1
+                if joined == target || close {
+                    let rest = tokens[(k + 1)...].joined(separator: " ")
+                    let trim = CharacterSet(charactersIn: ",.;:!?-–—").union(.whitespacesAndNewlines)
+                    return rest.trimmingCharacters(in: trim)
+                }
+                if joined.count > target.count + 1 { break }
+            }
+        }
+        return nil
+    }
+
+    /// Levenshtein distance for short words.
+    static func editDistance(_ a: String, _ b: String) -> Int {
+        let x = Array(a), y = Array(b)
+        if x.isEmpty { return y.count }
+        if y.isEmpty { return x.count }
+        var prev = Array(0...y.count)
+        var cur = [Int](repeating: 0, count: y.count + 1)
+        for i in 1...x.count {
+            cur[0] = i
+            for j in 1...y.count {
+                cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (x[i - 1] == y[j - 1] ? 0 : 1))
+            }
+            swap(&prev, &cur)
+        }
+        return prev[y.count]
+    }
+}
