@@ -1,4 +1,4 @@
-# Using Sayso
+# Using VeloDive
 
 A short reference: the keys, what you can say, the hands-free words and the safety rules.
 For setup, models, permissions and building, see the [README](../README.md).
@@ -8,32 +8,32 @@ For setup, models, permissions and building, see the [README](../README.md).
 | Keys | What they do |
 |---|---|
 | Hold Right Option (⌥) alone | Talk, then let go to send. The default talk key. |
-| Hold the talk shortcut | Talk, then let go to send. ⌃⌥Space until you change it (⌘F on the Mac Sayso was made on). |
+| Hold the talk shortcut | Talk, then let go to send. ⌃⌥Space until you change it (⌘F on the Mac VeloDive was made on). |
 | ⌃⌥K (Control-Option-K) | Type a command instead of saying it. |
 | ⌃⌥H (Control-Option-H) | Hands-free listening on or off. |
-| Esc twice, within 1 s | Stop whatever Sayso is doing. |
+| Esc twice, within 1 s | Stop whatever VeloDive is doing. |
 | Esc | Answer "no" to a question on screen. |
-| ⌘, | Settings, when a Sayso window is in front. |
+| ⌘, | Settings, when a VeloDive window is in front. |
 
-Change the talk key in Settings › General (see [Talking to Sayso](../README.md#talking-to-sayso)).
+Change the talk key in Settings › General (see [Talking to VeloDive](../README.md#talking-to-velodive)).
 
 ## The bar at the top of the screen
 
 | What you see | What it means |
 |---|---|
-| **Listening**, with moving bars | Sayso hears you. Let go of the key to send. |
+| **Listening**, with moving bars | VeloDive hears you. Let go of the key to send. |
 | **Transcribing** | Your voice is being turned into text. |
-| A step, with a **Stop** button | Sayso is working. The text says what it's doing now. |
+| A step, with a **Stop** button | VeloDive is working. The text says what it's doing now. |
 | A question, with **Confirm** and **Cancel** | A risky step waits for you. It cancels itself after 15 s. |
 | A tick and a short summary | Done. An answer to a question stays up longer, so you can read it. |
 | A problem and how to fix it | Something is wrong. There's often a button that opens the right setting. |
 
 The bar never takes the keyboard from the app you're using. Questions and problems always
-show. The rest hides when you turn off Settings › General › **Show what Sayso is doing**.
+show. The rest hides when you turn off Settings › General › **Show what VeloDive is doing**.
 
 ## Simple commands
 
-These run at once, with no AI. Sayso doesn't guess here: anything it isn't sure about goes
+These run at once, with no AI. VeloDive doesn't guess here: anything it isn't sure about goes
 to the AI instead.
 
 | Kind | Say |
@@ -53,7 +53,7 @@ to the AI instead.
 | Mac | "take a screenshot" (saved to the Desktop), "show desktop", "mission control" |
 | In a browser | "go back", "go forward", "reload", "address bar" (back and forward work in Finder too) |
 
-Websites Sayso knows by name: YouTube, Gmail, Google, GitHub, X (Twitter), Reddit, Netflix,
+Websites VeloDive knows by name: YouTube, Gmail, Google, GitHub, X (Twitter), Reddit, Netflix,
 ChatGPT, Claude, Google Maps, Amazon, Wikipedia, LinkedIn, Instagram, Facebook and WhatsApp
 Web. Any address like "apple.com" works too. A search that names a browser ("search cats in
 Safari") stays in that browser. Other searches open in your default browser.
@@ -107,8 +107,8 @@ These work in hands-free mode. Some work with the talk key too (see below).
 | anything else, while a request runs | Replaces that request. |
 
 With a wake word set (Settings › General › **Only act when I start with:**), every phrase
-must start with it, like "Sayso, open Notes", except a bare "yes", "no" or "stop" while a
-question is on screen. "Sayso" on its own makes the next phrase, within 8 s, count without
+must start with it, like "VeloDive, open Notes", except a bare "yes", "no" or "stop" while a
+question is on screen. "VeloDive" on its own makes the next phrase, within 8 s, count without
 it.
 
 With the talk key, "stop", "cancel" or "never mind" on their own also stop a request, and
@@ -117,7 +117,7 @@ six words counts as a new request, and the waiting step is not done.
 
 ## Questions before risky steps
 
-When **Ask Before Risky Actions** is on (the default), Sayso asks before a step the AI
+When **Ask Before Risky Actions** is on (the default), VeloDive asks before a step the AI
 chose that:
 
 - presses or clicks something labelled send, delete, remove, erase, trash, buy, purchase,
@@ -141,14 +141,14 @@ any combination with the power or eject key.
 **Asked for in plain words, done without a question:** a simple command you said yourself,
 like "quit Safari" or "close this tab", runs at once.
 
-## Where Sayso keeps things
+## Where VeloDive keeps things
 
 | What | Where |
 |---|---|
-| Settings | macOS preferences for `com.sayso.mac` |
-| Voice models you download | `~/Library/Application Support/Sayso/Models` |
-| The log | `~/Library/Logs/Sayso/sayso.log` (and one older copy, `sayso.log.1`) |
-| Test results, with `--allow-cli` only | `~/Library/Logs/Sayso/cli-results.jsonl` and `status.json` |
+| Settings | macOS preferences for `com.velodive.mac` |
+| Voice models you download | `~/Library/Application Support/VeloDive/Models` |
+| The log | `~/Library/Logs/VeloDive/velodive.log` (and one older copy, `velodive.log.1`) |
+| Test results, with `--allow-cli` only | `~/Library/Logs/VeloDive/cli-results.jsonl` and `status.json` |
 
-Sayso never saves recordings or pictures of your screen on its own. A picture is saved only
-when you ask for one: "take a screenshot", or `sayso-cli ax --screenshot out.jpg`.
+VeloDive never saves recordings or pictures of your screen on its own. A picture is saved only
+when you ask for one: "take a screenshot", or `velodive-cli ax --screenshot out.jpg`.

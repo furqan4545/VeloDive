@@ -1,6 +1,6 @@
-# Sayso — architecture and build brief
+# VeloDive — architecture and build brief
 
-Sayso is a small native macOS app: hold a key, say what you want, and it does it on your Mac.
+VeloDive is a small native macOS app: hold a key, say what you want, and it does it on your Mac.
 It is our own rebuild of the ideas in Freefall (github.com/walidboulanouar/freefall, MIT),
 written from scratch as ONE Swift process (no Python brain, no WebSocket).
 
@@ -26,27 +26,27 @@ Read the ones for your module. Freefall is MIT: porting a snippet is fine, add
   (≤ 0.25 s) and every walk has a total budget.
 - **Local only:** speech and models run on this Mac. Nothing is sent anywhere except to local model
   servers on 127.0.0.1 / localhost, and model downloads the user clicked.
-- **Never log** passwords, secure-field values, or audio. Use `Log.info/debug/error` from SaysoShared.
+- **Never log** passwords, secure-field values, or audio. Use `Log.info/debug/error` from VeloDiveShared.
 
 ## Modules, owners, files
 
-The package (`Package.swift`) has one target per module. Each module only depends on `SaysoShared`
-(the contract in `Sources/SaysoShared/Contract.swift` + `Support.swift`). **Do not edit SaysoShared
+The package (`Package.swift`) has one target per module. Each module only depends on `VeloDiveShared`
+(the contract in `Sources/VeloDiveShared/Contract.swift` + `Support.swift`). **Do not edit VeloDiveShared
 or Package.swift** — if the contract truly blocks you, work around it inside your module and say so
 in your report. Delete the `Placeholder.swift` in your target.
 
 | Target | Owner | Public entry point (exact names) |
 |---|---|---|
-| `CTranscribe` + `SaysoSpeech` | Speech builder | `public enum SpeechModule` |
-| `SaysoBrain` | Brain builder | `public enum BrainModule` |
-| `SaysoControl` | Control builder | `public enum ControlModule` |
-| `SaysoApp` + `Sources/Sayso/main.swift` | App builder | `public final class SaysoAppController` |
-| `sayso-cli`, `scripts/`, `Resources/`, README | Build builder | `scripts/build.sh` |
+| `CTranscribe` + `VeloDiveSpeech` | Speech builder | `public enum SpeechModule` |
+| `VeloDiveBrain` | Brain builder | `public enum BrainModule` |
+| `VeloDiveControl` | Control builder | `public enum ControlModule` |
+| `VeloDiveApp` + `Sources/VeloDive/main.swift` | App builder | `public final class VeloDiveAppController` |
+| `velodive-cli`, `scripts/`, `Resources/`, README | Build builder | `scripts/build.sh` |
 
 ### Factories (exact signatures — the app's `main.swift` and the CLI call these)
 
 ```swift
-// SaysoSpeech
+// VeloDiveSpeech
 public enum SpeechModule {
     public static func makeRecorder() -> AudioCapturing
     public static func makeScanner() -> SpeechModelScanning
@@ -56,7 +56,7 @@ public enum SpeechModule {
     public static func appleBuiltInModel() -> SpeechModelInfo?                 // nil if not on-device capable
     public static var engineAvailable: Bool { get }                            // libtranscribe loads here
 }
-// SaysoBrain
+// VeloDiveBrain
 public enum BrainModule {
     public static func makeLLMScanner() -> LLMScanning
     public static func makeClient(for model: LLMModelInfo) -> LLMClient
@@ -66,15 +66,15 @@ public enum BrainModule {
     public static func parseInstant(_ text: String) -> [Action]?   // instant grammar, nil = needs planner
     public static func parseLine(_ line: String) -> Action?        // one planner line
 }
-// SaysoControl
+// VeloDiveControl
 public enum ControlModule {
     public static func makeScreenReader() -> ScreenReading
     public static func makeExecutor() -> ActionExecuting
     public static func makeInputGuard() -> InputGuarding
     public static func makePermissions() -> PermissionChecking
 }
-// SaysoApp
-public final class SaysoAppController: NSObject {
+// VeloDiveApp
+public final class VeloDiveAppController: NSObject {
     public init(deps: AppDependencies, settings: Settings)
     public func start(arguments: [String])   // call from applicationDidFinishLaunching
 }
@@ -205,20 +205,20 @@ do not set AXEnhancedUserInterface).
 Foreground — real HID events (`.cghidEventTap`), apps come to the front, pointer moves. Most
 reliable for canvas apps and games. Any real user mouse/key input pauses/stops the run.
 
-All posted events: private `CGEventSource`, `.eventSourceUserData = saysoSyntheticEventTag`,
+All posted events: private `CGEventSource`, `.eventSourceUserData = veloDiveSyntheticEventTag`,
 `localEventsSuppressionInterval = 0`.
 
 ## Speech models
 
 Runtime: **transcribe.cpp v0.6.0** (MIT), loaded with `dlopen` from `Paths.transcribeLibDir`
-(`Sayso.app/Contents/Frameworks/transcribe/`, dev: `Vendor/transcribe/lib`). Header vendored at
+(`VeloDive.app/Contents/Frameworks/transcribe/`, dev: `Vendor/transcribe/lib`). Header vendored at
 `Sources/CTranscribe/include/transcribe.h`. Runs GGUF (Parakeet, Whisper, Moonshine, …) and legacy
 whisper.cpp `ggml-*.bin`. Metal on Apple silicon, CPU on Intel. Libraries need macOS 11+; on 10.15
 (or if dlopen fails) fall back to Apple's on-device `SFSpeechRecognizer` (never server recognition).
 
 Detection (before ever offering a download) — scan, validate magic (`GGUF`, or legacy ggml
 `0x67676d6c`), skip test files (`for-tests-*`) and VAD models from the ASR list:
-- `~/Library/Application Support/Sayso/Models` (ours)
+- `~/Library/Application Support/VeloDive/Models` (ours)
 - Hex: `~/Library/Application Support/hex/models/*.gguf` (this Mac: parakeet-unified-en-0.6b-Q8_0.gguf)
 - Handy, VoiceInk, MacWhisper, Superwhisper, Buzz app folders; whisper.cpp caches (`~/.cache/whisper`,
   `~/.cache/hyperframes/whisper/models`, `/opt/homebrew/share/whisper-cpp`), `~/models`
@@ -248,13 +248,13 @@ families (holo2, qwen3.5, qwen4, qwen3-vl, ui-tars, molmo, qwen2.5vl; gemma3/lla
 fit in RAM, already loaded. Planner = best vision model when one exists (one model in memory),
 else best text model with tools. No vision model → suggest (Ollama pull, with the user's click):
 Apple silicon ≥16 GB `qwen3.5:4b` (~3.3 GB); else `qwen3.5:2b` (~2.7 GB). Intel note: Ollama needs
-macOS 14+ and runs CPU only (slow) — Sayso still works there through accessibility + instant commands.
+macOS 14+ and runs CPU only (slow) — VeloDive still works there through accessibility + instant commands.
 
 ## UI (AppKit) — Apple HIG decisions
 
 - Menu bar extra (`NSStatusItem`, template icon; SF Symbol `waveform` on 11+, drawn bars on 10.15),
   `LSUIElement` (no Dock icon). Menu always shows the same items; unusable ones are disabled, not
-  hidden (the-menu-bar.md › Best practices). Settings… ⌘, and Quit Sayso ⌘Q.
+  hidden (the-menu-bar.md › Best practices). Settings… ⌘, and Quit VeloDive ⌘Q.
 - Listening HUD: a **non-activating** floating panel (never steals focus), top-centre below the menu
   bar on the screen with the pointer, ~420 pt wide, `NSVisualEffectView` `.hudWindow` material with a
   solid fallback when Reduce Transparency is on (panels.md › HUD — justified because a standard panel
@@ -262,35 +262,35 @@ macOS 14+ and runs CPU only (slow) — Sayso still works there through accessibi
   text) · Needs confirmation (Confirm / Cancel buttons) · Done (✓, summary) · Problem (plain
   sentence + how to fix). Fades 0.15 s; no motion when Reduce Motion is on. VoiceOver announcements.
 - Type a Command panel (⌃⌥K): Spotlight-like field, Return runs, Esc closes.
-- Onboarding window (Welcome to Sayso): 1 Permissions (Microphone, Accessibility, Screen Recording
+- Onboarding window (Welcome to VeloDive): 1 Permissions (Microphone, Accessibility, Screen Recording
   — optional, for seeing the screen) with live status, explained in context (privacy.md); 2 Voice —
   models found on this Mac, or the download menu (downloads never block: you can continue and type
   commands meanwhile — onboarding.md › Don't let large downloads hinder onboarding); 3 Brain — local
   models found, which can see; or a suggestion; 4 Try it. Skippable; re-open from the menu.
-- Settings window (title "Sayso Settings", toolbar panes General · Voice · Brain · Permissions,
+- Settings window (title "VeloDive Settings", toolbar panes General · Voice · Brain · Permissions,
   minimize/zoom dimmed, remembers last pane — settings.md).
 - System font only, 13 pt body / 11 pt secondary (desktop min 10 pt), semantic colours
   (`labelColor`, `secondaryLabelColor`, `controlAccentColor`), light/dark automatic, no custom
   appearance switch, controls ≥ 20×20 pt, full keyboard access, every icon-only button has an
   accessibility label. One accent: the system accent colour. Copy is plain words, title-case
   buttons ("Allow Microphone", "Download Parakeet Small", "Use This Model").
-- Errors say what's wrong and how to fix it: "Sayso can't press buttons yet — turn on Sayso in
+- Errors say what's wrong and how to fix it: "VeloDive can't press buttons yet — turn on VeloDive in
   System Settings › Privacy & Security › Accessibility."
 
 ## Test hooks (used to verify the app live)
 
-- `Sayso --render-ui <dir>`: renders onboarding steps, settings panes and every HUD state to PNGs
+- `VeloDive --render-ui <dir>`: renders onboarding steps, settings panes and every HUD state to PNGs
   (fake data, no permissions) and exits.
-- `Sayso --allow-cli`: listens for DistributedNotificationCenter `com.sayso.mac.command`
-  (`userInfo: text, id, dryRun "1"/"0"`), `com.sayso.mac.say-file` (`path` of a 16 kHz WAV:
-  transcribe then run, the full voice path), and `com.sayso.mac.status`. Results append as JSON lines
-  to `~/Library/Logs/Sayso/cli-results.jsonl` (`id`, `ok`, `text`, `summary`, `events` with timings);
-  status to `~/Library/Logs/Sayso/status.json`. Off unless the flag is given.
-- `sayso-cli`: `scan`, `transcribe <wav> [--model path]`, `instant "<text>"`, `ax [--pid N]`,
+- `VeloDive --allow-cli`: listens for DistributedNotificationCenter `com.velodive.mac.command`
+  (`userInfo: text, id, dryRun "1"/"0"`), `com.velodive.mac.say-file` (`path` of a 16 kHz WAV:
+  transcribe then run, the full voice path), and `com.velodive.mac.status`. Results append as JSON lines
+  to `~/Library/Logs/VeloDive/cli-results.jsonl` (`id`, `ok`, `text`, `summary`, `events` with timings);
+  status to `~/Library/Logs/VeloDive/status.json`. Off unless the flag is given.
+- `velodive-cli`: `scan`, `transcribe <wav> [--model path]`, `instant "<text>"`, `ax [--pid N]`,
   `plan "<text>" [--run]` (dry run unless --run), `send "<text>" [--run]`, `say-file <wav>`, `status`.
 
 ## Build
 
-`scripts/build.sh` → `build/Sayso.app` (universal), signed with the "Apple Development" identity
+`scripts/build.sh` → `build/VeloDive.app` (universal), signed with the "Apple Development" identity
 found in the keychain (stable signature keeps macOS permissions across rebuilds; ad-hoc fallback).
 Dylibs in `Contents/Frameworks/transcribe/`. `scripts/build.sh --dev` = quick arm64 debug bundle.

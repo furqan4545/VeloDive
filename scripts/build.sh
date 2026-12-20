@@ -1,22 +1,22 @@
 #!/bin/bash
-# Builds Sayso.app and sayso-cli into ./build with only the Command Line Tools (no Xcode).
+# Builds VeloDive.app and velodive-cli into ./build with only the Command Line Tools (no Xcode).
 #
 #   scripts/build.sh          Release, universal (Apple silicon + Intel). Builds an arm64
 #                             slice (macOS 11+) and an x86_64 slice (macOS 10.15+) side by
-#                             side, joins them with lipo, assembles build/Sayso.app with the
+#                             side, joins them with lipo, assembles build/VeloDive.app with the
 #                             speech engine libraries, signs it, checks it, and puts a
-#                             universal build/sayso-cli next to it.
+#                             universal build/velodive-cli next to it.
 #   scripts/build.sh --dev    Quick debug bundle for this Mac's CPU only. Same path and same
-#                             signature, so macOS keeps Sayso's permissions.
+#                             signature, so macOS keeps VeloDive's permissions.
 #   scripts/build.sh --clean  Delete ./build first (full rebuild). Combines with --dev.
 #
 # Environment:
-#   SAYSO_SIGN_IDENTITY  Signing identity: a name or SHA-1 from
-#                        `security find-identity -v -p codesigning`, or "-" for ad hoc.
-#                        Default: your "Apple Development" identity (a stable signature,
-#                        so Microphone / Accessibility / Screen Recording grants survive
-#                        rebuilds). A "Developer ID Application" identity also turns on
-#                        the hardened runtime and a secure timestamp (for notarization).
+#   VELODIVE_SIGN_IDENTITY  Signing identity: a name or SHA-1 from
+#                           `security find-identity -v -p codesigning`, or "-" for ad hoc.
+#                           Default: your "Apple Development" identity (a stable signature,
+#                           so Microphone / Accessibility / Screen Recording grants survive
+#                           rebuilds). A "Developer ID Application" identity also turns on
+#                           the hardened runtime and a secure timestamp (for notarization).
 #
 # Everything is quoted: the project path has spaces and a curly apostrophe.
 
@@ -28,8 +28,8 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build"
 LOGS="$BUILD/logs"
 STAGE="$BUILD/stage"
-APP="$BUILD/Sayso.app"
-CLI_OUT="$BUILD/sayso-cli"
+APP="$BUILD/VeloDive.app"
+CLI_OUT="$BUILD/velodive-cli"
 # The bundle is assembled and signed in a private folder outside the project. When the
 # project sits in an iCloud Drive folder (Desktop/Documents sync), the file provider puts a
 # Finder "bundle" flag (com.apple.FinderInfo) back on every .app folder within a second of
@@ -40,7 +40,7 @@ APP_TMP=""
 
 PLIST="$ROOT/Resources/Info.plist"
 ICON="$ROOT/Resources/AppIcon.icns"
-ENTITLEMENTS="$ROOT/Resources/Sayso.entitlements"
+ENTITLEMENTS="$ROOT/Resources/VeloDive.entitlements"
 VENDOR_LIB="$ROOT/Vendor/transcribe/lib"
 VENDOR_LICENSES="$ROOT/Vendor/transcribe/licenses"
 
@@ -121,7 +121,7 @@ sck_kind() { # file arch
 }
 
 # Strong (non-weak) load commands for libraries that don't exist on the slice's minimum
-# macOS. Any of these makes Sayso fail to launch there, so they are build errors.
+# macOS. Any of these makes VeloDive fail to launch there, so they are build errors.
 too_new_links() { # file arch
     otool -arch "$2" -l "$1" | awk -v arch="$2" '
         $1 == "cmd" { cmd = $2 }
@@ -238,11 +238,11 @@ HARDENED=0
 pick_identity() {
     local identities line count
     identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
-    if [ -n "${SAYSO_SIGN_IDENTITY:-}" ]; then
-        SIGN_ID="$SAYSO_SIGN_IDENTITY"
+    if [ -n "${VELODIVE_SIGN_IDENTITY:-}" ]; then
+        SIGN_ID="$VELODIVE_SIGN_IDENTITY"
         if [ "$SIGN_ID" != "-" ]; then
             line="$(printf '%s\n' "$identities" | grep -F -- "$SIGN_ID" | head -n 1 || true)"
-            [ -n "$line" ] || die "SAYSO_SIGN_IDENTITY=\"$SIGN_ID\" is not a valid signing identity in your keychain. List them with: security find-identity -v -p codesigning"
+            [ -n "$line" ] || die "VELODIVE_SIGN_IDENTITY=\"$SIGN_ID\" is not a valid signing identity in your keychain. List them with: security find-identity -v -p codesigning"
             SIGN_LABEL="$(printf '%s\n' "$line" | sed -E 's/^[^"]*"(.*)"[^"]*$/\1/')"
         fi
     else
@@ -253,7 +253,7 @@ pick_identity() {
             SIGN_ID="$(printf '%s\n' "$line" | awk '{ print $2 }')"
             SIGN_LABEL="$(printf '%s\n' "$line" | sed -E 's/^[^"]*"(.*)"[^"]*$/\1/')"
             if [ "$count" -gt 1 ]; then
-                say "    $count Apple Development identities found; using the first. Choose with SAYSO_SIGN_IDENTITY."
+                say "    $count Apple Development identities found; using the first. Choose with VELODIVE_SIGN_IDENTITY."
             fi
         else
             SIGN_ID="-"
@@ -287,16 +287,16 @@ for tool in swift lipo codesign otool security strip ditto plutil xattr; do
         die "\"$tool\" was not found. Install Apple's Command Line Tools: xcode-select --install"
 done
 [ -x /usr/libexec/PlistBuddy ] || die "/usr/libexec/PlistBuddy is missing (it ships with macOS)."
-need_file "$ROOT/Package.swift" "Package.swift is missing. Run this script from the Sayso project."
+need_file "$ROOT/Package.swift" "Package.swift is missing. Run this script from the VeloDive project."
 need_file "$PLIST" "Resources/Info.plist is missing."
 need_file "$VENDOR_LIB/libtranscribe.dylib" "The speech engine (Vendor/transcribe/lib/libtranscribe.dylib) is missing."
 plutil -lint "$PLIST" > /dev/null || die "Resources/Info.plist is not a valid property list."
 PLIST_EXE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST")"
 PLIST_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
 PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
-[ "$PLIST_EXE" = "Sayso" ] || die "Info.plist CFBundleExecutable is \"$PLIST_EXE\"; it must be \"Sayso\"."
+[ "$PLIST_EXE" = "VeloDive" ] || die "Info.plist CFBundleExecutable is \"$PLIST_EXE\"; it must be \"VeloDive\"."
 say "    $(swift --version 2>&1 | head -n 1)"
-say "    Sayso $PLIST_VERSION ($PLIST_ID), $MODE build"
+say "    VeloDive $PLIST_VERSION ($PLIST_ID), $MODE build"
 
 if [ "$CLEAN" = 1 ]; then
     say "    --clean: deleting build/"
@@ -323,18 +323,18 @@ if [ "$MODE" = "release" ]; then
     wait_builds
     ARM_BIN="$(bin_path release "$ARM_TRIPLE" "$ARM_SCRATCH")"
     X86_BIN="$(bin_path release "$X86_TRIPLE" "$X86_SCRATCH" "${X86_FLAGS[@]}")"
-    for f in "$ARM_BIN/Sayso" "$ARM_BIN/sayso-cli" "$X86_BIN/Sayso" "$X86_BIN/sayso-cli"; do
+    for f in "$ARM_BIN/VeloDive" "$ARM_BIN/velodive-cli" "$X86_BIN/VeloDive" "$X86_BIN/velodive-cli"; do
         need_file "$f" "swift build finished but $f is missing."
     done
 
-    # ScreenCaptureKit (macOS 12.3+) must be a weak load command or Sayso can't launch on
+    # ScreenCaptureKit (macOS 12.3+) must be a weak load command or VeloDive can't launch on
     # 10.15-12.2. Package.swift passes -weak_framework, and the linker also weakens a
     # framework whose symbols are all availability-gated. If a future change still makes it
     # strong (e.g. an ungated autolinked reference), rebuild that slice once without the
     # compiler's autolink entry so the -weak_framework link is the only one.
     for arch in arm64 x86_64; do
         if [ "$arch" = arm64 ]; then bin="$ARM_BIN"; else bin="$X86_BIN"; fi
-        if [ "$(sck_kind "$bin/Sayso" "$arch")" = "strong" ]; then
+        if [ "$(sck_kind "$bin/VeloDive" "$arch")" = "strong" ]; then
             step "ScreenCaptureKit is strongly linked in the $arch slice: rebuilding it weak-only"
             if [ "$arch" = arm64 ]; then
                 start_build arm64-sck release "$ARM_TRIPLE" "$ARM_SCRATCH" "${SCK_FIX_FLAGS[@]}"
@@ -351,8 +351,8 @@ if [ "$MODE" = "release" ]; then
     step "Joining the slices with lipo"
     rm -rf "$STAGE"
     mkdir -p "$STAGE"
-    lipo -create "$ARM_BIN/Sayso" "$X86_BIN/Sayso" -output "$STAGE/Sayso"
-    lipo -create "$ARM_BIN/sayso-cli" "$X86_BIN/sayso-cli" -output "$STAGE/sayso-cli"
+    lipo -create "$ARM_BIN/VeloDive" "$X86_BIN/VeloDive" -output "$STAGE/VeloDive"
+    lipo -create "$ARM_BIN/velodive-cli" "$X86_BIN/velodive-cli" -output "$STAGE/velodive-cli"
     ARCHS=("arm64:$ARM_MINOS" "x86_64:$X86_MINOS")
 else
     if [ "$(sysctl -n hw.optional.arm64 2> /dev/null || echo 0)" = 1 ]; then
@@ -365,12 +365,12 @@ else
     start_build "dev" debug "$DEV_TRIPLE" "$DEV_SCRATCH" ${DEV_FLAGS[@]+"${DEV_FLAGS[@]}"}
     wait_builds
     DEV_BIN="$(bin_path debug "$DEV_TRIPLE" "$DEV_SCRATCH" ${DEV_FLAGS[@]+"${DEV_FLAGS[@]}"})"
-    need_file "$DEV_BIN/Sayso" "swift build finished but $DEV_BIN/Sayso is missing."
-    need_file "$DEV_BIN/sayso-cli" "swift build finished but $DEV_BIN/sayso-cli is missing."
+    need_file "$DEV_BIN/VeloDive" "swift build finished but $DEV_BIN/VeloDive is missing."
+    need_file "$DEV_BIN/velodive-cli" "swift build finished but $DEV_BIN/velodive-cli is missing."
     rm -rf "$STAGE"
     mkdir -p "$STAGE"
-    cp "$DEV_BIN/Sayso" "$STAGE/Sayso"
-    cp "$DEV_BIN/sayso-cli" "$STAGE/sayso-cli"
+    cp "$DEV_BIN/VeloDive" "$STAGE/VeloDive"
+    cp "$DEV_BIN/velodive-cli" "$STAGE/velodive-cli"
     ARCHS=("$DEV_ARCH:$DEV_MINOS")
 fi
 COMPILE_SECONDS=$((SECONDS - BUILD_START))
@@ -378,7 +378,7 @@ COMPILE_SECONDS=$((SECONDS - BUILD_START))
 # MARK: - 3. Check the executables
 
 step "Checking architectures, minimum macOS and weak links"
-for exe in "$STAGE/Sayso" "$STAGE/sayso-cli"; do
+for exe in "$STAGE/VeloDive" "$STAGE/velodive-cli"; do
     name="$(basename "$exe")"
     for spec in "${ARCHS[@]}"; do
         arch="${spec%%:*}"
@@ -402,7 +402,7 @@ Gate the code with if #available and keep the framework weak-linked."
         say "    $name $arch: minimum macOS $got, $sck_note"
     done
 done
-say "    Sayso architectures: $(lipo -archs "$STAGE/Sayso")"
+say "    VeloDive architectures: $(lipo -archs "$STAGE/VeloDive")"
 DYLIB_MINOS="$(minos_of "$VENDOR_LIB/libtranscribe.dylib" "$(lipo -archs "$VENDOR_LIB/libtranscribe.dylib" | awk '{ print $1 }')")"
 say "    transcribe.cpp libraries need macOS $DYLIB_MINOS (older Macs use Apple's on-device speech instead)"
 
@@ -410,22 +410,22 @@ if [ "$MODE" = "release" ]; then
     # Strip local symbols and debug info (keeps exported symbols; dlopen/dlsym unaffected).
     # Unstripped copies stay in build/symbols for symbolicating crash reports with atos.
     mkdir -p "$BUILD/symbols"
-    cp "$STAGE/Sayso" "$BUILD/symbols/Sayso"
-    cp "$STAGE/sayso-cli" "$BUILD/symbols/sayso-cli"
-    before="$(file_size "$STAGE/Sayso")"
-    strip -S -x "$STAGE/Sayso"
-    strip -S -x "$STAGE/sayso-cli"
-    say "    stripped Sayso: $(mb "$before") -> $(mb "$(file_size "$STAGE/Sayso")") (unstripped copy in build/symbols)"
+    cp "$STAGE/VeloDive" "$BUILD/symbols/VeloDive"
+    cp "$STAGE/velodive-cli" "$BUILD/symbols/velodive-cli"
+    before="$(file_size "$STAGE/VeloDive")"
+    strip -S -x "$STAGE/VeloDive"
+    strip -S -x "$STAGE/velodive-cli"
+    say "    stripped VeloDive: $(mb "$before") -> $(mb "$(file_size "$STAGE/VeloDive")") (unstripped copy in build/symbols)"
 fi
 
-# MARK: - 4. Assemble Sayso.app
+# MARK: - 4. Assemble VeloDive.app
 
-step "Assembling Sayso.app"
-SIGN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/sayso-sign.XXXXXX")"
-APP_TMP="$SIGN_DIR/Sayso.app"
+step "Assembling VeloDive.app"
+SIGN_DIR="$(mktemp -d "${TMPDIR:-/tmp}/velodive-sign.XXXXXX")"
+APP_TMP="$SIGN_DIR/VeloDive.app"
 mkdir -p "$APP_TMP/Contents/MacOS" "$APP_TMP/Contents/Resources/Licenses" \
          "$APP_TMP/Contents/Frameworks/transcribe"
-cp "$STAGE/Sayso" "$APP_TMP/Contents/MacOS/Sayso"
+cp "$STAGE/VeloDive" "$APP_TMP/Contents/MacOS/VeloDive"
 cp "$PLIST" "$APP_TMP/Contents/Info.plist"
 printf 'APPL????' > "$APP_TMP/Contents/PkgInfo"
 cp "$ICON" "$APP_TMP/Contents/Resources/AppIcon.icns"
@@ -440,9 +440,9 @@ fi
 if [ -f "$ROOT/NOTICE" ]; then cp "$ROOT/NOTICE" "$APP_TMP/Contents/Resources/NOTICE"; fi
 # Only listen to my voice: sherpa-onnx's C API and its onnxruntime (dlopen'ed from
 # Contents/Frameworks/voice; they find each other through @loader_path) and the CAM++ speaker
-# model (Contents/Resources/Voice). From $SAYSO_VOICE_SRC, else ~/models/sayso-voiceprint, which
-# is outside the iCloud-synced Desktop. Missing: Sayso builds without it (Settings says so).
-VOICE_SRC="${SAYSO_VOICE_SRC:-$HOME/models/sayso-voiceprint}"
+# model (Contents/Resources/Voice). From $VELODIVE_VOICE_SRC, else ~/models/velodive-voiceprint, which
+# is outside the iCloud-synced Desktop. Missing: VeloDive builds without it (Settings says so).
+VOICE_SRC="${VELODIVE_VOICE_SRC:-$HOME/models/velodive-voiceprint}"
 VOICE_LIB="$(ls -d "$VOICE_SRC"/sherpa-onnx-*/lib 2> /dev/null | sort | tail -1 || true)"
 VOICE_BUNDLED=0
 if [ -n "$VOICE_LIB" ] && [ -f "$VOICE_LIB/libsherpa-onnx-c-api.dylib" ] && [ -f "$VOICE_LIB/libonnxruntime.dylib" ] \
@@ -465,15 +465,15 @@ fi
 
 step "Signing ($SIGN_LABEL)"
 if [ "$SIGN_ID" = "-" ]; then
-    if [ -n "${SAYSO_SIGN_IDENTITY:-}" ]; then
-        why="SAYSO_SIGN_IDENTITY is \"-\", so Sayso is signed ad hoc."
+    if [ -n "${VELODIVE_SIGN_IDENTITY:-}" ]; then
+        why="VELODIVE_SIGN_IDENTITY is \"-\", so VeloDive is signed ad hoc."
     else
-        why="No \"Apple Development\" signing identity was found, so Sayso is signed ad hoc."
+        why="No \"Apple Development\" signing identity was found, so VeloDive is signed ad hoc."
     fi
     warn "$why
-         macOS will forget Sayso's Microphone, Accessibility and Screen Recording
+         macOS will forget VeloDive's Microphone, Accessibility and Screen Recording
          permissions after every rebuild. Add an Apple Development certificate to your
-         keychain (or set SAYSO_SIGN_IDENTITY) to keep them."
+         keychain (or set VELODIVE_SIGN_IDENTITY) to keep them."
 fi
 # Inside out: the libraries first, then the app that seals them.
 for lib in "$APP_TMP/Contents/Frameworks/transcribe/"*.dylib; do
@@ -485,33 +485,33 @@ if [ "$VOICE_BUNDLED" = 1 ]; then
     done
 fi
 if [ "$HARDENED" = 1 ]; then
-    say "    Developer ID: hardened runtime + secure timestamp + Resources/Sayso.entitlements"
+    say "    Developer ID: hardened runtime + secure timestamp + Resources/VeloDive.entitlements"
     sign "$APP_TMP" --entitlements "$ENTITLEMENTS"
 else
     sign "$APP_TMP"
 fi
 if ! verify_out="$(codesign --verify --deep --strict --verbose=2 "$APP_TMP" 2>&1)"; then
     printf '%s\n' "$verify_out" >&2
-    die "codesign --verify --deep --strict rejected Sayso.app (details above)."
+    die "codesign --verify --deep --strict rejected VeloDive.app (details above)."
 fi
 VERIFIED_LIBS="$(printf '%s\n' "$verify_out" | grep -c '^--validated:' || true)"
 say "    codesign --verify --deep --strict: valid on disk, satisfies its Designated Requirement,"
 say "    $VERIFIED_LIBS nested libraries validated"
 
-cp "$STAGE/sayso-cli" "$SIGN_DIR/sayso-cli.signed"
-xattr -c "$SIGN_DIR/sayso-cli.signed" 2> /dev/null || true
-sign "$SIGN_DIR/sayso-cli.signed" --identifier "$PLIST_ID.cli"
-codesign --verify --strict "$SIGN_DIR/sayso-cli.signed" 2> /dev/null ||
-    die "codesign --verify failed for sayso-cli."
-say "    sayso-cli signed as $PLIST_ID.cli"
+cp "$STAGE/velodive-cli" "$SIGN_DIR/velodive-cli.signed"
+xattr -c "$SIGN_DIR/velodive-cli.signed" 2> /dev/null || true
+sign "$SIGN_DIR/velodive-cli.signed" --identifier "$PLIST_ID.cli"
+codesign --verify --strict "$SIGN_DIR/velodive-cli.signed" 2> /dev/null ||
+    die "codesign --verify failed for velodive-cli."
+say "    velodive-cli signed as $PLIST_ID.cli"
 
 # Swap the finished app into place only now, so a failed build never leaves half an app.
-if pgrep -f "$APP/Contents/MacOS/Sayso" > /dev/null 2>&1; then
-    warn "Sayso is running from build/Sayso.app. Quit and reopen it to use this build."
+if pgrep -f "$APP/Contents/MacOS/VeloDive" > /dev/null 2>&1; then
+    warn "VeloDive is running from build/VeloDive.app. Quit and reopen it to use this build."
 fi
 rm -rf "$APP"
 mv "$APP_TMP" "$APP"
-mv -f "$SIGN_DIR/sayso-cli.signed" "$CLI_OUT"
+mv -f "$SIGN_DIR/velodive-cli.signed" "$CLI_OUT"
 # Check the signature again where it now lives. In an iCloud Drive folder only --strict
 # fails, and only because of the Finder flag the file provider adds to the bundle folder;
 # the code and its seal are unchanged (they were checked strictly above).
@@ -520,11 +520,11 @@ in_place="$(codesign --verify --deep --strict "$APP" 2>&1 || printf '\n__VERIFY_
 if printf '%s\n' "$in_place" | grep -q '__VERIFY_FAILED__'; then
     if printf '%s\n' "$in_place" | grep -qE 'FinderInfo|Finder information' &&
         codesign --verify --deep "$APP" 2> /dev/null; then
-        say "    note: build/ is in an iCloud Drive folder, which adds a Finder flag to Sayso.app."
+        say "    note: build/ is in an iCloud Drive folder, which adds a Finder flag to VeloDive.app."
         say "    The signature is valid (codesign --verify --deep); only --strict objects to that flag."
     else
         printf '%s\n' "$in_place" | grep -v '__VERIFY_FAILED__' >&2
-        die "codesign --verify rejected build/Sayso.app after it was moved into place (details above)."
+        die "codesign --verify rejected build/VeloDive.app after it was moved into place (details above)."
     fi
 fi
 SIGNED_AS="$(codesign -dv --verbose=2 "$APP" 2>&1 | awk -F= '
@@ -534,12 +534,12 @@ SIGNED_AS="$(codesign -dv --verbose=2 "$APP" 2>&1 | awk -F= '
 # MARK: - 6. Report
 
 step "Done in $((SECONDS - START_SECONDS))s (compile ${COMPILE_SECONDS}s)"
-say "    App:        build/Sayso.app  ($(du -sh "$APP" | awk '{ print $1 }') on disk)"
+say "    App:        build/VeloDive.app  ($(du -sh "$APP" | awk '{ print $1 }') on disk)"
 while read -r arch bytes; do
-    say "      Sayso $arch slice: $(mb "$bytes")"
-done < <(slice_sizes "$APP/Contents/MacOS/Sayso")
+    say "      VeloDive $arch slice: $(mb "$bytes")"
+done < <(slice_sizes "$APP/Contents/MacOS/VeloDive")
 say "      speech engine libraries: $(du -sh "$APP/Contents/Frameworks/transcribe" | awk '{ print $1 }')"
-say "    CLI:        build/sayso-cli  ($(lipo -archs "$CLI_OUT"), $(mb "$(file_size "$CLI_OUT")"))"
+say "    CLI:        build/velodive-cli  ($(lipo -archs "$CLI_OUT"), $(mb "$(file_size "$CLI_OUT")"))"
 say "    Signed:     $SIGNED_AS$([ "$HARDENED" = 1 ] && printf ', hardened runtime' || true)"
-say "    Run it:     open build/Sayso.app"
-say "    Test it:    build/sayso-cli status   (start the app with: open build/Sayso.app --args --allow-cli)"
+say "    Run it:     open build/VeloDive.app"
+say "    Test it:    build/velodive-cli status   (start the app with: open build/VeloDive.app --args --allow-cli)"

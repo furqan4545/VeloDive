@@ -74,7 +74,7 @@ From their open issues and git history, the main themes:
 7. **No Intel, no older macOS.** It needs macOS 14 and Apple chips. Its offline speech needs Python
    3.12 and a pinned ONNX Runtime. The default Parakeet file "invents text" on Intel CPUs.
 
-## What Sayso keeps
+## What VeloDive keeps
 
 - Instant commands that skip the AI.
 - Running each AI line the moment it is written.
@@ -86,7 +86,7 @@ From their open issues and git history, the main themes:
 - The Carbon press-and-release hot key (needs no permission, works on every macOS).
 - Freefall's fixes for the microphone and for keyboard layouts.
 
-## What Sayso changes
+## What VeloDive changes
 
 - **One Swift program**, no Python and no network link inside the app.
 - **Speech runs in the app** through transcribe.cpp. It's 14 MB, uses the graphics chip on Apple

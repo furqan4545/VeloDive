@@ -1,6 +1,6 @@
-// Sayso's voiceprint bridge ("Only my voice" in hands-free): makes a speaker embedding of a
+// VeloDive's voiceprint bridge ("Only my voice" in hands-free): makes a speaker embedding of a
 // phrase with sherpa-onnx's C API. Like the transcribe shim, nothing links the library: it is
-// dlopen'ed at run time (Contents/Frameworks/voice), so Sayso starts on any Mac without it.
+// dlopen'ed at run time (Contents/Frameworks/voice), so VeloDive starts on any Mac without it.
 #ifndef CSHERPA_VOICE_H
 #define CSHERPA_VOICE_H
 

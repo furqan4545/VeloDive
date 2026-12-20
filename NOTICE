@@ -1,19 +1,19 @@
-Sayso
-Copyright (c) 2026 the Sayso authors.
+VeloDive
+Copyright (c) 2026 the VeloDive authors.
 
-Sayso includes or is based on the following third-party work. Each is under the MIT
+VeloDive includes or is based on the following third-party work. Each is under the MIT
 licence; the full texts follow. The speech engine's own licence files also ship inside the
-app, in Sayso.app/Contents/Resources/Licenses/transcribe.cpp.
+app, in VeloDive.app/Contents/Resources/Licenses/transcribe.cpp.
 
 1. transcribe.cpp v0.6.0 (https://github.com/handy-computer/transcribe.cpp)
-   Bundled as libraries in Sayso.app/Contents/Frameworks/transcribe (libtranscribe,
+   Bundled as libraries in VeloDive.app/Contents/Frameworks/transcribe (libtranscribe,
    libggml*). Runs the speech models. Includes:
    - ggml (https://github.com/ggml-org/ggml), the maths library underneath it.
    - Silero VAD (https://github.com/snakers4/silero-vad), voice activity detection.
    - miniz (https://github.com/richgel999/miniz), zip/deflate support.
 
 2. Freefall (https://github.com/walidboulanouar/freefall)
-   Sayso is a from-scratch rebuild of Freefall's ideas as one native Swift app. Snippets
+   VeloDive is a from-scratch rebuild of Freefall's ideas as one native Swift app. Snippets
    adapted from Freefall are marked in the source with "// Adapted from Freefall (MIT): <file>".
 
 

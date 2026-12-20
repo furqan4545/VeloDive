@@ -1,5 +1,5 @@
 // swift-tools-version:5.9
-// Sayso: a small native voice agent for macOS (10.15+, Intel and Apple silicon).
+// VeloDive: a small native voice agent for macOS (10.15+, Intel and Apple silicon).
 // Builds with the Command Line Tools only (no Xcode). See scripts/build.sh for the
 // universal app bundle. Swift 5 language mode, no Swift concurrency (async/await):
 // the Intel slice is linked with -runtime-compatibility-version none for macOS 10.15.
@@ -11,28 +11,28 @@ let weakSCK: [LinkerSetting] = [
 ]
 
 let package = Package(
-    name: "Sayso",
+    name: "VeloDive",
     platforms: [.macOS(.v10_15)],
     products: [
-        .executable(name: "Sayso", targets: ["Sayso"]),
-        .executable(name: "sayso-cli", targets: ["sayso-cli"]),
+        .executable(name: "VeloDive", targets: ["VeloDive"]),
+        .executable(name: "velodive-cli", targets: ["velodive-cli"]),
     ],
     targets: [
         // C header of transcribe.cpp v0.6.0 plus a dlopen/dlsym shim. Nothing links
         // libtranscribe at build time: the engine is loaded at run time from
-        // Sayso.app/Contents/Frameworks so the app still starts when it can't load.
+        // VeloDive.app/Contents/Frameworks so the app still starts when it can't load.
         .target(name: "CTranscribe", path: "Sources/CTranscribe"),
 
         // Shared contract: types, protocols, settings, logging, paths. Owned by the lead.
         .target(
-            name: "SaysoShared",
+            name: "VeloDiveShared",
             linkerSettings: [.linkedFramework("ApplicationServices"), .linkedFramework("AppKit")]
         ),
 
         // Voice: mic capture, model detection, downloads, transcribe.cpp + Apple Speech engines.
         .target(
-            name: "SaysoSpeech",
-            dependencies: ["SaysoShared", "CTranscribe"],
+            name: "VeloDiveSpeech",
+            dependencies: ["VeloDiveShared", "CTranscribe"],
             linkerSettings: [
                 .linkedFramework("AVFoundation"), .linkedFramework("Speech"),
                 .linkedFramework("Accelerate"), .linkedFramework("CoreAudio"),
@@ -40,12 +40,12 @@ let package = Package(
         ),
 
         // Brain: local LLM detection + clients, instant commands, planner loop, safety rules.
-        .target(name: "SaysoBrain", dependencies: ["SaysoShared"]),
+        .target(name: "VeloDiveBrain", dependencies: ["VeloDiveShared"]),
 
         // Eyes and hands: accessibility reader, screenshots, executor, input guard, permissions.
         .target(
-            name: "SaysoControl",
-            dependencies: ["SaysoShared"],
+            name: "VeloDiveControl",
+            dependencies: ["VeloDiveShared"],
             linkerSettings: [
                 .linkedFramework("ApplicationServices"), .linkedFramework("AppKit"),
                 .linkedFramework("Carbon"), .linkedFramework("CoreAudio"),
@@ -56,18 +56,18 @@ let package = Package(
         // App UI and controller. Depends only on the shared contract (protocols), so it
         // compiles on its own; the executable below wires in the real modules.
         .target(
-            name: "SaysoApp",
-            dependencies: ["SaysoShared"],
+            name: "VeloDiveApp",
+            dependencies: ["VeloDiveShared"],
             linkerSettings: [.linkedFramework("AppKit"), .linkedFramework("Carbon")]
         ),
 
         .executableTarget(
-            name: "Sayso",
-            dependencies: ["SaysoShared", "SaysoSpeech", "SaysoBrain", "SaysoControl", "SaysoApp"]
+            name: "VeloDive",
+            dependencies: ["VeloDiveShared", "VeloDiveSpeech", "VeloDiveBrain", "VeloDiveControl", "VeloDiveApp"]
         ),
         .executableTarget(
-            name: "sayso-cli",
-            dependencies: ["SaysoShared", "SaysoSpeech", "SaysoBrain", "SaysoControl"]
+            name: "velodive-cli",
+            dependencies: ["VeloDiveShared", "VeloDiveSpeech", "VeloDiveBrain", "VeloDiveControl"]
         ),
     ]
 )

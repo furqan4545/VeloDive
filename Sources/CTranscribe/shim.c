@@ -104,7 +104,7 @@ static void set_error(const char *fmt, ...) {
 static bool abi_fits(transcribe_abi_struct which, size_t ours, const char *label) {
     size_t theirs = T.transcribe_abi_struct_size(which);
     if (theirs == 0 || theirs > ours) {
-        set_error("The speech engine library does not match Sayso (%s is %zu bytes, expected %zu).",
+        set_error("The speech engine library does not match VeloDive (%s is %zu bytes, expected %zu).",
                   label, theirs, ours);
         return false;
     }
@@ -144,7 +144,7 @@ static bool load_locked(const char *dir) {
     int major = -1, minor = -1;
     if (v == NULL || sscanf(v, "%d.%d", &major, &minor) != 2 ||
         major != TRANSCRIBE_VERSION_MAJOR || minor != TRANSCRIBE_VERSION_MINOR) {
-        set_error("The speech engine is version %s; Sayso needs %s.", v ? v : "?", TRANSCRIBE_VERSION);
+        set_error("The speech engine is version %s; VeloDive needs %s.", v ? v : "?", TRANSCRIBE_VERSION);
         memset(&T, 0, sizeof T);
         dlclose(h);
         return false;

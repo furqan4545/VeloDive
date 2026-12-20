@@ -1,4 +1,4 @@
-// Sayso's voiceprint bridge over sherpa-onnx's speaker-embedding C API (see csherpa_voice.h).
+// VeloDive's voiceprint bridge over sherpa-onnx's speaker-embedding C API (see csherpa_voice.h).
 // The function types copy sherpa-onnx v2.0.4's c-api.h; the opaque handles are void pointers.
 
 #include "csherpa_voice.h"
