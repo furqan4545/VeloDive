@@ -161,9 +161,17 @@ public enum LLMServerKind: String, Codable {
     /// Online models (added 20 Dec 2026): Claude with an API key, OpenAI with an API key, and
     /// OpenAI through the person's own ChatGPT plan (Sign in with ChatGPT).
     case anthropic, openAI, chatGPT
+    /// Online models through OpenRouter (any model) or DeepSeek's own API, with an API key
+    /// (added 21 Dec 2026). Both speak OpenAI's chat-completions format.
+    case openRouter, deepSeek
 
     /// True for the online kinds: what VeloDive sends them leaves this Mac.
-    public var isCloud: Bool { self == .anthropic || self == .openAI || self == .chatGPT }
+    public var isCloud: Bool {
+        switch self {
+        case .anthropic, .openAI, .chatGPT, .openRouter, .deepSeek: return true
+        default: return false
+        }
+    }
 }
 
 public struct LLMModelInfo: Codable, Equatable {
@@ -207,12 +215,18 @@ public enum CloudProvider: String, CaseIterable, Codable {
     /// A Claude API key from platform.claude.com (billed to that Claude Console account). Claude's
     /// Pro/Max sign-in can't be used by other apps (Anthropic's terms), so there is no sign-in.
     case claude
+    /// An OpenRouter API key (openrouter.ai): any model it offers, billed to that account.
+    case openRouter
+    /// A DeepSeek API key (platform.deepseek.com), billed to that account.
+    case deepSeek
 
     public var serverKind: LLMServerKind {
         switch self {
         case .chatGPT: return .chatGPT
         case .openAI: return .openAI
         case .claude: return .anthropic
+        case .openRouter: return .openRouter
+        case .deepSeek: return .deepSeek
         }
     }
 
@@ -221,21 +235,42 @@ public enum CloudProvider: String, CaseIterable, Codable {
         case .chatGPT: self = .chatGPT
         case .openAI: self = .openAI
         case .anthropic: self = .claude
+        case .openRouter: self = .openRouter
+        case .deepSeek: self = .deepSeek
         default: return nil
         }
     }
 
-    /// "ChatGPT", "OpenAI", "Claude".
+    /// "ChatGPT", "OpenAI", "Claude", "OpenRouter", "DeepSeek".
     public var title: String {
         switch self {
         case .chatGPT: return "ChatGPT"
         case .openAI: return "OpenAI"
         case .claude: return "Claude"
+        case .openRouter: return "OpenRouter"
+        case .deepSeek: return "DeepSeek"
         }
     }
 
-    /// The company the screenshots and words go to.
-    public var company: String { self == .claude ? "Anthropic" : "OpenAI" }
+    /// The company the screenshots and words go to (OpenRouter passes them on to the model's maker).
+    public var company: String {
+        switch self {
+        case .claude: return "Anthropic"
+        case .openRouter: return "OpenRouter"
+        case .deepSeek: return "DeepSeek"
+        default: return "OpenAI"
+        }
+    }
+
+    /// Where its key comes from.
+    public var keySite: String {
+        switch self {
+        case .claude: return "platform.claude.com"
+        case .openRouter: return "openrouter.ai/keys"
+        case .deepSeek: return "platform.deepseek.com"
+        default: return "platform.openai.com"
+        }
+    }
 }
 
 public struct CloudStatus: Equatable {
@@ -283,6 +318,19 @@ public protocol CloudConnecting: AnyObject {
     /// Lists every connected provider's models again. Main queue, with the providers whose list
     /// failed and why.
     func refreshModels(completion: @escaping ([CloudProvider: String]) -> Void)
+    /// Every model a connected provider offers (OpenRouter: hundreds), for a searchable picker;
+    /// `models` above holds only the few shown in the menus.
+    func catalog(_ provider: CloudProvider) -> [CloudModelEntry]
+    /// Adds a model from the catalog to the provider's menus and returns it.
+    func addModel(_ id: String, for provider: CloudProvider) -> LLMModelInfo?
+}
+
+public struct CloudModelEntry: Equatable {
+    public var id: String
+    public var name: String
+    /// It takes pictures: it can be the Clicker (and plan from the screen).
+    public var vision: Bool
+    public init(id: String, name: String, vision: Bool) { self.id = id; self.name = name; self.vision = vision }
 }
 
 public struct LLMServerStatus: Equatable {

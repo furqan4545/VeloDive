@@ -71,6 +71,8 @@ enum Loopback {
         case .anthropic: return "Claude"
         case .openAI: return "OpenAI"
         case .chatGPT: return "ChatGPT"
+        case .openRouter: return "OpenRouter"
+        case .deepSeek: return "DeepSeek"
         }
     }
 }

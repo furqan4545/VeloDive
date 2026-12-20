@@ -43,7 +43,7 @@ final class BrainModelsSection: SectionView {
             guard let st = model.cloudStatus(p) else { return "-" }
             return "\(st.connected)\(st.account ?? "")\(st.remembered ?? "")\(st.models.map { $0.id }.joined(separator: ","))"
         }.joined(separator: "|") + "\(s.cloudBusy?.rawValue ?? "")\(s.cloudErrors.map { $0.key.rawValue + $0.value }.sorted().joined())"
-        return "\(s.llmScan)#\(models)#\(servers)#\(s.planner?.id ?? "")#\(s.vision?.id ?? "")#\(pull)#\(s.startingOllama)"
+        return "\(model.brainMode)#\(s.llmScan)#\(models)#\(servers)#\(s.planner?.id ?? "")#\(s.vision?.id ?? "")#\(pull)#\(s.startingOllama)"
             + "#\(model.settings.useVisionFallback)#\(catalog)#\(stats)#\(s.switchNote ?? "")#\(cloud)"
     }
 
@@ -63,20 +63,33 @@ final class BrainModelsSection: SectionView {
         let s = model.store
         var views: [NSView] = []
         targets = []
-        if showRoles, let report = s.llmReport, !report.models.isEmpty {
+        let online = model.brainMode == .online
+
+        // 1. The one choice: run the AI on this Mac, or online with an account. Only its side shows.
+        views.append(modeRow())
+        views.append(gap(Space.s))
+        if let note = s.switchNote { views.append(Rows.status(note)); views.append(gap(Space.xs)) }
+
+        if online {
+            views += onlineSection()
+            views += visionSwitch(online: true)
+            return views
+        }
+
+        // 2. On this Mac: who does what, the models already here, and the ones to download.
+        if showRoles, let report = s.llmReport, report.models.contains(where: { !$0.isCloud }) {
             views.append(Rows.heading("Who Does What"))
             let g = GroupBox()
-            g.setRows([roleRow(.planner), roleRow(.clicker)])
+            g.setRows([roleRow(.planner, online: false), roleRow(.clicker, online: false)])
             views.append(g)
             views.append(gap(Space.s))
         }
-        if showRoles { views += onlineSection(); views.append(gap(Space.s)) }
         let rescan = ClosureButton(title: "Look Again") { [weak self] in self?.model.rescanLLMs() }
         rescan.isEnabled = s.llmScan != .scanning
         rescan.controlSize = .small
         rescan.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
         rescan.toolTip = "Checks Ollama, LM Studio, llama.cpp and Jan again."
-        views.append(UI.hstack([Rows.heading("Models"), UI.spacer(), rescan]))
+        views.append(UI.hstack([Rows.heading("Downloaded"), UI.spacer(), rescan]))
 
         guard let report = s.llmReport else {
             let g = GroupBox()
@@ -84,39 +97,78 @@ final class BrainModelsSection: SectionView {
             views.append(g)
             return views
         }
-
-        if let note = s.switchNote { views.append(Rows.status(note)) }
         if let next = ollamaStep(report) { views.append(next); views.append(gap(Space.xs)) }
 
-        let catalog = GroupBox()
-        catalog.setRows(s.modelCatalog.map { catalogRow($0, report) })
-        views.append(catalog)
+        // Downloaded: catalog models that are here, then any other model on this Mac.
+        let installedCatalog = s.modelCatalog.filter { s.installed($0) != nil }
+        let others = report.models.filter { m in !m.isCloud && !s.modelCatalog.contains { $0.matches(m) } }
+        let here = installedCatalog.map { catalogRow($0, report) } + others.map { installedRow($0) }
+        let hereBox = GroupBox()
+        if here.isEmpty {
+            hereBox.setRows([paddedRow(UI.wrapping("No models on this Mac yet. Download one below, or switch to Online to use an account.",
+                                                    .secondary, width: textWidth))])
+        } else {
+            hereBox.setRows(here)
+        }
+        views.append(hereBox)
+
+        // Available to download.
+        let toGet = s.modelCatalog.filter { s.installed($0) == nil }
+        if !toGet.isEmpty {
+            views.append(gap(Space.s))
+            views.append(Rows.heading("Available to Download"))
+            let g = GroupBox()
+            g.setRows(toGet.map { catalogRow($0, report) })
+            views.append(g)
+        }
         views.append(UI.wrapping("Clicks right: how often it hits the right spot on a screen (ScreenSpot-Pro). Finishes tasks: how often it completes a whole task (OSWorld-Verified). Both are published scores out of 100; your runs are counted on this Mac.",
                                  .secondary, width: width))
 
-        let others = report.models.filter { m in !m.isCloud && !s.modelCatalog.contains { $0.matches(m) } }
-        if !others.isEmpty {
-            views.append(gap(Space.s))
-            views.append(Rows.heading("Also on This Mac"))
-            let g = GroupBox()
-            g.setRows(others.map { installedRow($0) })
-            views.append(g)
-        }
-
-        if showVisionSwitch {
-            let box = NSButton(checkboxWithTitle: "Look at the screen when an app doesn't describe its buttons",
-                               target: self, action: #selector(toggleVision(_:)))
-            box.state = model.settings.useVisionFallback ? .on : .off
-            views.append(gap(Space.s))
-            views.append(UI.hstack([box, UI.spacer()]))
-            views.append(UI.wrapping("Uses the model that can see the screen. Slower, and only when the accessibility list is nearly empty — in games, canvases and some web apps.",
-                                     .secondary, width: width))
-        }
+        views += visionSwitch(online: false)
         #if arch(x86_64)
         views.append(UI.wrapping("On Intel Macs, local models run on the CPU and are slow, and Ollama needs macOS 14 or later. VeloDive still works through accessibility and instant commands.",
                                  .secondary, width: width))
         #endif
         return views
+    }
+
+    /// The "look at the screen" switch (Settings only), on both sides: it decides whether the
+    /// Clicker is used at all.
+    private func visionSwitch(online: Bool) -> [NSView] {
+        guard showVisionSwitch else { return [] }
+        let box = NSButton(checkboxWithTitle: "Look at the screen when an app doesn't describe its buttons",
+                           target: self, action: #selector(toggleVision(_:)))
+        box.state = model.settings.useVisionFallback ? .on : .off
+        let note = online
+            ? "Uses the Clicker, which sees the screen: its screenshots go to that model's company. Only when the accessibility list is nearly empty — in games, canvases and some web apps."
+            : "Uses the model that can see the screen. Slower, and only when the accessibility list is nearly empty — in games, canvases and some web apps."
+        return [gap(Space.s), UI.hstack([box, UI.spacer()]), UI.wrapping(note, .secondary, width: width)]
+    }
+
+    /// "Run the AI:  [On This Mac | Online]" and one line on what that means.
+    private func modeRow() -> NSView {
+        let target = ActionTarget()
+        targets.append(target)
+        let seg = NSSegmentedControl(labels: ["On This Mac", "Online"], trackingMode: .selectOne,
+                                     target: target, action: #selector(ActionTarget.pressed(_:)))
+        seg.translatesAutoresizingMaskIntoConstraints = false
+        let online = model.brainMode == .online
+        seg.selectedSegment = online ? 1 : 0
+        seg.setAccessibilityLabel("Run the AI on this Mac or online")
+        target.run = { [weak self, weak seg] _ in
+            guard let self = self, let seg = seg else { return }
+            self.model.setBrainMode(seg.selectedSegment == 1 ? .online : .local)
+        }
+        let label = UI.label("Run the AI:", .body)
+        let note = UI.wrapping(online
+            ? "Uses an account you already have: your ChatGPT plan, or an OpenAI, Claude, OpenRouter or DeepSeek API key. Screenshots and your words go to that company."
+            : "Uses models running on this Mac. Free and private: nothing leaves this Mac.",
+            .secondary, width: width)
+        let top = UI.hstack([label, seg, UI.spacer()], spacing: Space.s, alignment: .centerY)
+        let stack = UI.vstack([], spacing: Space.xs, alignment: .leading)
+        stack.addFullWidth(top)
+        stack.addArrangedSubview(note)
+        return stack
     }
 
     @objc private func toggleVision(_ sender: NSButton) {
@@ -198,13 +250,16 @@ final class BrainModelsSection: SectionView {
     // MARK: - Who does what
 
     /// [icon] Planner / Plans the steps (big model) ……… [pop-up of the models that can]
-    private func roleRow(_ role: ModelRole) -> NSView {
+    private func roleRow(_ role: ModelRole, online: Bool) -> NSView {
         let s = model.store
         let popup = NSPopUpButton(frame: .zero, pullsDown: false)
         popup.translatesAutoresizingMaskIntoConstraints = false
         let target = ActionTarget()
         targets.append(target)
-        let candidates = s.candidates(for: role)
+        // This side's models (local on This Mac, online from connected accounts), plus the model
+        // doing the job now even when it's from the other side, marked so.
+        let current0 = s.model(for: role)
+        let candidates = s.candidates(for: role).filter { $0.isCloud == online || $0.id == current0?.id }
         let current = s.model(for: role)
         for (i, m) in candidates.enumerated() {
             var title = ModelNames.display(m, catalog: s.modelCatalog)
@@ -212,11 +267,16 @@ final class BrainModelsSection: SectionView {
             popup.addItem(withTitle: title)
             popup.lastItem?.tag = i
             popup.lastItem?.representedObject = m.id
-            if !m.vision { popup.lastItem?.toolTip = "Can't see the screen: plans from the app's accessibility list only." }
+            if m.isCloud != online { popup.lastItem?.title += online ? " (on this Mac)" : " (online)" }
+            if !m.vision {
+                popup.lastItem?.title += " (can't see)"
+                popup.lastItem?.toolTip = "Can't see the screen: plans from the app's accessibility list only."
+            }
         }
         if candidates.isEmpty {
             popup.addItem(withTitle: role == .clicker ? "No model that can see" : "No models")
             popup.isEnabled = false
+            if online && role == .clicker { popup.toolTip = "Pick a model that can see the screen (Choose Model…)." }
         } else if let c = current, let i = candidates.firstIndex(where: { $0.id == c.id }) {
             popup.selectItem(at: i)
         } else {
@@ -418,19 +478,45 @@ final class BrainModelsSection: SectionView {
         case .anthropic: return "Claude"
         case .openAI: return "OpenAI"
         case .chatGPT: return "ChatGPT"
+        case .openRouter: return "OpenRouter"
+        case .deepSeek: return "DeepSeek"
         }
     }
 
-    // MARK: - Online models (Claude, OpenAI, ChatGPT plan)
+    // MARK: - Online: accounts, then who does what
 
-    /// One row per way in: ChatGPT (your plan), OpenAI (an API key), Claude (an API key). The main
-    /// action sits on the title line; Sign Out / Remove under it once connected.
+    /// Your accounts (one row each), then the Planner / Clicker menus with the connected
+    /// accounts' models, then what leaves the Mac.
     private func onlineSection() -> [NSView] {
-        var views: [NSView] = [Rows.heading("Online Models")]
+        let s = model.store
+        var views: [NSView] = [Rows.heading("Your Accounts")]
         let g = GroupBox()
         g.setRows(CloudProvider.allCases.compactMap { onlineRow($0) })
         views.append(g)
-        views.append(UI.wrapping("With an online model, each step's screenshot and your words go to OpenAI or Anthropic. Local models keep everything on this Mac.",
+        let connected = CloudProvider.allCases.contains { model.cloudStatus($0)?.connected == true }
+        if !showRoles {
+            // The setup guide: connecting an account is enough (it plans and clicks at once).
+            views.append(UI.wrapping("Connect one account: it plans and clicks right away. Each step's screenshot and your words go to that company.",
+                                     .secondary, width: width))
+            return views
+        }
+        views.append(gap(Space.s))
+        views.append(Rows.heading("Who Does What"))
+        if connected {
+            let roles = GroupBox()
+            roles.setRows([roleRow(.planner, online: true), roleRow(.clicker, online: true)])
+            views.append(roles)
+            if let p = s.planner, p.isCloud, s.vision?.vision != true {
+                views.append(UI.wrapping("The Clicker needs a model that can see the screen. Pick one in the Clicker menu, or with Choose Model….",
+                                         .secondary, width: width))
+            }
+        } else {
+            let hint = GroupBox()
+            hint.setRows([paddedRow(UI.wrapping("Connect an account above, then pick the model that plans and the one that clicks here.",
+                                                .secondary, width: textWidth))])
+            views.append(hint)
+        }
+        views.append(UI.wrapping("Each step's screenshot of the app, its list of buttons and your words go to the company of the model in use. Your voice is still turned into text on this Mac.",
                                  .secondary, width: width))
         return views
     }
@@ -439,53 +525,63 @@ final class BrainModelsSection: SectionView {
         guard let status = model.cloudStatus(p) else { return nil }
         let s = model.store
         var lines: [NSView] = []
-        let accessory: NSView
         let inUse = status.models.contains { $0.id == s.planner?.id || $0.id == s.vision?.id }
 
         switch p {
         case .chatGPT:
             lines.append(line(status.connected
                 ? "Signed in\(status.account.map { " as \($0)" } ?? "") · uses your ChatGPT plan"
-                : "Uses your own ChatGPT plan, no API key."
-                  + (status.remembered.map { " Last used with \($0)." } ?? "")))
+                : "Uses your own ChatGPT plan, no API key." + (status.remembered.map { " Last used with \($0)." } ?? "")))
         case .openAI:
-            lines.append(line(status.connected
-                ? "API \(status.account ?? "key") · billed to your OpenAI account"
-                : "Billed to your OpenAI account. Get a key at platform.openai.com."))
+            lines.append(line(status.connected ? "API \(status.account ?? "key") · billed to your OpenAI account"
+                                               : "An API key from platform.openai.com, billed to that account."))
         case .claude:
-            lines.append(line(status.connected
-                ? "API \(status.account ?? "key") · billed to your Claude Console account"
-                : "Billed to your Claude Console account. Get a key at platform.claude.com."))
+            lines.append(line(status.connected ? "API \(status.account ?? "key") · billed to your Claude Console account"
+                                               : "An API key from platform.claude.com, billed to that account."))
             if !status.connected {
                 lines.append(line("Claude Pro and Max sign-in only works in Anthropic's own apps. Max, Ultra and Team plans include monthly API credits you can claim on claude.ai."))
             }
+        case .openRouter:
+            lines.append(line(status.connected ? "API \(status.account ?? "key") · any model on OpenRouter, billed to that account"
+                                               : "One key for hundreds of models (DeepSeek, Claude, GPT, Gemini, Qwen…). Get it at openrouter.ai/keys."))
+        case .deepSeek:
+            lines.append(line(status.connected ? "API \(status.account ?? "key") · billed to your DeepSeek account"
+                                               : "An API key from platform.deepseek.com. DeepSeek Flash can see the screen; V4 Pro can plan but not click."))
         }
         if status.connected, let m = status.models.first(where: { $0.id == s.planner?.id }) ?? status.defaultModel {
-            lines.append(line("Model: " + model.cloudName(m)))
+            lines.append(line((inUse ? "Using: " : "Model: ") + model.cloudName(m) + (m.vision ? "" : " (can't see the screen)")))
         }
         if let err = s.cloudErrors[p] { lines.append(problem(err)) }
 
+        let accessory: NSView
         if s.cloudBusy == p {
             let waiting = status.connected ? "Listing models…" : (p == .chatGPT ? "Waiting for your browser…" : "Checking the key…")
             let cancel = ClosureButton(title: "Cancel") { [weak self] in self?.model.cancelCloudConnect() }
             cancel.setAccessibilityLabel("Stop connecting \(p.title)")
             accessory = UI.hstack([Rows.busy(waiting), cancel], spacing: Space.s, alignment: .centerY)
         } else if status.connected {
-            let main: NSView
-            if inUse {
-                main = Rows.status("In Use")
-            } else {
-                let use = ClosureButton(title: "Use \(p.title)") { [weak self] in self?.model.useCloud(p) }
-                use.isEnabled = s.cloudBusy == nil
-                use.setAccessibilityLabel("Use \(p.title) for planning and clicking")
-                main = use
-            }
+            var parts: [NSView] = []
             let remove = ClosureButton(title: p == .chatGPT ? "Sign Out" : "Remove Key") { [weak self] in self?.model.disconnectCloud(p) }
             remove.controlSize = .small
             remove.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
             remove.isEnabled = s.cloudBusy == nil
             remove.setAccessibilityLabel(p == .chatGPT ? "Sign out of ChatGPT" : "Remove the \(p.title) API key")
-            accessory = UI.hstack([remove, main], spacing: Space.s, alignment: .centerY)
+            parts.append(remove)
+            if p == .openRouter || p == .deepSeek {
+                let choose = ClosureButton(title: "Choose Model…") { [weak self] in self?.model.chooseCloudModel(p) }
+                choose.isEnabled = s.cloudBusy == nil
+                choose.setAccessibilityLabel("Choose any \(p.title) model")
+                parts.append(choose)
+            }
+            if inUse {
+                parts.append(Rows.status("In Use"))
+            } else {
+                let use = ClosureButton(title: "Use \(p.title)") { [weak self] in self?.model.useCloud(p) }
+                use.isEnabled = s.cloudBusy == nil
+                use.setAccessibilityLabel("Use \(p.title) for planning and clicking")
+                parts.append(use)
+            }
+            accessory = UI.hstack(parts, spacing: Space.s, alignment: .centerY)
         } else {
             let title = p == .chatGPT ? "Sign in with ChatGPT" : "Add API Key…"
             let b = ClosureButton(title: title) { [weak self] in
@@ -495,7 +591,6 @@ final class BrainModelsSection: SectionView {
             b.isEnabled = s.cloudBusy == nil
             b.setAccessibilityLabel(p == .chatGPT ? "Sign in with ChatGPT in your browser" : "Add a \(p.title) API key")
             if p == .chatGPT, let who = status.remembered {
-                // The last account is offered first; this one sets VeloDive up for another.
                 let other = ClosureButton(title: "Use Another Account") { [weak self] in
                     self?.model.connectChatGPT(differentAccount: true)
                 }

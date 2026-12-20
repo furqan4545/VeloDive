@@ -27,14 +27,43 @@ struct ChatGPTCredentials: Codable, Equatable {
 }
 
 struct CloudModelCache: Codable, Equatable {
+    /// The few models shown in the menus, best first.
     var ids: [String]
     /// id -> readable name, when the server gave one.
     var names: [String: String]
+    /// The ids that take pictures (nil: every model here does).
+    var vision: [String]?
+    /// Every model the provider offers (OpenRouter: hundreds), for the searchable picker.
+    var catalog: [CatalogItem]?
+    /// Models the person added from the catalog: shown in the menus too.
+    var picked: [String]?
+
+    init(ids: [String], names: [String: String], vision: [String]? = nil, catalog: [CatalogItem]? = nil, picked: [String]? = nil) {
+        self.ids = ids; self.names = names; self.vision = vision; self.catalog = catalog; self.picked = picked
+    }
+
+    func sees(_ id: String) -> Bool {
+        if let v = vision { return v.contains(id) }
+        return true
+    }
+}
+
+struct CatalogItem: Codable, Equatable {
+    var id: String
+    var name: String
+    var vision: Bool
+    /// The model's context window and longest reply, when the provider says (OpenRouter).
+    var context: Int?
+    var maxOutput: Int?
+    /// It reasons (its thinking counts toward max_tokens).
+    var reasons: Bool?
 }
 
 struct CloudAccountsFile: Codable, Equatable {
     var claudeKey: String?
     var openAIKey: String?
+    var openRouterKey: String?
+    var deepSeekKey: String?
     /// The ChatGPT account: its app id, who it is, and (while signed in) its tokens. Sign-out
     /// keeps the id, account and email (OpenAI: keep the account/app mapping).
     var chatGPT: ChatGPTCredentials?
@@ -53,6 +82,8 @@ struct CloudAccountsFile: Codable, Equatable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         claudeKey = try c.decodeIfPresent(String.self, forKey: .claudeKey)
         openAIKey = try c.decodeIfPresent(String.self, forKey: .openAIKey)
+        openRouterKey = try c.decodeIfPresent(String.self, forKey: .openRouterKey)
+        deepSeekKey = try c.decodeIfPresent(String.self, forKey: .deepSeekKey)
         chatGPT = try c.decodeIfPresent(ChatGPTCredentials.self, forKey: .chatGPT)
         chatGPTPendingClientID = try c.decodeIfPresent(String.self, forKey: .chatGPTPendingClientID)
         chatGPTNewAccount = try c.decodeIfPresent(Bool.self, forKey: .chatGPTNewAccount)

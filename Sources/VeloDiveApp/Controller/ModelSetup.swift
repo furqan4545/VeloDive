@@ -243,7 +243,7 @@ extension VeloDiveAppController: AppModel {
     /// that can see and plan, the Clicker the catalog default or the small model in use (GUI-Owl).
     /// Muse Glimmer, when here, does both jobs (ModelRoles.glimmer). With only one capable model,
     /// it does both jobs.
-    private func applyLLMChoice(_ report: LLMScanReport) {
+    func applyLLMChoice(_ report: LLMScanReport) {
         clearStaleCloudChoice()
         // Once, when Muse Glimmer is first here: it plans and clicks, taking over from a saved Qwen
         // model (the Qwen models were removed from this Mac for it). Choosing another model
@@ -336,6 +336,7 @@ extension VeloDiveAppController: AppModel {
     /// Switches `model` in for one job; the other job keeps its model. A model that can't see
     /// the screen can't click.
     func useModel(_ model: LLMModelInfo, for role: ModelRole) {
+        if model.isCloud { pinCloudModel(model) }   // stays in the menus when the list changes
         switch role {
         case .planner:
             useLLMs(planner: model, vision: store.vision)

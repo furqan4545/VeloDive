@@ -97,6 +97,8 @@ final class ModelStore {
     /// and the last problem per provider, in words.
     var cloudBusy: CloudProvider? { didSet { notify() } }
     var cloudErrors: [CloudProvider: String] = [:] { didSet { notify() } }
+    /// Bumped when Settings › Brain's This Mac / Online choice changes (the views rebuild).
+    var brainModeTick = 0 { didSet { notify() } }
 
     /// Installed models in use right now: the planner (what decides the steps) first.
     var activeModel: LLMModelInfo? { planner ?? vision }
@@ -159,6 +161,9 @@ final class ModelStore {
 
 /// Everything the onboarding and settings views need: the store plus the actions they can
 /// take. The controller implements it; --render-ui uses a fake.
+/// Where the AI runs: models on this Mac, or an online account (Settings › Brain's first choice).
+enum BrainMode: String { case local, online }
+
 protocol AppModel: AnyObject {
     var store: ModelStore { get }
     var settings: Settings { get }
@@ -215,4 +220,9 @@ protocol AppModel: AnyObject {
     func disconnectCloud(_ provider: CloudProvider)
     /// The provider's model plans and clicks.
     func useCloud(_ provider: CloudProvider)
+    /// On this Mac or online: what Settings › Brain shows, and which models work.
+    var brainMode: BrainMode { get }
+    func setBrainMode(_ mode: BrainMode)
+    /// A searchable list of every model the provider offers (OpenRouter, DeepSeek).
+    func chooseCloudModel(_ provider: CloudProvider)
 }

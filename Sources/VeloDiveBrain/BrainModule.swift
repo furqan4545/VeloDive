@@ -42,6 +42,7 @@ public enum BrainModule {
         case .lmStudio, .llamaCpp, .jan, .mlx, .openAICompatible: return OpenAIClient(model: model)
         case .anthropic: return ClaudeClient(model: model)
         case .openAI, .chatGPT: return OpenAIResponsesClient(model: model)
+        case .openRouter, .deepSeek: return ChatCompletionsCloudClient(model: model)
         }
     }
 

@@ -429,28 +429,33 @@ what's on, live. macOS remembers these per app signature, so how the app is sign
 
 ## Online models
 
-Settings › Brain › Online Models lets VeloDive use a model you already pay for instead of one
-on your Mac. Connecting one makes it plan and click; the Planner and Clicker menus at the
-top switch between it and the local models at any time.
+Settings › Brain starts with one choice: **Run the AI: On This Mac | Online**. On This Mac shows
+the models you have downloaded and the ones you can download. Online hides them and shows your
+accounts instead; connecting one makes it plan and click, and the Planner and Clicker menus pick
+between the connected accounts' models. Switching back and forth remembers your last choice.
 
 | Way in | What you need | Who pays |
 |---|---|---|
 | **ChatGPT** | Click **Sign in with ChatGPT** and approve in your browser (OpenAI's official [Sign in with ChatGPT](https://developers.openai.com/siwc) for apps) | Your ChatGPT plan's usage, within the limits OpenAI sets for other apps |
 | **OpenAI API** | An API key from platform.openai.com | Your OpenAI account |
 | **Claude** | An API key from platform.claude.com | Your Claude Console account |
+| **OpenRouter** | An API key from openrouter.ai/keys: one key for hundreds of models (DeepSeek, Claude, GPT, Gemini, Qwen…); **Choose Model…** searches them all | Your OpenRouter account |
+| **DeepSeek** | An API key from platform.deepseek.com | Your DeepSeek account |
 
 Claude's Pro and Max sign-in can't be used in other apps (Anthropic's terms allow it only in
 Anthropic's own apps), so Claude takes an API key. Max, Ultra and Team plans include monthly
 API credits, which you claim on claude.ai. VeloDive uses Claude Opus 5.5 by default, and the
-newest full GPT model your account lists for OpenAI.
+newest full GPT model your account lists for OpenAI, the newest DeepSeek model that sees for
+OpenRouter, and DeepSeek Flash for DeepSeek. A model that can't see the screen (DeepSeek V4 Pro,
+many OpenRouter models) can plan but not click: VeloDive keeps a model that sees as the Clicker.
 
 - **What leaves your Mac:** with an online model in use, each step's screenshot of the app,
   the app's list of buttons, your words and VeloDive's notes go to OpenAI or Anthropic. Your
   voice is still turned into text on your Mac. Local models send nothing anywhere.
 - **Where the keys live:** `~/Library/Application Support/VeloDive/cloud-accounts.json`,
   readable only by your user account, never logged. Sign Out / Remove Key forgets them.
-- **From the terminal:** `velodive-cli cloud status`, `cloud key claude`, `cloud signin`,
-  `cloud ask claude "hello"`.
+- **From the terminal:** `velodive-cli cloud status`, `cloud key claude|openai|openrouter|deepseek`,
+  `cloud signin`, `cloud ask openrouter "hello"`.
 
 ## Privacy
 

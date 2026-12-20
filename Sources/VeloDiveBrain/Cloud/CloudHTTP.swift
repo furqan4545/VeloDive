@@ -39,7 +39,16 @@ enum CloudHTTP {
             return (t.isEmpty ? nil : t, nil)
         }
         if let e = o["error"] as? [String: Any] {
-            return (e["message"] as? String, (e["code"] as? String) ?? (e["type"] as? String))
+            var message = e["message"] as? String
+            // OpenRouter: "Provider returned error", the real reason in metadata.raw (maybe JSON).
+            if let meta = e["metadata"] as? [String: Any], let raw = meta["raw"] as? String, !raw.isEmpty {
+                var detail = raw
+                if let inner = (try? JSONSerialization.jsonObject(with: Data(raw.utf8))) as? [String: Any],
+                   let ie = inner["error"] as? [String: Any], let im = ie["message"] as? String { detail = im }
+                let who = (meta["provider_name"] as? String).map { " (\($0))" } ?? ""
+                message = (message.map { $0 + ": " } ?? "") + detail + who
+            }
+            return (message, (e["code"] as? String) ?? (e["type"] as? String))
         }
         if let e = o["error"] as? String { return ((o["error_description"] as? String) ?? e, e) }
         return ((o["message"] as? String) ?? (o["detail"] as? String), o["code"] as? String)
@@ -72,7 +81,10 @@ enum CloudErrors {
     }
 
     static func words(_ text: String, code: String?, status: Int, _ p: CloudProvider, model: String) -> String {
-        let c = (code ?? "").lowercased()
+        var c = (code ?? "").lowercased()
+        var status = status
+        // A mid-stream error that carries an HTTP-style number ("http_402").
+        if c.hasPrefix("http_"), let n = Int(c.dropFirst(5)) { status = n; c = "" }
         let low = text.lowercased()
         switch p {
         case .chatGPT:
@@ -93,6 +105,23 @@ enum CloudErrors {
             if status == 401 || c == "authentication_error" { return "Claude didn't accept the API key. Add a new one in Settings › Brain." }
             if low.contains("credit balance") { return "Your Claude Console account has no credit left. Add credit at platform.claude.com (Max, Ultra and Team plans include monthly API credits you can claim on claude.ai)." }
             if status == 529 || c == "overloaded_error" { return "Claude is busy right now. Try again in a moment." }
+        case .openRouter:
+            if status == 404 && low.contains("data policy") {
+                return "OpenRouter's privacy settings block \(model). Allow its providers at openrouter.ai/settings/privacy, or pick another model."
+            }
+            if status == 404 && low.contains("no endpoints") {
+                return "No OpenRouter provider can run \(model) for this request (\(PlannerPrompt.clip(text, 120))). Pick another model in Settings › Brain."
+            }
+            if status == 401 { return "OpenRouter didn't accept the API key. Add a new one in Settings › Brain." }
+            if status == 402 { return "Your OpenRouter account is out of credits. Add credits at openrouter.ai/credits, or pick a free model." }
+            if status == 403 { return "OpenRouter blocked this request (a moderation check or your key's limit). Try another model, or check your key at openrouter.ai/keys." }
+            if status == 502 || status == 503 { return "OpenRouter couldn't reach \(model) right now. Try again, or pick another model in Settings › Brain." }
+            if status == 408 { return "\(model) took too long on OpenRouter. Try again." }
+        case .deepSeek:
+            if status == 401 { return "DeepSeek didn't accept the API key. Add a new one in Settings › Brain." }
+            if status == 402 { return "Your DeepSeek balance is empty. Top up at platform.deepseek.com." }
+            if status == 422 || status == 400 { return "DeepSeek refused the request: \(PlannerPrompt.clip(text, 160))" }
+            if status == 503 { return "DeepSeek is overloaded right now. Try again in a moment." }
         }
         if status == 429 || c.contains("rate_limit") { return "\(p.title) says too many requests right now. Wait a moment, then try again." }
         if status == 404 || (low.contains("model") && (low.contains("not found") || low.contains("does not exist"))) {

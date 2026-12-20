@@ -132,16 +132,22 @@ enum UIRenderer {
             ("settings-brain-ollama-stopped", { model.fillBrainStopped() }),
             // Online models: nothing connected, then Claude in use, ChatGPT waiting for the
             // browser and an OpenAI key that failed.
-            ("settings-brain-online", { model.fillBrainFound(); model.cloud = [:]; model.store.cloudBusy = nil; model.store.cloudErrors = [:] }),
+            ("settings-brain-online", { model.fillBrainFound(); model.mode = .online; model.cloud = [:]; model.store.cloudBusy = nil; model.store.cloudErrors = [:] }),
             ("settings-brain-online-connected", {
                 model.fillBrainFound()
-                let opus = LLMModelInfo(server: .anthropic, baseURL: "https://api.anthropic.com", name: "claude-opus-5-5", vision: true)
-                model.cloud = [.claude: CloudStatus(provider: .claude, connected: true, account: "key …x9Qa", models: [opus])]
-                model.store.planner = opus
-                model.store.vision = opus
-                model.store.cloudBusy = .chatGPT
-                model.store.cloudErrors = [.openAI: "OpenAI didn't accept that key. Copy it again from platform.openai.com › API keys."]
+                model.mode = .online
+                let flash = LLMModelInfo(server: .openRouter, baseURL: "https://openrouter.ai/api/v1", name: "deepseek/deepseek-flash", vision: true)
+                let pro = LLMModelInfo(server: .openRouter, baseURL: "https://openrouter.ai/api/v1", name: "deepseek/deepseek-v4-pro", vision: false)
+                model.cloud = [.openRouter: CloudStatus(provider: .openRouter, connected: true, account: "key …x9Qa", models: [flash, pro])]
+                var report = model.store.llmReport
+                report?.models += [flash, pro]
+                model.store.llmReport = report
+                model.store.planner = flash
+                model.store.vision = flash
+                model.store.cloudBusy = nil
+                model.store.cloudErrors = [.deepSeek: "DeepSeek didn't accept that key. Copy it again from platform.deepseek.com."]
             }),
+            ("settings-brain-local", { model.fillBrainFound(); model.mode = .local; model.cloud = [:]; model.store.cloudErrors = [:] }),
         ]
         for (name, setup) in brainShots {
             setup()
@@ -149,7 +155,7 @@ enum UIRenderer {
             window.setFrame(brainFrame, display: false)
             if snapshot(window: window, to: dir.appendingPathComponent("\(name)-\(suffix).png")) { n += 1 }
         }
-        model.cloud = [:]; model.store.cloudBusy = nil; model.store.cloudErrors = [:]
+        model.cloud = [:]; model.store.cloudBusy = nil; model.store.cloudErrors = [:]; model.mode = .local
         // The end of the Brain pane: models already on this Mac, with each job's runs.
         model.fillBrainFound()
         wc.select(.general); wc.select(.brain)
@@ -590,4 +596,8 @@ final class FakeModel: AppModel {
     func cancelCloudConnect() {}
     func disconnectCloud(_ provider: CloudProvider) {}
     func useCloud(_ provider: CloudProvider) {}
+    var mode: BrainMode = .local
+    var brainMode: BrainMode { mode }
+    func setBrainMode(_ mode: BrainMode) { self.mode = mode }
+    func chooseCloudModel(_ provider: CloudProvider) {}
 }

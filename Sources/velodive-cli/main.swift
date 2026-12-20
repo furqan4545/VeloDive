@@ -24,10 +24,10 @@ On its own (uses VeloDive's modules directly):
         What an instant command turns into, no model needed. --line parses one planner line.
   ax [--app NAME | --pid N] [--limit N] [--repeat N] [--screenshot out.jpg]
         The accessibility elements VeloDive sees in an app (frontmost app by default).
-  cloud status | key claude|openai | signin [--new-account] | signout <which> | models
-  cloud ask chatgpt|openai|claude|<model id> "<text>" [--image pic.jpg] [--think]
-        Online models: connect Claude or OpenAI with an API key, or Sign in with ChatGPT
-        (your ChatGPT plan), and ask one question. Saved for the app too.
+  cloud status | key claude|openai|openrouter|deepseek | signin [--new-account] | signout <which> | models
+  cloud ask chatgpt|openai|claude|openrouter|deepseek|<model id> "<text>" [--image pic.jpg] [--think]
+        Online models: an API key (Claude, OpenAI, OpenRouter, DeepSeek) or Sign in with ChatGPT
+        (your ChatGPT plan), and one question. Saved for the app too.
   plan "<text>" [--run] [--mode background|foreground] [--planner NAME] [--vision NAME|none]
        [--front APP] [--confirm yes|no|ask] [--timeout S]
         Run the agent with the real screen reader. Dry run (nothing pressed) unless --run.

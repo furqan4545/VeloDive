@@ -1,7 +1,8 @@
 // velodive-cli cloud: online models (Claude, OpenAI, ChatGPT plan) without the app.
 //
 //   cloud status                         Which are connected, as whom, and their models.
-//   cloud key claude|openai              Paste an API key (asked for, not echoed); checks and saves it.
+//   cloud key claude|openai|openrouter|deepseek
+//                                        Paste an API key (asked for, not echoed); checks and saves it.
 //   cloud signin [--new-account]         Sign in with ChatGPT in the browser (--new-account: not
 //                                        the account VeloDive was last set up for).
 //   cloud signout chatgpt|openai|claude  Forget the sign-in or key.
@@ -37,7 +38,7 @@ enum CloudCommand {
 
         case "key":
             guard words.count >= 2, let p = provider(words[1]), p != .chatGPT else {
-                CLI.usageError("cloud key claude|openai")
+                CLI.usageError("cloud key claude|openai|openrouter|deepseek")
             }
             var key: String
             if isatty(STDIN_FILENO) != 0 {
@@ -139,6 +140,8 @@ enum CloudCommand {
                 model = m
             } else if let m = cloud.models.first(where: { $0.name == which || $0.id == which }) {
                 model = m
+            } else if let m = cloud.addModel(which, for: .openRouter) ?? cloud.addModel(which, for: .deepSeek) {
+                model = m   // any model in OpenRouter's or DeepSeek's list
             } else {
                 CLI.fail("No connected model called \(which) (velodive-cli cloud status).", code: 2)
             }
@@ -189,6 +192,8 @@ enum CloudCommand {
         case "chatgpt", "chat-gpt", "plan": return .chatGPT
         case "openai", "gpt", "api": return .openAI
         case "claude", "anthropic": return .claude
+        case "openrouter", "open-router", "or": return .openRouter
+        case "deepseek", "deep-seek", "ds": return .deepSeek
         default: return nil
         }
     }

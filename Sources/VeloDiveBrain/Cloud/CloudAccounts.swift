@@ -31,10 +31,16 @@ public final class CloudAccounts: CloudConnecting {
         case .chatGPT:
             connected = file.chatGPT?.signedIn == true
             account = connected ? file.chatGPT?.email : nil
+        case .openRouter, .deepSeek:
+            let key = p == .openRouter ? file.openRouterKey : file.deepSeekKey
+            connected = !(key ?? "").isEmpty
+            account = key.map(keyHint)
         }
-        let ids = connected ? (file.models[p.rawValue]?.ids ?? []) : []
+        let cache = file.models[p.rawValue]
+        var ids = connected ? (cache?.ids ?? []) : []
+        for id in (connected ? cache?.picked ?? [] : []) where !ids.contains(id) { ids.append(id) }
         var st = CloudStatus(provider: p, connected: connected, account: account,
-                             models: ids.map { modelInfo($0, p) })
+                             models: ids.map { modelInfo($0, p, vision: cache?.sees($0) ?? true) })
         if p == .chatGPT && !connected { st.remembered = file.chatGPT?.email }
         return st
     }
@@ -46,14 +52,90 @@ public final class CloudAccounts: CloudConnecting {
 
     public func displayName(_ m: LLMModelInfo) -> String {
         guard let p = CloudProvider(serverKind: m.server) else { return m.name }
-        if let n = CloudStore.read().models[p.rawValue]?.names[m.name], !n.isEmpty { return n }
+        let cache = CloudStore.read().models[p.rawValue]
+        if let n = cache?.names[m.name], !n.isEmpty { return n }
+        if let n = cache?.catalog?.first(where: { $0.id == m.name })?.name, !n.isEmpty { return n }
         return CloudAccounts.prettyName(m.name)
     }
 
-    static func modelInfo(_ id: String, _ p: CloudProvider) -> LLMModelInfo {
-        let base = p == .claude ? ClaudeClient.base : OpenAIResponsesClient.base
-        // Online models see; their thinking is kept apart from the reply by the API.
-        return LLMModelInfo(server: p.serverKind, baseURL: base, name: id, vision: true, tools: false, thinking: false)
+    static func modelInfo(_ id: String, _ p: CloudProvider, vision: Bool = true) -> LLMModelInfo {
+        let base: String
+        switch p {
+        case .claude: base = ClaudeClient.base
+        case .openRouter: base = ChatCompletionsCloudClient.openRouterBase
+        case .deepSeek: base = ChatCompletionsCloudClient.deepSeekBase
+        default: base = OpenAIResponsesClient.base
+        }
+        // Their thinking is kept apart from the reply by the API (thinking: false keeps the agent
+        // from looking for it in the text). `vision`: it takes pictures, so it can click.
+        return LLMModelInfo(server: p.serverKind, baseURL: base, name: id, vision: vision, tools: false, thinking: false)
+    }
+
+    /// The key field for a key provider.
+    static func setKey(_ f: inout CloudAccountsFile, _ p: CloudProvider, _ key: String?) {
+        switch p {
+        case .claude: f.claudeKey = key
+        case .openAI: f.openAIKey = key
+        case .openRouter: f.openRouterKey = key
+        case .deepSeek: f.deepSeekKey = key
+        case .chatGPT: break
+        }
+    }
+
+    static func key(_ f: CloudAccountsFile, _ p: CloudProvider) -> String? {
+        switch p {
+        case .claude: return f.claudeKey
+        case .openAI: return f.openAIKey
+        case .openRouter: return f.openRouterKey
+        case .deepSeek: return f.deepSeekKey
+        case .chatGPT: return nil
+        }
+    }
+
+    /// A fresh list that keeps the models the person picked (still offered), with their names
+    /// and whether they see.
+    static func keepingPicks(_ listed: CloudModelCache, old: CloudModelCache?) -> CloudModelCache {
+        var out = listed
+        let offered = Set((listed.catalog ?? []).map { $0.id } + listed.ids)
+        let picks = (old?.picked ?? []).filter { offered.contains($0) }
+        out.picked = picks.isEmpty ? nil : picks
+        for id in picks {
+            if let item = listed.catalog?.first(where: { $0.id == id }) {
+                out.names[id] = item.name
+                if item.vision, var v = out.vision, !v.contains(id) { v.append(id); out.vision = v }
+            } else if let n = old?.names[id] {
+                out.names[id] = n
+            }
+        }
+        return out
+    }
+
+    /// The catalog entry for a model (limits, reasoning), from the saved list.
+    static func catalogItem(_ id: String, _ p: CloudProvider) -> CatalogItem? {
+        return CloudStore.read().models[p.rawValue]?.catalog?.first { $0.id == id }
+    }
+
+    // MARK: - Catalog (OpenRouter's hundreds of models)
+
+    public func catalog(_ p: CloudProvider) -> [CloudModelEntry] {
+        guard let cache = CloudStore.read().models[p.rawValue] else { return [] }
+        if let all = cache.catalog { return all.map { CloudModelEntry(id: $0.id, name: $0.name, vision: $0.vision) } }
+        return cache.ids.map { CloudModelEntry(id: $0, name: cache.names[$0] ?? CloudAccounts.prettyName($0), vision: cache.sees($0)) }
+    }
+
+    public func addModel(_ id: String, for p: CloudProvider) -> LLMModelInfo? {
+        let item: CloudModelEntry? = catalog(p).first { $0.id == id }
+        guard let entry = item else { return nil }
+        CloudStore.update { f in
+            guard var cache = f.models[p.rawValue] else { return }
+            var picked = cache.picked ?? []
+            if !cache.ids.contains(id) && !picked.contains(id) { picked.append(id) }
+            cache.picked = picked
+            cache.names[id] = entry.name
+            if var v = cache.vision, entry.vision, !v.contains(id) { v.append(id); cache.vision = v }
+            f.models[p.rawValue] = cache
+        }
+        return CloudAccounts.modelInfo(id, p, vision: entry.vision)
     }
 
     /// "…a1B2": enough to tell keys apart, never the key.
@@ -76,7 +158,7 @@ public final class CloudAccounts: CloudConnecting {
             words.append(p.prefix(1).uppercased() + p.dropFirst())
         }
         if !numbers.isEmpty { words.append(numbers.joined(separator: ".")) }
-        return words.joined(separator: " ")
+        return words.joined(separator: " ").replacingOccurrences(of: "Deepseek", with: "DeepSeek")
     }
 
     // MARK: - Connect
@@ -96,8 +178,8 @@ public final class CloudAccounts: CloudConnecting {
                 // Checked under the file lock, so a cancelled check never saves its key.
                 let saved: Bool = CloudStore.update { f in
                     guard !token.isCancelled else { return false }
-                    if p == .claude { f.claudeKey = key } else { f.openAIKey = key }
-                    f.models[p.rawValue] = listed
+                    CloudAccounts.setKey(&f, p, key)
+                    f.models[p.rawValue] = CloudAccounts.keepingPicks(listed, old: f.models[p.rawValue])
                     return true
                 }
                 guard saved else { return }
@@ -152,8 +234,7 @@ public final class CloudAccounts: CloudConnecting {
         var revoke: (String, String)?
         CloudStore.update { f in
             switch p {
-            case .claude: f.claudeKey = nil
-            case .openAI: f.openAIKey = nil
+            case .claude, .openAI, .openRouter, .deepSeek: CloudAccounts.setKey(&f, p, nil)
             case .chatGPT:
                 if let c = f.chatGPT, let r = c.refreshToken { revoke = (r, c.clientID) }
                 // The account, its email, its issued app id and this Mac's host id stay (OpenAI:
@@ -187,8 +268,7 @@ public final class CloudAccounts: CloudConnecting {
     private func relist(_ p: CloudProvider) throws {
         let credential: String
         switch p {
-        case .claude: credential = CloudStore.read().claudeKey ?? ""
-        case .openAI: credential = CloudStore.read().openAIKey ?? ""
+        case .claude, .openAI, .openRouter, .deepSeek: credential = CloudAccounts.key(CloudStore.read(), p) ?? ""
         case .chatGPT:
             let wait = DispatchSemaphore(value: 0)
             var token: Result<String, Error> = .failure(VeloDiveError("not signed in"))
@@ -197,7 +277,7 @@ public final class CloudAccounts: CloudConnecting {
             credential = try token.get()
         }
         let listed = try CloudAccounts.listModels(p, credential: credential)
-        CloudStore.update { $0.models[p.rawValue] = listed }
+        CloudStore.update { f in f.models[p.rawValue] = CloudAccounts.keepingPicks(listed, old: f.models[p.rawValue]) }
     }
 
     /// Sign-out at OpenAI too: the refresh token goes to the revocation endpoint from the OpenID
@@ -233,6 +313,8 @@ public final class CloudAccounts: CloudConnecting {
 
     /// GET /v1/models for a provider (blocking). Throws in plain words when the credential fails.
     static func listModels(_ p: CloudProvider, credential: String) throws -> CloudModelCache {
+        if p == .openRouter { return try listOpenRouter(credential) }
+        if p == .deepSeek { return try listDeepSeek(credential) }
         let url = p == .claude ? ClaudeClient.base + "/v1/models?limit=100" : OpenAIResponsesClient.base + "/models"
         var req = URLRequest(url: URL(string: url)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 20)
         req.setValue("application/json", forHTTPHeaderField: "Accept")
@@ -250,7 +332,7 @@ public final class CloudAccounts: CloudConnecting {
                 switch p {
                 case .claude: throw VeloDiveError("Claude didn't accept that key. Copy it again from platform.claude.com › API Keys.")
                 case .openAI: throw VeloDiveError("OpenAI didn't accept that key. Copy it again from platform.openai.com › API keys.")
-                case .chatGPT: throw VeloDiveError(CloudErrors.words(parts.message ?? "HTTP \(code)", code: parts.code, status: code, p, model: ""))
+                case .chatGPT, .openRouter, .deepSeek: throw VeloDiveError(CloudErrors.words(parts.message ?? "HTTP \(code)", code: parts.code, status: code, p, model: ""))
                 }
             }
             throw VeloDiveError(CloudErrors.words(parts.message ?? "HTTP \(code)", code: parts.code, status: code, p, model: ""))
@@ -268,6 +350,7 @@ public final class CloudAccounts: CloudConnecting {
         case .claude: chosen = claudeChoice(entries)
         case .openAI: chosen = openAIChoice(entries, plan: false)
         case .chatGPT: chosen = openAIChoice(entries, plan: true)
+        case .openRouter, .deepSeek: chosen = entries   // listed by their own functions above
         }
         guard !chosen.isEmpty else {
             throw VeloDiveError("\(p.title) listed no models VeloDive can use for this account.")
@@ -275,6 +358,93 @@ public final class CloudAccounts: CloudConnecting {
         var names: [String: String] = [:]
         for e in chosen { if let n = e.name { names[e.id] = n } }
         return CloudModelCache(ids: chosen.map { $0.id }, names: names)
+    }
+
+    /// GET with a key (blocking). nil body on a network error (thrown).
+    private static func getJSON(_ url: String, key: String, openRouter: Bool = false) throws -> (Any?, Int, Data?) {
+        var req = URLRequest(url: URL(string: url)!, cachePolicy: .reloadIgnoringLocalCacheData, timeoutInterval: 25)
+        req.setValue("application/json", forHTTPHeaderField: "Accept")
+        req.setValue("Bearer " + key, forHTTPHeaderField: "Authorization")
+        if openRouter { ChatCompletionsCloudClient.attribute(&req) }
+        let (data, code, error) = CloudHTTP.send(req)
+        if let e = error { throw VeloDiveError("Couldn't reach \(openRouter ? "OpenRouter" : "DeepSeek"): \(e.localizedDescription)") }
+        return (data.flatMap { try? JSONSerialization.jsonObject(with: $0) }, code, data)
+    }
+
+    private static func keyRefused(_ p: CloudProvider, _ code: Int, _ data: Data?) -> VeloDiveError {
+        if code == 401 || code == 403 {
+            return VeloDiveError("\(p.title) didn't accept that key. Copy it again from \(p.keySite).")
+        }
+        let parts: (message: String?, code: String?) = data.map(CloudHTTP.errorParts) ?? (nil, nil)
+        return VeloDiveError(CloudErrors.words(parts.message ?? "HTTP \(code)", code: parts.code, status: code, p, model: ""))
+    }
+
+    /// OpenRouter: the key is checked (GET /key, no model runs), then every model is listed for the
+    /// picker; the menus get a few strong ones, a model that sees first (DeepSeek first when one sees).
+    static func listOpenRouter(_ key: String) throws -> CloudModelCache {
+        let (_, keyCode, keyData) = try getJSON(ChatCompletionsCloudClient.openRouterBase + "/key", key: key, openRouter: true)
+        guard keyCode == 200 else { throw keyRefused(.openRouter, keyCode, keyData) }
+        let (json, code, data) = try getJSON(ChatCompletionsCloudClient.openRouterBase + "/models", key: key, openRouter: true)
+        guard code == 200, let items = (json as? [String: Any])?["data"] as? [[String: Any]] else { throw keyRefused(.openRouter, code, data) }
+        var all: [(item: CatalogItem, created: Double)] = []
+        for m in items {
+            guard let id = m["id"] as? String else { continue }
+            let arch = m["architecture"] as? [String: Any]
+            let inputs = (arch?["input_modalities"] as? [String]) ?? []
+            let outputs = (arch?["output_modalities"] as? [String]) ?? ["text"]
+            // Text replies only (no image, audio or video makers); ":batch" variants answer later
+            // in bulk, never as a live stream.
+            guard outputs.contains("text"), !outputs.contains(where: { ["image", "audio", "video"].contains($0) }),
+                  !id.hasSuffix(":batch") else { continue }
+            let name = (m["name"] as? String) ?? id
+            let top = m["top_provider"] as? [String: Any]
+            let params = (m["supported_parameters"] as? [String]) ?? []
+            let item = CatalogItem(id: id, name: name, vision: inputs.contains("image"),
+                                   context: (m["context_length"] as? NSNumber)?.intValue,
+                                   maxOutput: (top?["max_completion_tokens"] as? NSNumber)?.intValue,
+                                   reasons: m["reasoning"] != nil || params.contains("reasoning") || params.contains("include_reasoning"))
+            all.append((item, (m["created"] as? NSNumber)?.doubleValue ?? 0))
+        }
+        guard !all.isEmpty else { throw VeloDiveError("OpenRouter listed no models.") }
+        // Newest first within each family; the families VeloDive offers in its menus.
+        let byNew = all.sorted { $0.created > $1.created }.map { $0.item }
+        func newest(_ needle: String, vision: Bool?) -> CatalogItem? {
+            // The plain model, not a variant (":free", ":tee", …), for the menus.
+            byNew.first { $0.id.lowercased().contains(needle) && !$0.id.contains(":") && (vision == nil || $0.vision == vision!) }
+        }
+        var picks: [CatalogItem] = []
+        for (needle, vision) in [("deepseek", true), ("deepseek", false), ("anthropic/claude", true), ("openai/gpt", true),
+                                 ("google/gemini", true), ("qwen", true)] as [(String, Bool?)] {
+            if let m = newest(needle, vision: vision), !picks.contains(m) { picks.append(m) }
+        }
+        if picks.isEmpty { picks = Array(byNew.prefix(5)) }
+        // The first one does both jobs, so it must see.
+        if let i = picks.firstIndex(where: { $0.vision }), i > 0 { picks.insert(picks.remove(at: i), at: 0) }
+        var names: [String: String] = [:]
+        for m in picks { names[m.id] = m.name }
+        return CloudModelCache(ids: picks.map { $0.id }, names: names, vision: all.filter { $0.item.vision }.map { $0.item.id },
+                               catalog: byNew)
+    }
+
+    /// DeepSeek: GET /models with the key (checks it too). deepseek-flash sees and comes first.
+    static func listDeepSeek(_ key: String) throws -> CloudModelCache {
+        let (json, code, data) = try getJSON(ChatCompletionsCloudClient.deepSeekBase + "/models", key: key)
+        guard code == 200, let items = (json as? [String: Any])?["data"] as? [[String: Any]] else { throw keyRefused(.deepSeek, code, data) }
+        var list: [CatalogItem] = []
+        for m in items {
+            guard let id = m["id"] as? String else { continue }
+            let inputs = (m["input_modalities"] as? [String]) ?? []
+            // Known: deepseek-flash takes pictures; when the list doesn't say, go by that.
+            let vision = inputs.isEmpty ? id.contains("flash") : inputs.contains("image")
+            list.append(CatalogItem(id: id, name: (m["name"] as? String) ?? CloudAccounts.prettyName(id), vision: vision,
+                                    context: (m["context_window"] as? NSNumber)?.intValue,
+                                    maxOutput: (m["max_output_tokens"] as? NSNumber)?.intValue, reasons: true))
+        }
+        guard !list.isEmpty else { throw VeloDiveError("DeepSeek listed no models for this key.") }
+        list.sort { ($0.vision ? 0 : 1, $0.id) < ($1.vision ? 0 : 1, $1.id) }
+        var names: [String: String] = [:]
+        for m in list { names[m.id] = m.name.lowercased().hasPrefix("deepseek") ? m.name : CloudAccounts.prettyName(m.id) }
+        return CloudModelCache(ids: list.map { $0.id }, names: names, vision: list.filter { $0.vision }.map { $0.id }, catalog: list)
     }
 
     /// Claude: newest first as the API lists them, Claude Opus 5.5 first when offered, no dated

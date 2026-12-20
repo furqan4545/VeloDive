@@ -86,15 +86,24 @@ extension VeloDiveAppController {
     func askForCloudKey(_ provider: CloudProvider) {
         guard provider != .chatGPT, deps.cloud != nil, store.cloudBusy == nil else { return }
         let alert = NSAlert()
-        let claude = provider == .claude
-        alert.messageText = claude ? "Add a Claude API Key" : "Add an OpenAI API Key"
-        alert.informativeText = (claude
-            ? "Create a key at platform.claude.com › API Keys and paste it here. Requests are billed to that Claude Console account."
-            : "Create a key at platform.openai.com › API keys and paste it here. Requests are billed to that OpenAI account.")
+        let article = provider == .openAI || provider == .openRouter ? "an" : "a"
+        alert.messageText = "Add \(article) \(provider.title) API Key"
+        let account: String
+        switch provider {
+        case .claude: account = "Claude Console account"
+        case .openRouter: account = "OpenRouter account (one key works for every model there)"
+        case .deepSeek: account = "DeepSeek account"
+        default: account = "OpenAI account"
+        }
+        alert.informativeText = "Create a key at \(provider.keySite) and paste it here. Requests are billed to that \(account)."
             + " VeloDive keeps the key on this Mac, readable only by your user account."
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 22))
-        field.placeholderString = claude ? "sk-ant-…" : "sk-…"
-        field.setAccessibilityLabel(claude ? "Claude API key" : "OpenAI API key")
+        switch provider {
+        case .claude: field.placeholderString = "sk-ant-…"
+        case .openRouter: field.placeholderString = "sk-or-…"
+        default: field.placeholderString = "sk-…"
+        }
+        field.setAccessibilityLabel("\(provider.title) API key")
         alert.accessoryView = field
         alert.addButton(withTitle: "Add Key")
         alert.addButton(withTitle: "Cancel")
@@ -158,15 +167,114 @@ extension VeloDiveAppController {
             if let id = self.settings.plannerModelID, VeloDiveAppController.cloudKind(of: id) == kind { self.settings.plannerModelID = nil }
             if let id = self.settings.visionModelID, VeloDiveAppController.cloudKind(of: id) == kind { self.settings.visionModelID = nil }
             self.mergeCloudModels()
-            if inUse {
+            guard inUse else { return }
+            // Online was chosen and another account is connected: it takes over. Else this Mac does.
+            if self.brainModeSetting == .online,
+               let other = CloudProvider.allCases.first(where: { $0 != provider && cloud.status($0).connected && cloud.status($0).defaultModel != nil }) {
+                self.useCloud(other)
+                self.showSwitchNote("\(provider.title) removed. Now using \(other.title).")
+            } else {
                 self.showSwitchNote("\(provider.title) removed. VeloDive uses the models on this Mac again.")
                 self.rescanLLMs()   // the defaults take both jobs back
             }
         }
     }
 
+    // MARK: - On this Mac or online
+
+    /// Online when an online model is at work, or when the person chose Online (still adding a key).
+    var brainMode: BrainMode {
+        if store.planner?.isCloud == true || store.vision?.isCloud == true { return .online }
+        return settings.defaults.string(forKey: BrainModeKeys.mode) == BrainMode.online.rawValue ? .online : .local
+    }
+
+    /// What the person chose last (the models at work may differ for a moment).
+    var brainModeSetting: BrainMode {
+        return settings.defaults.string(forKey: BrainModeKeys.mode) == BrainMode.online.rawValue ? .online : .local
+    }
+
+    func setBrainMode(_ mode: BrainMode) {
+        settings.defaults.set(mode.rawValue, forKey: BrainModeKeys.mode)
+        store.brainModeTick += 1
+        switch mode {
+        case .online:
+            guard store.planner?.isCloud != true, let cloud = deps.cloud else { return }
+            mergeCloudModels()
+            let online = cloud.models
+            let lastP = settings.defaults.string(forKey: BrainModeKeys.lastPlanner)
+            let lastC = settings.defaults.string(forKey: BrainModeKeys.lastClicker)
+            if let p = online.first(where: { $0.id == lastP }) {
+                // The online models used last time, when still offered.
+                let c = online.first(where: { $0.id == lastC && $0.vision }) ?? (p.vision ? p : online.first { $0.vision })
+                pinCloudModel(p)
+                if let c = c { pinCloudModel(c) }
+                useLLMs(planner: p, vision: c)
+                showSwitchNote("Now using \(cloudName(p)) online.")
+            } else if let first = CloudProvider.allCases.first(where: { cloud.status($0).connected && cloud.status($0).defaultModel != nil }) {
+                useCloud(first)
+            }
+            // Nothing connected yet: the Online side shows the accounts to connect.
+        case .local:
+            let p = store.planner, c = store.vision
+            guard p?.isCloud == true || c?.isCloud == true else { return }
+            if let p = p, p.isCloud { settings.defaults.set(p.id, forKey: BrainModeKeys.lastPlanner) }
+            if let c = c, c.isCloud { settings.defaults.set(c.id, forKey: BrainModeKeys.lastClicker) }
+            // Online ids and a "none" left by an online setup give way to this Mac's defaults.
+            if p?.isCloud == true || settings.plannerModelID == noModelID { settings.plannerModelID = nil }
+            if c?.isCloud == true || settings.visionModelID == noModelID { settings.visionModelID = nil }
+            showSwitchNote("Back to the models on this Mac.")
+            if let report = store.llmReport { applyLLMChoice(report) }   // at once, from the last scan
+            rescanLLMs()
+        }
+    }
+
+    /// Every model the provider offers, searchable; the one picked plans and clicks (or only plans
+    /// when it can't see the screen).
+    func chooseCloudModel(_ provider: CloudProvider) {
+        guard let cloud = deps.cloud else { return }
+        let entries = cloud.catalog(provider)
+        guard !entries.isEmpty else {
+            store.cloudErrors[provider] = "\(provider.title) hasn't listed its models yet. Remove the key and add it again."
+            return
+        }
+        let current = store.planner.flatMap { $0.server == provider.serverKind ? $0.name : nil }
+        ModelPickerSheet.present(title: "Choose a \(provider.title) Model", entries: entries, selected: current) { [weak self] id in
+            guard let self = self, let m = cloud.addModel(id, for: provider) else { return }
+            self.mergeCloudModels()
+            self.settings.defaults.set(BrainMode.online.rawValue, forKey: BrainModeKeys.mode)
+            if m.vision {
+                self.useLLMs(planner: m, vision: m)
+                self.showSwitchNote("Now using \(self.cloudName(m)) for planning and clicking.")
+            } else {
+                // Plans from the app's list of buttons; the Clicker keeps a model that sees.
+                let clicker = self.store.vision.flatMap { $0.isCloud && $0.vision ? $0 : nil }
+                    ?? cloud.models.first { $0.vision && $0.server == provider.serverKind }
+                    ?? cloud.models.first { $0.vision }
+                self.useLLMs(planner: m, vision: clicker)
+                self.showSwitchNote("\(self.cloudName(m)) can't see the screen: it plans, and \(clicker.map { self.cloudName($0) } ?? "no model") clicks.")
+            }
+        }
+    }
+
+    /// Keeps an online model that is put to work in its account's menus, even when the account's
+    /// list of top models changes (OpenRouter's newest models move every week).
+    func pinCloudModel(_ m: LLMModelInfo) {
+        guard let p = CloudProvider(serverKind: m.server) else { return }
+        _ = deps.cloud?.addModel(m.name, for: p)
+    }
+
+    /// A Clicker for an online Planner: itself when it sees, else an online model that sees.
+    private func onlineClicker(for m: LLMModelInfo, _ provider: CloudProvider) -> LLMModelInfo? {
+        if m.vision { return m }
+        let online = deps.cloud?.models ?? []
+        return store.vision.flatMap { $0.isCloud && $0.vision ? $0 : nil }
+            ?? online.first { $0.vision && $0.server == provider.serverKind }
+            ?? online.first { $0.vision }
+    }
+
     func useCloud(_ provider: CloudProvider) {
         guard let cloud = deps.cloud else { return }
+        settings.defaults.set(BrainMode.online.rawValue, forKey: BrainModeKeys.mode)
         guard let m = cloud.status(provider).defaultModel else {
             // Not listed yet (a network blip at sign-in): list again, then use it.
             guard store.cloudBusy == nil else { return }
@@ -183,10 +291,16 @@ extension VeloDiveAppController {
             }
             return
         }
+        pinCloudModel(m)
         mergeCloudModels()
-        useLLMs(planner: m, vision: m)
-        showSwitchNote("Now using \(cloudName(m)) for planning and clicking.")
-        Log.info("model: \(m.name) (\(provider.title)) now plans and clicks", "brain")
+        let clicker = onlineClicker(for: m, provider)
+        useLLMs(planner: m, vision: clicker)
+        if clicker?.id == m.id {
+            showSwitchNote("Now using \(cloudName(m)) for planning and clicking.")
+        } else {
+            showSwitchNote("\(cloudName(m)) can't see the screen: it plans, and \(clicker.map { cloudName($0) } ?? "no model") clicks.")
+        }
+        Log.info("model: \(m.name) (\(provider.title)) now plans; clicker \(clicker?.name ?? "none")", "brain")
     }
 
     /// The scan's online models as the accounts are now (no new scan of this Mac needed). A model
@@ -209,4 +323,11 @@ extension VeloDiveAppController {
             rescanLLMs()
         }
     }
+}
+
+/// Settings keys for Settings › Brain's This Mac / Online choice.
+enum BrainModeKeys {
+    static let mode = "brain.mode"
+    static let lastPlanner = "brain.lastCloudPlanner"
+    static let lastClicker = "brain.lastCloudClicker"
 }

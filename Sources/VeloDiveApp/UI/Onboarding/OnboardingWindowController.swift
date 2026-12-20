@@ -116,7 +116,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
             section = VoiceModelsSection(model: model, width: width)
         case 2:
             titleLabel.stringValue = "Choose a brain for longer requests"
-            subtitleLabel.stringValue = "Simple commands work without one. For longer requests, a model on this Mac looks at the app and decides each step. You can switch models anytime to compare them."
+            subtitleLabel.stringValue = "Simple commands work without one. For longer requests, a model looks at the app and decides each step: one on this Mac (free and private) or an online account you already have. You can switch anytime."
             let b = BrainModelsSection(model: model, width: width)
             section = b
             if model.store.llmScan == .done { model.rescanLLMs() }
