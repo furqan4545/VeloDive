@@ -38,26 +38,73 @@ enum UIRenderer {
 
     private static func renderOnboarding(_ dir: URL, suffix: String, appearance: NSAppearance, suite: String) -> Int {
         var n = 0
-        let variants: [(String, Int, (FakeModel) -> Void)] = [
-            ("onboarding-1-permissions", 0, { _ in }),
-            ("onboarding-1-permissions-all-allowed", 0, { m in m.fakePermissions.allGranted() }),
-            ("onboarding-2-voice-found", 1, { m in m.fillSpeechFound() }),
-            ("onboarding-2-voice-scanning", 1, { m in m.store.speechScan = .scanning }),
-            ("onboarding-2-voice-downloading", 1, { m in m.fillSpeechNothingDownloading() }),
-            ("onboarding-3-brain-found", 2, { m in m.fillBrainFound() }),
-            ("onboarding-3-brain-suggest-pulling", 2, { m in m.fillBrainSuggest(pulling: true) }),
-            ("onboarding-3-brain-suggest", 2, { m in m.fillBrainSuggest(pulling: false) }),
-            ("onboarding-3-brain-ollama-stopped", 2, { m in m.fillBrainStopped() }),
-            ("onboarding-3-brain-nothing", 2, { m in m.fillBrainNothing() }),
-            ("onboarding-4-try-it", 3, { m in m.fillSpeechFound(); m.fillBrainFound(); m.store.lastHeard = "open Safari" }),
+        typealias Page = OnboardingWindowController.Page
+        let flash = LLMModelInfo(server: .openRouter, baseURL: "https://openrouter.ai/api/v1", name: "deepseek/deepseek-flash", vision: true)
+        let gpt = LLMModelInfo(server: .chatGPT, baseURL: "https://chatgpt.com/backend-api/codex", name: "gpt-6.3-astra", vision: true)
+        let variants: [(String, Page, BrainChoice, (FakeModel) -> Void)] = [
+            ("onboarding-1-brain", .brain, .local, { _ in }),
+            ("onboarding-1-brain-apikey", .brain, .apiKey, { _ in }),
+            ("onboarding-2-local-found", .setup, .local, { m in m.fillBrainFound() }),
+            ("onboarding-2-local-pulling", .setup, .local, { m in m.fillBrainSuggest(pulling: true) }),
+            ("onboarding-2-local-ollama-stopped", .setup, .local, { m in m.fillBrainStopped() }),
+            ("onboarding-2-local-nothing", .setup, .local, { m in m.fillBrainNothing() }),
+            ("onboarding-2-chatgpt", .setup, .chatGPT, { _ in }),
+            ("onboarding-2-chatgpt-busy", .setup, .chatGPT, { m in m.store.cloudBusy = .chatGPT }),
+            ("onboarding-2-chatgpt-connected", .setup, .chatGPT, { m in
+                m.cloud = [.chatGPT: CloudStatus(provider: .chatGPT, connected: true, account: "you@example.com", models: [gpt])]
+                m.store.planner = gpt; m.store.vision = gpt
+            }),
+            ("onboarding-2-apikey", .setup, .apiKey, { _ in }),
+            ("onboarding-2-apikey-error", .setup, .apiKey, { m in
+                m.store.cloudErrors[.openAI] = "OpenAI didn't accept that key. Check it at platform.openai.com and paste it again."
+            }),
+            ("onboarding-2-apikey-connected", .setup, .apiKey, { m in
+                m.cloud = [.openRouter: CloudStatus(provider: .openRouter, connected: true, account: "…x9Qa", models: [flash])]
+                m.store.planner = flash; m.store.vision = flash
+            }),
+            ("onboarding-3-permissions", .permissions, .local, { _ in }),
+            ("onboarding-3-permissions-all-allowed", .permissions, .local, { m in m.fakePermissions.allGranted() }),
+            ("onboarding-4-voice-downloading", .voice, .local, { m in m.fillSpeechNothingDownloading() }),
+            ("onboarding-4-voice-found", .voice, .local, { m in m.fillSpeechFound() }),
+            ("onboarding-5-myvoice-off", .myVoice, .local, { m in m.settings.voiceOnlyMine = false }),
+            ("onboarding-5-myvoice-start", .myVoice, .local, { m in m.settings.voiceOnlyMine = true; m.settings.voicePrint = nil }),
+            ("onboarding-5-myvoice-reading", .myVoice, .local, { m in
+                m.settings.voiceOnlyMine = true; m.settings.voicePrint = nil; m.store.voiceTeaching = true
+            }),
+            ("onboarding-5-myvoice-learning", .myVoice, .local, { m in
+                m.settings.voiceOnlyMine = true; m.settings.voicePrint = nil; m.store.voiceTeaching = false; m.store.voiceTrainProgress = 0.6
+            }),
+            ("onboarding-5-myvoice-learned", .myVoice, .local, { m in
+                m.store.voiceTrainProgress = nil; m.settings.voiceOnlyMine = true
+                m.settings.voicePrint = [Float](repeating: 0.044, count: 512); m.settings.voicePrintCount = 4
+                m.settings.voicePrintDate = Date(timeIntervalSince1970: 1_797_724_800)
+            }),
+            ("onboarding-6-speaking-download", .speaking, .local, { m in m.store.talkBackAvailable = false; m.store.replyVoice = nil }),
+            ("onboarding-6-speaking-installing", .speaking, .local, { m in
+                m.store.talkBackAvailable = false; m.store.replyVoice = nil
+                m.store.voiceInstall = .init(step: 3, steps: 4, text: "Downloading the voice (about 2.4 GB)", fraction: 0.37)
+            }),
+            ("onboarding-6-speaking-playing", .speaking, .local, { m in
+                m.store.talkBackAvailable = true; m.store.replyVoice = ReplyVoice.female
+                m.store.sampleVoice = ReplyVoice.female; m.store.talking = true
+            }),
+            ("onboarding-7-ready-missing", .ready, .local, { m in m.fillBrainFound() }),
+            ("onboarding-7-ready", .ready, .local, { m in
+                m.fillBrainFound(); m.fillSpeechFound(); m.fakePermissions.allGranted()
+                m.store.replyVoice = ReplyVoice.female; m.store.lastHeard = "open Safari"
+            }),
         ]
-        for (name, step, setup) in variants {
+        GlassBackdrop.forceSolid = true
+        defer { GlassBackdrop.forceSolid = false }
+        for (name, page, choice, setup) in variants {
             let model = FakeModel(suite: suite)
+            model.settings.defaults.removeObject(forKey: "ui.onboardingPage")
+            model.settings.defaults.removeObject(forKey: "ui.onboardingBrain")
             setup(model)
             let wc = OnboardingWindowController(model: model)
             guard let window = wc.window else { continue }
             window.appearance = appearance
-            wc.go(to: step)
+            wc.render(page, choice: choice)
             if snapshot(window: window, to: dir.appendingPathComponent("\(name)-\(suffix).png")) { n += 1 }
             window.close()
         }
@@ -74,98 +121,75 @@ enum UIRenderer {
         model.fakePermissions.states[.screenRecording] = .notDetermined
         model.store.hotKeyProblems = []
         model.store.hotKeyNotes = []
-        // The light pass leaves the "moved" shortcut in the shared render suite; start each
-        // appearance from the default ⌃⌥Space so the problem shot matches its text.
-        model.settings.hotKeyCode = 49
-        model.settings.hotKeyModifiers = 0x0800 | 0x1000
+        // Start each appearance from the default talk shortcut (fn + ⌃ held together).
+        model.settings.hotKeyCode = Int(KeyCombo.talkDefault.keyCode)
+        model.settings.hotKeyModifiers = Int(KeyCombo.talkDefault.carbonModifiers)
+        GlassBackdrop.forceSolid = true
         let wc = SettingsWindowController(model: model)
         guard let window = wc.window else { return 0 }
         window.appearance = appearance
+        window.setContentSize(SettingsWindowController.size)
+        let shot: (String) -> Void = { name in
+            window.contentView?.layoutSubtreeIfNeeded()
+            if snapshot(window: window, to: dir.appendingPathComponent("\(name)-\(suffix).png")) { n += 1 }
+        }
         for pane in SettingsPane.allCases {
             wc.select(pane)
-            // The tab view controller resizes the window to the pane; do it directly offscreen.
-            let h = SettingsPaneViewController.height(for: pane)
-            let frame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: SettingsWindowController.paneWidth, height: h))
-            window.setFrame(frame, display: false)
-            if snapshot(window: window, to: dir.appendingPathComponent("settings-\(pane.rawValue)-\(suffix).png")) { n += 1 }
+            shot("settings-\(pane.rawValue)")
         }
         // General with a talk-key problem showing.
         model.store.hotKeyProblems = [ProblemText.hotKeyTaken("⌃⌥Space")]
-        wc.select(.general)
-        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-problem-\(suffix).png")) { n += 1 }
-        // General after VeloDive moved the talk shortcut off ⌃⌥Space (input sources).
-        model.store.hotKeyProblems = []
-        model.store.hotKeyNotes = ["macOS uses ⌃⌥Space to switch keyboard input sources on this Mac, so VeloDive uses ⌃⇧Space instead."]
-        model.settings.hotKeyModifiers = 0x1000 | 0x0200
         wc.select(.voice); wc.select(.general)
-        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-moved-\(suffix).png")) { n += 1 }
-        // General with Only listen to my voice on: learned from 4 phrases, then while teaching.
-        model.store.hotKeyNotes = []
+        shot("settings-general-problem")
+        model.store.hotKeyProblems = []
+        // Hands-free on with Only listen to my voice: learned, then while teaching.
         model.settings.handsFree = true
         model.settings.voiceOnlyMine = true
         model.settings.voicePrint = [Float](repeating: 0.044, count: 512)
         model.settings.voicePrintCount = 4
         model.settings.voicePrintDate = Date(timeIntervalSince1970: 1_797_724_800)
-        wc.select(.voice); wc.select(.general)
-        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-voice-\(suffix).png")) { n += 1 }
+        wc.select(.general); wc.select(.handsFree)
+        shot("settings-handsFree-voice")
         model.store.voiceTeaching = true
-        wc.select(.voice); wc.select(.general)
-        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-voice-teaching-\(suffix).png")) { n += 1 }
+        wc.select(.general); wc.select(.handsFree)
+        shot("settings-handsFree-teaching")
         model.store.voiceTeaching = false
         model.settings.voiceOnlyMine = false
         model.settings.voicePrint = nil
         model.settings.handsFree = false
-        // General with Speak replies out loud on (the Caramel-2 voice installed).
+        // Voice with VeloDive's voice installed.
         model.store.talkBackAvailable = true
         model.settings.talkBack = true
-        wc.select(.voice); wc.select(.general)
-        if snapshot(window: window, to: dir.appendingPathComponent("settings-general-replies-\(suffix).png")) { n += 1 }
+        model.store.replyVoice = ReplyVoice.female
+        wc.select(.general); wc.select(.voice)
+        shot("settings-voice-installed")
         model.store.talkBackAvailable = false
+        model.store.replyVoice = nil
 
-        // Brain: a download that failed (long reason), then the moment after a download switched
-        // models, then Ollama stopped. Switching panes re-reads the store.
-        let brainFrame = window.frameRect(forContentRect: NSRect(x: 0, y: 0, width: SettingsWindowController.paneWidth,
-                                                                 height: SettingsPaneViewController.height(for: .brain)))
+        // AI model: a failed download, Ollama stopped, then the online pages.
         let brainShots: [(String, () -> Void)] = [
             ("settings-brain-failed", { model.fillBrainFound(); model.store.pull = FakeModel.failedPull }),
-            ("settings-brain-switched", { model.fillBrainSwitched() }),
             ("settings-brain-ollama-stopped", { model.fillBrainStopped() }),
-            // Online models: nothing connected, then Claude in use, ChatGPT waiting for the
-            // browser and an OpenAI key that failed.
-            ("settings-brain-online", { model.fillBrainFound(); model.mode = .online; model.cloud = [:]; model.store.cloudBusy = nil; model.store.cloudErrors = [:] }),
             ("settings-brain-online-connected", {
                 model.fillBrainFound()
                 model.mode = .online
                 let flash = LLMModelInfo(server: .openRouter, baseURL: "https://openrouter.ai/api/v1", name: "deepseek/deepseek-flash", vision: true)
-                let pro = LLMModelInfo(server: .openRouter, baseURL: "https://openrouter.ai/api/v1", name: "deepseek/deepseek-v4-pro", vision: false)
-                model.cloud = [.openRouter: CloudStatus(provider: .openRouter, connected: true, account: "key …x9Qa", models: [flash, pro])]
+                model.cloud = [.openRouter: CloudStatus(provider: .openRouter, connected: true, account: "key …x9Qa", models: [flash])]
                 var report = model.store.llmReport
-                report?.models += [flash, pro]
+                report?.models += [flash]
                 model.store.llmReport = report
                 model.store.planner = flash
                 model.store.vision = flash
                 model.store.cloudBusy = nil
-                model.store.cloudErrors = [.deepSeek: "DeepSeek didn't accept that key. Copy it again from platform.deepseek.com."]
+                model.store.cloudErrors = [:]
             }),
-            ("settings-brain-local", { model.fillBrainFound(); model.mode = .local; model.cloud = [:]; model.store.cloudErrors = [:] }),
         ]
         for (name, setup) in brainShots {
             setup()
             wc.select(.general); wc.select(.brain)
-            window.setFrame(brainFrame, display: false)
-            if snapshot(window: window, to: dir.appendingPathComponent("\(name)-\(suffix).png")) { n += 1 }
+            shot(name)
         }
         model.cloud = [:]; model.store.cloudBusy = nil; model.store.cloudErrors = [:]; model.mode = .local
-        // The end of the Brain pane: models already on this Mac, with each job's runs.
-        model.fillBrainFound()
-        wc.select(.general); wc.select(.brain)
-        window.setFrame(brainFrame, display: false)
-        window.contentView?.layoutSubtreeIfNeeded()
-        if let scroll = UIRenderer.firstScrollView(in: window.contentView), let doc = scroll.documentView {
-            doc.scroll(NSPoint(x: 0, y: doc.isFlipped ? doc.bounds.maxY : 0))
-            scroll.reflectScrolledClipView(scroll.contentView)
-        }
-        if snapshot(window: window, to: dir.appendingPathComponent("settings-brain-end-\(suffix).png")) { n += 1 }
         window.close()
         return n
     }
@@ -181,21 +205,21 @@ enum UIRenderer {
 
     private static func renderHUD(_ dir: URL, suffix: String, appearance: NSAppearance) -> Int {
         let states: [(String, HUDState)] = [
-            ("hud-1-listening", .listening(hint: "Let go of Right ⌥ to send")),
+            ("hud-1-listening", .listening(hint: "Let go of fn + ⌃ to send")),
             ("hud-2-transcribing", .transcribing(detail: nil)),
             ("hud-3-acting", .acting(step: "Opening Safari", heard: "open safari and go to youtube.com")),
             ("hud-4-confirming", .confirming(prompt: "Press “Send” in Mail? It sends the message to Dana.", secondsLeft: 12)),
             ("hud-5-done", .done(summary: "Opened youtube.com in Safari", heard: "open safari and go to youtube.com")),
             ("hud-6-problem", .problem(ProblemText.needsAccessibility())),
             ("hud-6-problem-no-model", .problem(ProblemText.noVoiceModel())),
-            ("hud-7-notice", .notice("Didn’t catch that", detail: "Hold Right ⌥ while you speak.")),
+            ("hud-7-notice", .notice("Didn’t catch that", detail: "Hold fn + ⌃ while you speak.")),
         ]
         var n = 0
         for (name, state) in states {
             let hud = HUDView()
             hud.solidBackground = true
             hud.show(state)
-            if case .listening = state { hud.bars.showSample() }
+            if case .listening = state { hud.showSampleLevel() }
             if snapshot(floating: hud, appearance: appearance, to: dir.appendingPathComponent("\(name)-\(suffix).png")) { n += 1 }
         }
         // Acting on a long request: which model is at work, and the plan as a checklist (✓ done,
@@ -205,7 +229,7 @@ enum UIRenderer {
             let hud = HUDView()
             hud.solidBackground = true
             hud.show(.acting(step: "Clicking “humanity_v1.mp4”", heard: "open my trash can and delete only video files"))
-            hud.setRole(ModelRoleNote(role: .clicker, model: "Qwen3.5-4B", reason: nil))
+            hud.setRole(ModelRoleNote(role: .clicker, model: "Muse Glimmer", reason: nil))
             hud.setPlan(PlanProgress(steps: ["Open the Trash from the Dock", "Sort the files by kind", "Select humanity_v1.mp4",
                                              "Add the other videos to the selection", "Choose Delete Immediately",
                                              "Confirm the delete", "Check that only videos are gone"], current: 2))
@@ -215,7 +239,7 @@ enum UIRenderer {
             let hud2 = HUDView()
             hud2.solidBackground = true
             hud2.show(.acting(step: "Deciding what to do", heard: "open my trash can and delete only video files"))
-            hud2.setRole(ModelRoleNote(role: .planner, model: "qwen4", reason: ModelRoleNote.plainReason("popup")))
+            hud2.setRole(ModelRoleNote(role: .planner, model: "Muse Glimmer", reason: ModelRoleNote.plainReason("popup")))
             hud2.setPlan(PlanProgress(steps: ["Open the Trash from the Dock", "Click Cancel on the pop-up",
                                               "Select the video files", "Delete them immediately"], current: 1))
             if snapshot(floating: hud2, appearance: appearance, to: dir.appendingPathComponent("hud-3e-acting-interrupted-\(suffix).png")) { n += 1 }
@@ -223,7 +247,7 @@ enum UIRenderer {
             let hud3 = HUDView()
             hud3.solidBackground = true
             hud3.show(.acting(step: "Planning the steps", heard: "open my trash can and delete only video files"))
-            hud3.setRole(ModelRoleNote(role: .planner, model: "qwen4", reason: nil))
+            hud3.setRole(ModelRoleNote(role: .planner, model: "Muse Glimmer", reason: nil))
             if snapshot(floating: hud3, appearance: appearance, to: dir.appendingPathComponent("hud-3f-acting-planning-\(suffix).png")) { n += 1 }
         }
         // Acting while the AI looks at a window: the picture row, with the AI cursor on it,
@@ -255,7 +279,7 @@ enum UIRenderer {
         // The AI cursor on the second post of the grid.
         let target = CGPoint(x: frame.minX + frame.width * 0.5, y: frame.minY + frame.height * 0.64)
         return AIViewPicture(image: thumb, frame: frame, appName: "Microsoft Edge", target: target, receivedAt: nowMillis(),
-                             modelName: "GUI-Owl")
+                             modelName: "Muse Glimmer")
     }
 
     /// A light browser page: tab strip, toolbar with an address field, a profile header and a
@@ -413,8 +437,8 @@ final class FakeModel: AppModel {
         store.catalog = FakeModel.catalog
         store.speechScan = .done
         store.llmScan = .done
-        store.talkKeyName = "Right ⌥"
-        store.talkHint = "Hold Right ⌥ (or ⌃⌥Space) to talk"
+        store.talkKeyName = "fn + ⌃"
+        store.talkHint = "Hold fn + ⌃ to talk"
         store.handsFreeAvailable = true
     }
 
@@ -473,8 +497,9 @@ final class FakeModel: AppModel {
                                      sizeBytes: 2_950_000_000, vision: true, tools: false, loaded: true, parameterSize: "4.0B")
     static let qwen35 = LLMModelInfo(server: .ollama, baseURL: ollama, name: "qwen3.5:4b", sizeBytes: 3_300_000_000,
                                      vision: true, tools: true, loaded: true, parameterSize: "4.7B")
-    static let qwen4 = LLMModelInfo(server: .ollama, baseURL: ollama, name: "qwen4:35b-a3b", sizeBytes: 35_891_786_705,
-                                    vision: true, tools: true, loaded: false, parameterSize: "35B")
+    /// The default brain (the name kept so the renders' code reads the same): Muse Glimmer 1.5 on llama-server.
+    static let qwen4 = LLMModelInfo(server: .llamaCpp, baseURL: "http://127.0.0.1:9931", name: "muse-glimmer-1.5-30b",
+                                    sizeBytes: 17_350_567_200, vision: true, tools: true, loaded: true, parameterSize: "30B")
     static let llama = LLMModelInfo(server: .ollama, baseURL: ollama, name: "llama3.2:3b", sizeBytes: 2_000_000_000,
                                     vision: false, tools: true, loaded: false, parameterSize: "3.2B")
     static let runningOllama = LLMServerStatus(kind: .ollama, baseURL: ollama, running: true, installedAppPath: "/Applications/Ollama.app")
@@ -572,6 +597,19 @@ final class FakeModel: AppModel {
     func useModel(_ model: LLMModelInfo, for role: ModelRole) {}
     func rescanLLMs() {}
     func downloadAndUse(_ choice: ModelChoice, for role: ModelRole) {}
+    func useForEverything(_ model: LLMModelInfo) {}
+    func downloadAndUseForEverything(_ choice: ModelChoice) {}
+    func downloadOnly(_ choice: ModelChoice) {}
+    func useReplyVoice(_ voice: String) {}
+    func playVoiceSample(_ voice: String) {}
+    var voiceLevel: Float { 0.7 }
+    var teachLevel: Float { 0.6 }
+    var teachHeard: String { "Open YouTube and play some calm music while I work on my project. Search for the weather" }
+    func chooseSpeechModelFile() {}
+    func downloadSpeechModel(from link: String) {}
+    func stopSpeaking() {}
+    func installNaturalVoice() {}
+    func cancelNaturalVoiceInstall() {}
     func cancelPull() {}
     func startOllama() {}
     func requestPermission(_ p: Permission) {}
@@ -593,6 +631,7 @@ final class FakeModel: AppModel {
     func cloudName(_ model: LLMModelInfo) -> String { model.name }
     func connectChatGPT(differentAccount: Bool) {}
     func askForCloudKey(_ provider: CloudProvider) {}
+    func addCloudKey(_ key: String, for provider: CloudProvider) {}
     func cancelCloudConnect() {}
     func disconnectCloud(_ provider: CloudProvider) {}
     func useCloud(_ provider: CloudProvider) {}

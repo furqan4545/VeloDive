@@ -101,6 +101,11 @@ case "status": RemoteCommand.status(rest)
 case "handsfree", "hands-free": RemoteCommand.handsFree(rest)
 case "model": RemoteCommand.model(rest)
 case "cloud": CloudCommand.run(rest)
+case "parse": CheckCommand.parse(rest)
+case "ack": CheckCommand.ack(rest)
+case "watch": CheckCommand.watch(rest)
+case "shot": CheckCommand.shot(rest)
+case "strokes": CheckCommand.strokes(rest)
 default: CLI.usageError("unknown command \"\(command)\"")
 }
 

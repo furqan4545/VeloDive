@@ -26,6 +26,9 @@ final class EventPoster {
     let source: CGEventSource?
 
     private let lock = NSLock()
+    /// Foreground steps: pointer moves glide along an eased path instead of jumping (set by the
+    /// executor around each step, on its queue).
+    var glidesPointer = false
     private var heldKeys: [(code: CGKeyCode, target: PostTarget)] = []
     private var heldButtons: [(button: MouseButton, point: CGPoint, target: PostTarget, window: CGWindowID?)] = []
 
@@ -140,6 +143,28 @@ final class EventPoster {
 
     /// Moves the real pointer (foreground only).
     func movePointer(to p: CGPoint) {
+        if glidesPointer, let start = CGEvent(source: nil)?.location {
+            let dx = p.x - start.x, dy = p.y - start.y
+            let distance = hypot(dx, dy)
+            if distance > 6 {
+                // 0.16-0.45 s by distance, ease-in-out, with a slight arc like a hand's path.
+                let duration = min(0.45, 0.16 + Double(distance) / 2600)
+                let steps = max(8, Int(duration * 120))
+                let bend = min(40, distance * 0.08)
+                let nx = -dy / distance, ny = dx / distance
+                for i in 1...steps {
+                    let t = Double(i) / Double(steps)
+                    let e = t < 0.5 ? 4 * t * t * t : 1 - pow(-2 * t + 2, 3) / 2
+                    let arc = CGFloat(sin(Double.pi * e)) * bend
+                    let q = CGPoint(x: start.x + dx * CGFloat(e) + nx * arc, y: start.y + dy * CGFloat(e) + ny * arc)
+                    if let ev = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: i == steps ? p : q, mouseButton: .left) {
+                        deliver(ev, .hid)
+                    }
+                    usleep(useconds_t(duration / Double(steps) * 1_000_000))
+                }
+                return
+            }
+        }
         guard let ev = CGEvent(mouseEventSource: source, mouseType: .mouseMoved, mouseCursorPosition: p, mouseButton: .left)
         else { return }
         deliver(ev, .hid)
@@ -178,6 +203,126 @@ final class EventPoster {
         return true
     }
 
+    // MARK: Strokes (drawing, dragging): real (HID) events
+    //
+    // Every press, drag and release goes out while `lock` is held, after a last `cancelled()`
+    // check, and the held button's point is kept current. Executor.cancelAll() moves to a new
+    // generation BEFORE releaseAll() takes the lock, so a press either lands before releaseAll
+    // (which then lets it go) or never goes out; nothing moves or presses after a Stop. A button
+    // is let go where the pointer really is, not where the stroke began.
+
+    /// The longest a stroke's moves take: longer paths get less time between points.
+    static let strokeBudgetMillis = 3000.0
+
+    /// Presses at the path's first point, moves through every point with the button down, lets go
+    /// at the last. The pointer gets to the start the usual way (it glides in foreground). The
+    /// moves take at most strokeBudgetMillis whatever the length. false when stopped.
+    @discardableResult
+    func drag(path: [CGPoint], button: MouseButton, cancelled: () -> Bool) -> Bool {
+        guard let first = path.first, path.count >= 2 else { return false }
+        let (downType, dragType, upType, cgButton): (CGEventType, CGEventType, CGEventType, CGMouseButton) =
+            button == .right ? (.rightMouseDown, .rightMouseDragged, .rightMouseUp, .right)
+                             : (.leftMouseDown, .leftMouseDragged, .leftMouseUp, .left)
+        if cancelled() { return false }
+        movePointer(to: first)
+        usleep(30_000)
+        guard let d = CGEvent(mouseEventSource: source, mouseType: downType, mouseCursorPosition: first, mouseButton: cgButton) else { return false }
+        lock.lock()
+        if cancelled() { lock.unlock(); return false }
+        heldButtons.append((button, first, .hid, nil))
+        deliver(d, .hid)
+        lock.unlock()
+        usleep(25_000)
+        let gap = UInt32(max(500, min(4000, EventPoster.strokeBudgetMillis * 1000 / Double(path.count))))
+        var ok = true
+        for p in path.dropFirst() {
+            lock.lock()
+            // Stopped, or the button was already let go (releaseAll): no more moves.
+            guard !cancelled(), let k = heldButtons.lastIndex(where: { $0.button == button && $0.target == .hid }) else {
+                lock.unlock(); ok = false; break
+            }
+            if let m = CGEvent(mouseEventSource: source, mouseType: dragType, mouseCursorPosition: p, mouseButton: cgButton) {
+                deliver(m, .hid)
+                heldButtons[k].point = p
+            }
+            lock.unlock()
+            usleep(gap)
+        }
+        usleep(20_000)
+        releaseHeld(button, upType: upType, cgButton: cgButton)
+        return ok
+    }
+
+    /// Lets go of `button` where it is now, if it is still held (releaseAll may have done it).
+    private func releaseHeld(_ button: MouseButton, upType: CGEventType, cgButton: CGMouseButton) {
+        lock.lock()
+        if let k = heldButtons.lastIndex(where: { $0.button == button && $0.target == .hid }) {
+            let at = heldButtons[k].point
+            heldButtons.remove(at: k)
+            if let u = CGEvent(mouseEventSource: source, mouseType: upType, mouseCursorPosition: at, mouseButton: cgButton) {
+                deliver(u, .hid)
+            }
+        }
+        lock.unlock()
+    }
+
+    /// The point a held left button is at now (nil when none is held).
+    var heldLeftPoint: CGPoint? {
+        lock.lock(); defer { lock.unlock() }
+        return heldButtons.last(where: { $0.button == .left && $0.target == .hid })?.point
+    }
+
+    /// mousedown: the left button down at `p` (it stays down until mouseUp, Stop or the end of
+    /// the turn). false when stopped before it went down, or a button is already held.
+    @discardableResult
+    func mouseDown(at p: CGPoint, cancelled: () -> Bool) -> Bool {
+        if heldLeftPoint != nil || cancelled() { return false }
+        movePointer(to: p)
+        usleep(20_000)
+        guard let d = CGEvent(mouseEventSource: source, mouseType: .leftMouseDown, mouseCursorPosition: p, mouseButton: .left) else { return false }
+        lock.lock()
+        if cancelled() { lock.unlock(); return false }
+        heldButtons.append((.left, p, .hid, nil))
+        deliver(d, .hid)
+        lock.unlock()
+        return true
+    }
+
+    /// mousemove: with the button down, a drag from where it is held to `p` (3 pt steps, at most
+    /// ~1.5 s); without, the pointer moves there. false when stopped.
+    @discardableResult
+    func mouseDrag(to p: CGPoint, cancelled: () -> Bool) -> Bool {
+        guard let start = heldLeftPoint else {
+            if cancelled() { return false }
+            movePointer(to: p)
+            return true
+        }
+        let steps = max(1, Int(ceil(hypot(p.x - start.x, p.y - start.y) / 3)))
+        let gap = UInt32(max(500, min(4000, 1_500_000 / Double(steps))))
+        for k in 1...steps {
+            let t = CGFloat(k) / CGFloat(steps)
+            let q = CGPoint(x: start.x + (p.x - start.x) * t, y: start.y + (p.y - start.y) * t)
+            lock.lock()
+            guard !cancelled(), let i = heldButtons.lastIndex(where: { $0.button == .left && $0.target == .hid }) else {
+                lock.unlock(); return false
+            }
+            if let m = CGEvent(mouseEventSource: source, mouseType: .leftMouseDragged, mouseCursorPosition: q, mouseButton: .left) {
+                deliver(m, .hid)
+                heldButtons[i].point = q
+            }
+            lock.unlock()
+            usleep(gap)
+        }
+        return true
+    }
+
+    /// mouseup: drags to `p` if the button is held there elsewhere, then lets go. Always lets go,
+    /// even when stopped (a held button must never stay down).
+    func mouseUp(at p: CGPoint, cancelled: () -> Bool) {
+        if heldLeftPoint != nil { _ = mouseDrag(to: p, cancelled: cancelled) }
+        releaseHeld(.left, upType: .leftMouseUp, cgButton: .left)
+    }
+
     /// Scrolls in line units at `p`. Positive `dy` scrolls up, positive `dx` left
     /// (CGEvent wheel convention). Sent in steps of at most 5 lines.
     @discardableResult
@@ -200,8 +345,8 @@ final class EventPoster {
 
     // MARK: Release
 
-    /// Lets go of every key and button we still hold (any thread). Buttons are released
-    /// where they went down.
+    /// Lets go of every key and button we still hold (any thread). Buttons are released where
+    /// they are now (a stroke keeps its held point current; a click's is where it went down).
     func releaseAll() {
         lock.lock()
         let keys = heldKeys

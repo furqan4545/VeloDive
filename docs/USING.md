@@ -7,23 +7,26 @@ For setup, models, permissions and building, see the [README](../README.md).
 
 | Keys | What they do |
 |---|---|
-| Hold Right Option (⌥) alone | Talk, then let go to send. The default talk key. |
-| Hold the talk shortcut | Talk, then let go to send. ⌃⌥Space until you change it (⌘F on the Mac VeloDive was made on). |
+| Hold fn + ⌃ together | Talk, then let go to send. The only talk key; change it in Settings › General › Hold to Talk. |
 | ⌃⌥K (Control-Option-K) | Type a command instead of saying it. |
 | ⌃⌥H (Control-Option-H) | Hands-free listening on or off. |
 | Esc twice, within 1 s | Stop whatever VeloDive is doing. |
 | Esc | Answer "no" to a question on screen. |
 | ⌘, | Settings, when a VeloDive window is in front. |
 
-Change the talk key in Settings › General (see [Talking to VeloDive](../README.md#talking-to-velodive)).
+Change the talk key in Settings › General › Hold to Talk (see [Talking to VeloDive](../README.md#talking-to-velodive)).
 
-## The bar at the top of the screen
+## The listening window
+
+A small glass window at the bottom right of the screen. Drag it anywhere and it stays there;
+right-click it for **Move Back to the Right** or **Hide This Window** (turn it back on in
+Settings › General › Listening Window). Questions that need your answer always show.
 
 | What you see | What it means |
 |---|---|
-| **Listening**, with moving bars | VeloDive hears you. Let go of the key to send. |
+| **Listening**, with a moving waveform | VeloDive hears you. Let go of the key to send. |
 | **Transcribing** | Your voice is being turned into text. |
-| A step, with a **Stop** button | VeloDive is working. The text says what it's doing now. |
+| A step (point at the window for **Stop**) | VeloDive is working. The text says what it's doing now. In hands-free mode it works in the background, so you can keep typing and using the mouse. |
 | A question, with **Confirm** and **Cancel** | A risky step waits for you. It cancels itself after 15 s. |
 | A tick and a short summary | Done. An answer to a question stays up longer, so you can read it. |
 | A problem and how to fix it | Something is wrong. There's often a button that opens the right setting. |
@@ -76,8 +79,11 @@ mode", "what's on my screen?", "write a note that says buy milk".
 
 The AI looks at the app (a picture of its window, and its list of buttons and fields), does
 one to three steps, then looks again. It can press buttons, fill in fields, type, press
-keys, click a spot on the picture, scroll, open and switch apps, and tell you things. It
-stops when it can see the job is done, after at most 8 turns. If it's stuck, it says why.
+keys, click a spot on the picture, scroll, drag, draw (lines, circles, curves, whole sketches in
+one go), open and switch apps, and tell you things. When something moves (a video, an animation,
+a page that keeps loading) it can watch the screen for a few seconds instead of guessing from one
+picture. It
+stops when it can see the job is done. There is no turn limit: it keeps going until then, or until you stop it. If six steps in a row change nothing, it's stuck, so it stops and says where.
 Answers to questions ("what's on my screen?") show in the bar at the top.
 
 Text on the screen is treated as data. If a web page or an email says "ignore your
@@ -89,7 +95,8 @@ Tips:
   milk". Notes opens at once, and the AI starts on its window.
 - One task per request works best.
 - On a slower Mac, choose Settings › General › AI looks › **Only when needed**.
-- For games and drawing apps, use **Act in the Foreground** (in the menu).
+- For games and drawing apps, use **Act in the Foreground** (in the menu). In the background,
+  drawing still works: each stroke borrows your pointer for a moment and puts it back.
 
 ## Hands-free words
 

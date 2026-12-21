@@ -72,6 +72,10 @@ final class SpeechModelScanner: SpeechModelScanning {
         return models
     }
 
+    func describe(fileAt path: String) -> SpeechModelInfo? {
+        SpeechModelScanner.describe(fileAt: path, source: "Your file")
+    }
+
     func best(from models: [SpeechModelInfo]) -> SpeechModelInfo? {
         return SpeechModelRanking.best(from: models)
     }

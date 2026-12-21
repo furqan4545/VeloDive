@@ -32,16 +32,48 @@ struct Problem: Equatable {
     }
 }
 
-/// The settings panes, in toolbar order.
+/// The settings pages, in sidebar order: one topic each.
 enum SettingsPane: String, CaseIterable {
-    case general, voice, brain, permissions
+    case general, handsFree, listening, voice, brain, screen, memory, permissions
 
     var title: String {
         switch self {
         case .general: return "General"
+        case .handsFree: return "Hands-Free"
+        case .listening: return "Listening"
         case .voice: return "Voice"
-        case .brain: return "Brain"
+        case .brain: return "AI Model"
+        case .screen: return "Screen & Actions"
+        case .memory: return "Memory & Safety"
         case .permissions: return "Permissions"
+        }
+    }
+
+    /// One line under the page title: what the page is for.
+    var subtitle: String {
+        switch self {
+        case .general: return "How you talk to VeloDive, and the keys that control it."
+        case .handsFree: return "Talk without holding a key. The mic stays on and VeloDive acts when you pause."
+        case .listening: return "The model that turns what you say into text, right on this Mac. Nothing you say is sent anywhere."
+        case .voice: return "VeloDive says its questions, answers and results out loud in a natural voice, made on this Mac."
+        case .brain: return "The model that understands your request, looks at the screen and does every step."
+        case .screen: return "What the AI sees, how often it looks, and how it clicks and types."
+        case .memory: return "What VeloDive remembers between requests, and when it asks before acting."
+        case .permissions: return "VeloDive needs all of these to hear you, see your screen and use your Mac."
+        }
+    }
+
+    /// The SF Symbol in the sidebar.
+    var symbol: String {
+        switch self {
+        case .general: return "gearshape.fill"
+        case .handsFree: return "ear.fill"
+        case .listening: return "waveform"
+        case .voice: return "speaker.wave.2.fill"
+        case .brain: return "brain.head.profile"
+        case .screen: return "macwindow"
+        case .memory: return "lock.shield.fill"
+        case .permissions: return "hand.raised.fill"
         }
     }
 }

@@ -76,6 +76,25 @@ enum Fmt {
         case .say(let t): return "say \(t)"
         case .system(let a): return "system \(a.rawValue)"
         case .done(let s): return s.map { "done \($0)" } ?? "done"
+        case .drag(let pts, _): return "drag " + pts.map(pointText).joined(separator: " ")
+        case .draw(let shape):
+            switch shape {
+            case .line(let a, let b, let c, let d): return "draw line \(num(a)) \(num(b)) \(num(c)) \(num(d))"
+            case .circle(let x, let y, let r): return "draw circle \(num(x)) \(num(y)) \(num(r))"
+            case .ellipse(let x, let y, let a, let b): return "draw ellipse \(num(x)) \(num(y)) \(num(a)) \(num(b))"
+            case .rect(let a, let b, let c, let d): return "draw rect \(num(a)) \(num(b)) \(num(c)) \(num(d))"
+            case .curve(let n): return "draw curve " + n.map(num).joined(separator: " ")
+            case .polyline(let n): return "draw line " + n.map(num).joined(separator: " ")
+            }
+        case .mouse(let p, let pt): return "mouse\(p.rawValue) " + pointText(pt)
+        case .watch(let s): return "watch \(num(s))"
+        }
+    }
+
+    private static func pointText(_ p: PointSpec) -> String {
+        switch p {
+        case .grid(let x, let y): return "\(num(x)) \(num(y))"
+        case .global(let x, let y): return "@\(num(x)),\(num(y))"
         }
     }
 
@@ -103,6 +122,10 @@ enum Fmt {
         case .say(let t): d["kind"] = "say"; d["text"] = t
         case .system(let a): d["kind"] = "system"; d["system"] = a.rawValue
         case .done(let s): d["kind"] = "done"; if let s = s { d["summary"] = s }
+        case .drag(let pts, let b): d["kind"] = "drag"; d["button"] = b.rawValue; d["points"] = pts.map(pointText)
+        case .draw(let shape): d["kind"] = "draw"; d["shape"] = shape.name
+        case .mouse(let p, let pt): d["kind"] = "mouse"; d["phase"] = p.rawValue; d["point"] = pointText(pt)
+        case .watch(let s): d["kind"] = "watch"; d["seconds"] = s
         }
         return d
     }

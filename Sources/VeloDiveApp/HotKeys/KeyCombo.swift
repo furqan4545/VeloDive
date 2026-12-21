@@ -1,4 +1,7 @@
 // A key + Carbon modifiers, how to show it ("⌃⌥Space"), and whether macOS itself uses it.
+// A combo can also be modifier keys alone, held together ("fn + ⌃", the talk default since
+// 21 Dec 2026): keyCode is then KeyCombo.noKey and fn is KeyCombo.fnMask. Those can't be Carbon
+// hot keys; ModifierChordMonitor watches them instead.
 
 import AppKit
 import Carbon
@@ -7,13 +10,33 @@ struct KeyCombo: Equatable {
     var keyCode: UInt32
     var carbonModifiers: UInt32
 
-    static let talkDefault = KeyCombo(keyCode: UInt32(kVK_Space), carbonModifiers: UInt32(controlKey | optionKey))
+    /// "No key": the combo is its modifiers alone.
+    static let noKey: UInt32 = 0xFFFF
+    /// fn (Globe) in Carbon's modifier layout (kEventKeyModifierFnMask).
+    static let fnMask: UInt32 = 0x20000
+
+    /// Hold fn and Control together.
+    static let talkDefault = KeyCombo(keyCode: noKey, carbonModifiers: fnMask | UInt32(controlKey))
     static let commandPanel = KeyCombo(keyCode: UInt32(kVK_ANSI_K), carbonModifiers: UInt32(controlKey | optionKey))
     /// Turns hands-free listening on and off.
     static let handsFree = KeyCombo(keyCode: UInt32(kVK_ANSI_H), carbonModifiers: UInt32(controlKey | optionKey))
 
-    /// "⌃⌥Space" in Apple's modifier order (⌃ ⌥ ⇧ ⌘).
+    var isModifierOnly: Bool { keyCode == KeyCombo.noKey }
+
+    /// The modifiers in Apple's order, as symbols: ["fn", "⌃", "⌥"].
+    private var modifierSymbols: [String] {
+        var parts: [String] = []
+        if carbonModifiers & KeyCombo.fnMask != 0 { parts.append("fn") }
+        if carbonModifiers & UInt32(controlKey) != 0 { parts.append("⌃") }
+        if carbonModifiers & UInt32(optionKey) != 0 { parts.append("⌥") }
+        if carbonModifiers & UInt32(shiftKey) != 0 { parts.append("⇧") }
+        if carbonModifiers & UInt32(cmdKey) != 0 { parts.append("⌘") }
+        return parts
+    }
+
+    /// "⌃⌥Space" in Apple's modifier order (⌃ ⌥ ⇧ ⌘); modifiers alone read "fn + ⌃".
     var display: String {
+        if isModifierOnly { return modifierSymbols.joined(separator: " + ") }
         var s = ""
         if carbonModifiers & UInt32(controlKey) != 0 { s += "⌃" }
         if carbonModifiers & UInt32(optionKey) != 0 { s += "⌥" }
@@ -25,11 +48,12 @@ struct KeyCombo: Equatable {
     /// Spoken form for VoiceOver: "Control Option Space".
     var spoken: String {
         var parts: [String] = []
+        if carbonModifiers & KeyCombo.fnMask != 0 { parts.append("fn") }
         if carbonModifiers & UInt32(controlKey) != 0 { parts.append("Control") }
         if carbonModifiers & UInt32(optionKey) != 0 { parts.append("Option") }
         if carbonModifiers & UInt32(shiftKey) != 0 { parts.append("Shift") }
         if carbonModifiers & UInt32(cmdKey) != 0 { parts.append("Command") }
-        parts.append(KeyCombo.keyName(keyCode))
+        if !isModifierOnly { parts.append(KeyCombo.keyName(keyCode)) }
         return parts.joined(separator: " ")
     }
 
@@ -45,6 +69,7 @@ struct KeyCombo: Equatable {
 
     static func carbonModifiers(from flags: NSEvent.ModifierFlags) -> UInt32 {
         var m: UInt32 = 0
+        if flags.contains(.function) { m |= fnMask }
         if flags.contains(.control) { m |= UInt32(controlKey) }
         if flags.contains(.option) { m |= UInt32(optionKey) }
         if flags.contains(.shift) { m |= UInt32(shiftKey) }
@@ -83,6 +108,7 @@ struct KeyCombo: Equatable {
 
     /// Shortcuts the recorder refuses: macOS or every app already uses them.
     var isReserved: Bool {
+        if isModifierOnly { return false }
         let cmd = UInt32(cmdKey), shift = UInt32(shiftKey), ctrl = UInt32(controlKey), opt = UInt32(optionKey)
         let reserved: [(Int, UInt32)] = [
             (kVK_ANSI_Q, cmd), (kVK_ANSI_W, cmd), (kVK_ANSI_H, cmd), (kVK_ANSI_M, cmd), (kVK_Tab, cmd),
@@ -106,6 +132,7 @@ struct KeyCombo: Equatable {
     /// with two or more keyboard input sources enabled.
     // Adapted from Freefall (MIT): app/Sources/FreefallCore/Shortcuts.swift:128-169 (also checks 61).
     var isUsedForInputSources: Bool {
+        if isModifierOnly { return false }
         let sources = UserDefaults(suiteName: "com.apple.HIToolbox")?
             .array(forKey: "AppleEnabledInputSources") as? [[String: Any]] ?? []
         let keyboards = sources.filter { ($0["InputSourceKind"] as? String) != "Non Keyboard Input Method" }.count

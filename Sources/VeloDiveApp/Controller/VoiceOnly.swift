@@ -84,13 +84,24 @@ extension VeloDiveAppController {
             return
         }
         store.voiceNote = nil
+        teachLevel = 0
+        teachHeard = ""
+        deps.recorder.onLevel = { [weak self] level in self?.teachLevel = level }   // the read-along follows it
         store.voiceTeaching = true
+        // Transcribe what's been read so far, about twice a second, so the read-along follows the
+        // actual words (the listening model takes well under 0.2 s for 15 s of speech).
+        teachTimer?.invalidate()
+        teachTimer = Timer.scheduledTimer(withTimeInterval: 0.45, repeats: true) { [weak self] _ in self?.transcribeTeachingSoFar() }
         Log.info("voice: teaching started", "talk")
     }
 
     func finishTeachingVoice() {
         guard store.voiceTeaching else { return }
+        teachTimer?.invalidate(); teachTimer = nil
         let samples = deps.recorder.stop()
+        deps.recorder.onLevel = nil
+        teachLevel = 0
+        teachHeard = ""
         store.voiceTeaching = false
         resumeHandsFreeAfterTalk()
         let seconds = SpeechGate.seconds(samples)
@@ -103,13 +114,21 @@ extension VeloDiveAppController {
             return
         }
         store.voiceNote = "Learning your voice…"
+        store.voiceTrainProgress = 0
         DispatchQueue.global(qos: .userInitiated).async {
             // One voiceprint per 4 s piece (each says something different), averaged.
             let piece = 64_000
             var print: [Float]? = nil
             var count = 0
             var start = 0
+            let total = max(1, Int(ceil(Double(max(0, samples.count - 24_000 + 1)) / Double(piece))))
+            var done = 0
             while start + 24_000 <= samples.count {
+                defer {
+                    done += 1
+                    let f = Double(done) / Double(total)
+                    DispatchQueue.main.async { [weak self] in self?.store.voiceTrainProgress = min(1, f) }
+                }
                 let end = min(samples.count, start + piece)
                 if let v = voice.voiceprint(Array(samples[start..<end])) {
                     print = VoicePrintMath.adding(v, to: print, count: count)
@@ -120,6 +139,7 @@ extension VeloDiveAppController {
             let problem = print == nil ? (voice.problem ?? "No voice was heard in the recording.") : nil
             DispatchQueue.main.async { [weak self] in
                 guard let self = self else { return }
+                self.store.voiceTrainProgress = nil
                 guard let p = print else {
                     self.store.voiceNote = problem
                     return
@@ -133,7 +153,22 @@ extension VeloDiveAppController {
         }
     }
 
+    /// One live transcription of the reading so far (skipped while the last one is still running).
+    private func transcribeTeachingSoFar() {
+        guard store.voiceTeaching, !teachTranscribing, let engine = engine, engine.isLoaded else { return }
+        let samples = deps.recorder.snapshot()
+        guard samples.count >= 8_000 else { return }   // half a second
+        teachTranscribing = true
+        engine.transcribe(samples: samples) { [weak self] result in
+            guard let self = self else { return }
+            self.teachTranscribing = false
+            guard self.store.voiceTeaching, case .success(let text) = result else { return }
+            self.teachHeard = text
+        }
+    }
+
     func forgetVoice() {
+        teachTimer?.invalidate(); teachTimer = nil
         if store.voiceTeaching {
             _ = deps.recorder.stop()
             store.voiceTeaching = false

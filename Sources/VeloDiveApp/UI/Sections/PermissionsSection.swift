@@ -89,7 +89,7 @@ final class PermissionsSection: SectionView {
         case .accessibility:
             return "Lets VeloDive press buttons, type and read what's on screen in other apps."
         case .screenRecording:
-            return "Lets VeloDive look at apps that don't describe their buttons, like games and design tools."
+            return "Lets VeloDive see your screen, so the model knows what's going on and where to click."
         case .speechRecognition:
             return "Needed only for Apple's built-in voice model. It runs on this Mac."
         }

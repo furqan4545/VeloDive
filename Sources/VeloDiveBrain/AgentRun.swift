@@ -55,6 +55,9 @@ final class AgentRun {
     /// pausable countdown and drop a spoken "yes" that started at second 13.
     static let confirmTimeout: TimeInterval = 120
     static let maxActionsPerTurn = 6
+    /// Strokes of one drawing (drag, draw, mousedown/move/up) may come several to a turn: they run
+    /// one after another with no look in between, and one picture shows the result after.
+    static let maxStrokesPerTurn = 12
 
     /// config.text becomes what the user means once the brain has understood it (`heard` keeps
     /// the words as speech recognition wrote them).
@@ -179,6 +182,31 @@ final class AgentRun {
     /// Turn limit floor: it never goes down after a re-plan (live: a re-plan cut the plan to one
     /// step, the limit fell below the turns already used, and the run stopped right after Enter).
     var turnFloor = 0
+    /// The last turn whose action visibly changed something: a run still getting somewhere gets
+    /// more turns when it reaches its limit (AgentTurn.nextTurn).
+    var lastProgressTurn = 0
+    // The 5-second watch (21 Dec 2026): pictures two a second after an action, shown to the model
+    // as one grid when one picture can't show what happened (AgentTurn.watchTrigger).
+    struct PendingWatch { let since: Double; let waitUntil: Double; let why: String }
+    var lastActionAt: Double = 0
+    var lastActionTurn = -1
+    /// When the last action's answer came back (its strokes, presses or keys were done).
+    var lastActionEndedAt: Double = 0
+    /// The visual settle after the last action: true = the window went quiet before its limit,
+    /// false = it was still changing at the limit, nil = no settle ran (a confirmed action, strokes).
+    var lastSettleQuiet: Bool?
+    var watchAsked: Double?             // a `watch` action ran: its start
+    var pendingWatch: PendingWatch?
+    var watchWaited = false
+    var lastWatchTurn = -10
+    /// An app whose screen moved in every picture (a video, an animation): "it kept changing" means
+    /// nothing there, so it doesn't start a watch again.
+    var alwaysMovingPID: pid_t?
+    /// Where a mousedown left the button (global point); cleared by mouseup. A reply that ends
+    /// with it still down gets a mouseup before the next turn, and the run's end lets go too.
+    var mouseHeldAt: PointSpec?
+    /// Turns in a row with no visible change before a run counts as stuck and stops.
+    static let stuckTurns = 6
     /// Recent actions with the screen they ran on: "the same as two steps ago on the same screen"
     /// is going back and forth (live: Play/Pause toggled 16 turns).
     var actionTrail: [(key: String, sig: Int)] = []
@@ -580,7 +608,8 @@ final class AgentRun {
         }
         // ("can you write you are great instead?" right after a cut-off request is a correction: its
         // delete is the undo it asks for, not a question coming back as a task.)
-        if !joinedCutOff, Understand.riskyAnswerToQuestion(said: said, meant: meant) {
+        // Only while Ask Before Risky Actions is on: off means VeloDive acts without asking (the user, 21 Dec 2026).
+        if config.confirmRisky, !joinedCutOff, Understand.riskyAnswerToQuestion(said: said, meant: meant) {
             Log.info("understand: a question came back as a risky task (“\(meant)”); asking first", "brain")
             askUser("Should I do that again: \(PlannerPrompt.clip(Understand.forRun(meant), 160))?")
             return
@@ -795,6 +824,11 @@ final class AgentRun {
     func finish(_ success: Bool, _ summary: String) {
         guard !finished else { return }
         finished = true
+        // A mousedown whose mouseup never ran: let go of the button (cancelAll releases held input).
+        if mouseHeldAt != nil {
+            mouseHeldAt = nil
+            executor.cancelAll()
+        }
         finalSummary = summary
         finalSuccess = success
         understandCall?.cancel()
@@ -1071,7 +1105,7 @@ final class AgentRun {
         let ctx = ActionContext(mode: config.mode, snapshot: snapshot, screenshot: screenshot,
                                 targetPID: target, dryRun: config.dryRun)
         let t = nowMillis()
-        let timeout = AgentRun.actionTimeout(action)
+        let timeout = AgentRun.actionTimeout(action, mode: config.mode)
         let fallback = ActionResult(ok: false, message: "No answer in \(Int(timeout)) seconds; it may still have happened.",
                                     millis: AgentRun.timedOutMarker)
         inFlight = (line, shown, snapshot)
@@ -1240,6 +1274,7 @@ final class AgentRun {
             guard let self = self, !self.finished else { return }
             let ms = nowMillis() - start
             self.emit(.timing("settle", ms))
+            self.lastSettleQuiet = shot == nil ? nil : ms < maxWait * 1000 - 40
             if let s = shot {
                 self.settledShot = (pid, s, nowMillis())
                 Log.debug("visual settle \(Int(ms)) ms (max \(Int(maxWait * 1000)))\(expectContent ? ", page" : ""): "
@@ -1314,8 +1349,18 @@ final class AgentRun {
     static func actionTimeout(_ a: Action) -> TimeInterval {
         switch a {
         case .open, .switchTo, .quit: return 10
+        case .watch(let s): return max(1, min(8, s.isFinite ? s : 5)) + 4
+        // A stroke: the glide, readying the app, ~3 s of moves (Control's budget), putting things back.
+        case .drag, .draw: return 12
+        case .mouse: return 8
         default: return 6
         }
+    }
+
+    /// The timeout of `a` in `mode`, plus the longest wait for the person to pause the mouse and
+    /// keyboard when the action waits for that (YieldingExecutor): waiting is not a hang.
+    static func actionTimeout(_ a: Action, mode: ActMode) -> TimeInterval {
+        return actionTimeout(a) + (YieldingExecutor.mayWait(a, mode: mode) ? YieldingExecutor.maxWait / 1000 : 0)
     }
 
     /// Starts `body` and calls `done` exactly once on the main queue: with the real answer, or
@@ -1395,6 +1440,10 @@ final class AgentRun {
         case .say: return "say"
         case .system(let s): return s.rawValue
         case .done: return "done"
+        case .drag: return "drag"
+        case .draw: return "draw"
+        case .mouse(let p, _): return "mouse" + p.rawValue
+        case .watch: return "watch"
         }
     }
 
@@ -1420,7 +1469,36 @@ final class AgentRun {
         case .say(let s): return "say \(s)"
         case .system(let s): return s.rawValue
         case .done(let s): return "done" + (s.map { " \($0)" } ?? "")
+        case .drag(let pts, _): return "drag " + pts.map(pointText).joined(separator: " ")
+        case .draw(let shape):
+            let f = CommandParser.fmt
+            switch shape {
+            case .line(let a, let b, let c, let d): return "draw line \(f(a)) \(f(b)) \(f(c)) \(f(d))"
+            case .circle(let x, let y, let r): return "draw circle \(f(x)) \(f(y)) \(f(r))"
+            case .ellipse(let x, let y, let a, let b): return "draw ellipse \(f(x)) \(f(y)) \(f(a)) \(f(b))"
+            case .rect(let a, let b, let c, let d): return "draw rect \(f(a)) \(f(b)) \(f(c)) \(f(d))"
+            case .curve(let n): return "draw curve " + n.map(f).joined(separator: " ")
+            case .polyline(let n): return "draw line " + n.map(f).joined(separator: " ")
+            }
+        case .mouse(let p, let pt): return "mouse\(p.rawValue) " + pointText(pt)
+        case .watch(let s): return "watch \(CommandParser.fmt(s))"
         }
+    }
+
+    private static func pointText(_ p: PointSpec) -> String {
+        switch p {
+        case .grid(let x, let y): return "\(CommandParser.fmt(x)) \(CommandParser.fmt(y))"
+        case .global(let x, let y): return "at \(CommandParser.fmt(x)),\(CommandParser.fmt(y))"
+        }
+    }
+
+    /// What the second picture is, for the turn's message.
+    static func watchNote(_ g: WatchGrid, why: String) -> String {
+        let moved = g.changes == 0 ? "Nothing moved in them."
+            : "\(g.changes) of them changed from the one before."
+        return "Watching: \(why) The SECOND picture shows the screen over \(String(format: "%.1f", g.seconds)) s after your last action: "
+            + "\(g.frames) pictures, two a second, numbered in reading order (1 is the first, under the badge is its time). \(moved) "
+            + "Use it only to see what happened; points for click, drag and draw always come from the FIRST picture."
     }
 
     static func describe(_ steps: [InstantStep]) -> String {

@@ -1,5 +1,5 @@
 // VeloDive's how-to: what basic computer actions are and how VeloDive does them (scroll, double-click,
-// right-click, typing, keys, volume, windows, Finder, dragging, waiting). Loaded before every AI
+// right-click, typing, keys, volume, windows, Finder, dragging, drawing, watching, waiting). Loaded before every AI
 // call: a short core list goes into every prompt, and the full entry for any action that the
 // request, the current plan step or the last problem mentions ("scroll" -> what a scroll bar is,
 // how VeloDive scrolls, what to do when nothing moved).
@@ -71,7 +71,19 @@ enum HowTo {
 
     ## Dragging
     Words: drag, drop, move it to, slide, slider, resize, rearrange
-    - VeloDive can't drag with the pointer. Instead: move a file with key cmd+c, then key cmd+option+v in the target folder; set a slider by pressing it (press #N) and then key left / key right or key up / key down; resize a window from the Window menu (Fill, Center, Move & Resize).
+    - drag x1 y1 x2 y2 presses at the first point, moves to the second and lets go: a slider's knob, a file onto a folder, a window's edge. Points come from the picture (0-1000 grid).
+    - Keys are often surer: a file with key cmd+c, then key cmd+option+v in the target folder; a slider by pressing it (press #N), then key left / key right; a window from the Window menu (Fill, Center, Move & Resize).
+
+    ## Drawing
+    Words: draw, drawing, sketch, paint, painting, canvas, whiteboard, doodle, pen, pencil, brush, signature, sign, scribble, diagram
+    - First pick a pen, pencil or brush (its button, or its key: P in many whiteboards, B in many paint apps). A select or arrow tool moves things instead of drawing.
+    - Shapes: draw circle cx cy r, draw ellipse cx cy rx ry, draw rect x1 y1 x2 y2, draw line x1 y1 x2 y2 (more points: straight lines with sharp corners), draw curve x1 y1 x2 y2 x3 y3 … (one smooth line through the points). drag through 3 or more points is one smooth hand-drawn stroke.
+    - A picture is many strokes: write them all in one reply, one per line (up to 12), outline first, then the details. Keep every point inside the canvas, away from toolbars.
+    - Colour or width: press it in the toolbar before the strokes that use it. Wrong stroke: key cmd+z.
+
+    ## Watching
+    Words: video, animation, animated, game, moving, playing, keeps changing, progress, spinner, watch, live
+    - watch 5 keeps a picture every half second for 5 seconds; next turn you see them in one picture, numbered in time order. Use it to see something move or finish instead of guessing from one picture.
 
     ## Waiting
     Words: wait, waiting, loading, until, appears, shows up, load

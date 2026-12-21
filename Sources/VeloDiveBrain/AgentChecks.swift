@@ -243,6 +243,11 @@ enum ResultCheck {
             if let other = landedElsewhere() { return other }
             if change.changed { return CodeVerdict(passed: nil, text: "something changed (see What changed); check it is what the step needs") }
             return nothing("after pressing #\(n)", change, tip: "Try another way: click it on the picture, a keyboard shortcut, or its menu")
+        case .drag, .draw, .mouse(.up, _):
+            if let other = landedElsewhere() { return other }
+            if change.changed { return CodeVerdict(passed: nil, text: "something changed (see What changed); check the stroke is where and what you wanted") }
+            return nothing("after your stroke", change,
+                           tip: "Check a drawing tool is picked (a brush or pencil, not a select tool) and the stroke starts on the canvas; or write watch 3 to see the screen move")
         case .click:
             if let other = landedElsewhere() { return other }
             if change.changed { return CodeVerdict(passed: nil, text: "something changed (see What changed); check it is what the step needs") }

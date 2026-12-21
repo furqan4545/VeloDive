@@ -16,7 +16,9 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         let settings = Settings.shared
         let screen = ControlModule.makeScreenReader()
-        let executor = ControlModule.makeExecutor()
+        // Foreground actions wait for the person to pause the mouse and keyboard instead of
+        // fighting them (and the person's input no longer stops a run).
+        let executor = YieldingExecutor(ControlModule.makeExecutor())
         // Control's visual settle (main window + popups, page-load rules) replaces the Brain's
         // built-in one, and Control learns when each request starts and ends.
         // screenChanged: the live stream's "did anything change after the last action" (nil = unknown,
@@ -50,6 +52,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BrainModule.snapProvider = { ControlModule.snapToLabel(point: $0, label: $1, preferPID: $2, radius: 150) }
         let c = VeloDiveAppController(deps: deps, settings: settings)
         controller = c
+        executor.onWaiting = { [weak c] waiting in c?.waitingForUser(waiting) }
         c.setModelCatalog(appModelCatalog())
         // status.json (--allow-cli) also says whether the live view of the screen is running.
         c.statusExtras = {
@@ -170,6 +173,20 @@ func installMainMenu() {
     main.addItem(windowItem)
 
     NSApp.mainMenu = main
+}
+
+// --ask-screen-recording: a short-lived copy that only asks for Screen Recording. macOS shows its
+// prompt once per running process, so after a closed or refused prompt the app starts this fresh
+// process to ask again (Permissions.askScreenRecordingInFreshProcess); macOS counts the request as
+// VeloDive's. It waits while the prompt is up, and ends when access is given, VeloDive quits, or
+// after two minutes.
+if CommandLine.arguments.contains("--ask-screen-recording") {
+    _ = CGRequestScreenCaptureAccess()
+    let end = Date().addingTimeInterval(120)
+    while Date() < end, !CGPreflightScreenCaptureAccess(), getppid() != 1 {
+        RunLoop.current.run(until: Date().addingTimeInterval(0.5))
+    }
+    exit(0)
 }
 
 let app = NSApplication.shared

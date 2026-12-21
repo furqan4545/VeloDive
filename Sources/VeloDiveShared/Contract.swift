@@ -123,6 +123,13 @@ public protocol SpeechModelScanning: AnyObject {
     func scan() -> [SpeechModelInfo]
     /// The best runnable model from a scan, or nil.
     func best(from models: [SpeechModelInfo]) -> SpeechModelInfo?
+    /// One model file the person picked: checked like a scan. nil when it isn't a speech model
+    /// (a GGUF or whisper.cpp file). Synchronous; off the main thread. Added 21 Dec 2026.
+    func describe(fileAt path: String) -> SpeechModelInfo?
+}
+
+extension SpeechModelScanning {
+    public func describe(fileAt path: String) -> SpeechModelInfo? { nil }
 }
 
 public protocol SpeechEngine: AnyObject {
@@ -144,6 +151,13 @@ public protocol AudioCapturing: AnyObject {
     func start() throws
     /// Stops and returns everything heard since start(), as 16 kHz mono Float32.
     func stop() -> [Float]
+    /// Everything heard so far, without stopping (empty when not recording). Added 21 Dec 2026
+    /// for the voice teaching read-along, which transcribes as you read.
+    func snapshot() -> [Float]
+}
+
+extension AudioCapturing {
+    public func snapshot() -> [Float] { [] }
 }
 
 public protocol ModelDownloading: AnyObject {
@@ -567,6 +581,30 @@ public enum PointSpec: Equatable {
     case global(Double, Double)
 }
 
+/// A shape VeloDive draws as one continuous stroke, in 0...1000 grid units on the last picture
+/// (21 Dec 2026: drawing needs the mouse held down while it moves; a click can't draw).
+public enum DrawShape: Equatable {
+    case line(Double, Double, Double, Double)          // x1 y1 x2 y2
+    case circle(Double, Double, Double)                // cx cy r (r in grid units across)
+    case ellipse(Double, Double, Double, Double)       // cx cy rx ry
+    case rect(Double, Double, Double, Double)          // x1 y1 x2 y2 (opposite corners)
+    case curve([Double])                               // x1 y1 x2 y2 x3 y3 …: a smooth line through them
+    case polyline([Double])                            // x1 y1 x2 y2 x3 y3 …: straight lines through them (corners stay sharp)
+
+    public var name: String {
+        switch self {
+        case .line, .polyline: return "line"
+        case .circle: return "circle"
+        case .ellipse: return "ellipse"
+        case .rect: return "rectangle"
+        case .curve: return "curve"
+        }
+    }
+}
+
+/// The mouse button held down, moved while held, or let go (mousedown / mousemove / mouseup).
+public enum MousePhase: String { case down, move, up }
+
 /// Everything VeloDive can do. Instant commands and the planner both produce these.
 public enum Action: Equatable {
     case open(String)                      // app name, bundle id, file path, or URL
@@ -583,6 +621,25 @@ public enum Action: Equatable {
     case say(String)                       // tell the user something (HUD)
     case system(SystemAction)
     case done(String?)
+    /// Press at the first point, move through the rest without letting go, let go at the last
+    /// (draw a stroke, move a slider, drag a file). Two or more points; through three or more the
+    /// stroke is a smooth curve (draw line keeps sharp corners).
+    case drag([PointSpec], MouseButton)
+    /// A shape drawn as one stroke (VeloDive works out the path).
+    case draw(DrawShape)
+    /// One part of a stroke the model builds itself.
+    case mouse(MousePhase, PointSpec)
+    /// Watch the screen for this many seconds (at most 8): the next turn gets a picture of
+    /// frames from those seconds, two a second, in one grid.
+    case watch(Double)
+
+    /// The actions that make one continuous job (a drawing): several may run in one turn.
+    public var isContinuous: Bool {
+        switch self {
+        case .drag, .draw, .mouse: return true
+        default: return false
+        }
+    }
 
     /// Short plain-English description for the HUD: "Opening Safari", "Pressing “Send”".
     public var humanDescription: String {
@@ -601,6 +658,10 @@ public enum Action: Equatable {
         case .say(let s): return s
         case .system(let a): return a.rawValue
         case .done(let s): return s ?? "Done"
+        case .drag: return "Dragging"
+        case .draw(let shape): return "Drawing \(shape.name == "ellipse" ? "an" : "a") \(shape.name)"
+        case .mouse(let p, _): return p == .down ? "Pressing the mouse" : (p == .up ? "Letting go of the mouse" : "Moving the mouse")
+        case .watch(let s): return "Watching the screen for \(Int(s)) s"
         }
     }
 }
@@ -711,6 +772,42 @@ public protocol ReplySpeaking: AnyObject {
     func stop()
     /// Quitting: stop, and end the voice server VeloDive started.
     func shutdown()
+    /// How loud the sound playing right now is, 0...1 (for the setup window's waveform).
+    /// Added 21 Dec 2026.
+    var outputLevel: Float { get }
+    /// Makes these short lines ahead of time (in the background, kept on disk), so speak() plays
+    /// them at once with no wait for the voice model: the "On it" replies. Added 21 Dec 2026.
+    func prepare(_ lines: [String], voice: String)
+    /// Says `text` only if it can start right away (a prepared line); otherwise says nothing and
+    /// returns false. A late "On it" is worse than none.
+    func speakNow(_ text: String, voice: String) -> Bool
+    /// The line is ready to play at once (prepared).
+    func isPrepared(_ text: String, voice: String) -> Bool
+    /// true while a request runs: no line is made then (the voice server can't drop a sentence it
+    /// started, so it would hold up the request's reply and take the GPU from the brain).
+    func holdPreparing(_ hold: Bool)
+    /// Forgets the lines still to make (talk-back or "On it" turned off).
+    func cancelPreparing()
+}
+
+extension ReplySpeaking {
+    public var outputLevel: Float { 0 }
+    public func prepare(_ lines: [String], voice: String) {}
+    public func speakNow(_ text: String, voice: String) -> Bool {
+        guard available else { return false }
+        speak(text, voice: voice)
+        return true
+    }
+    public func isPrepared(_ text: String, voice: String) -> Bool { true }
+    public func holdPreparing(_ hold: Bool) {}
+    public func cancelPreparing() {}
+}
+
+/// The two voices of Caramel-2 that VeloDive talks back with (Settings.talkBackVoice); one
+/// download holds both.
+public enum ReplyVoice {
+    public static let female = "caramel-2-female"
+    public static let male = "caramel-2-male"
 }
 
 public protocol AgentRunning: AnyObject {
@@ -874,4 +971,113 @@ public enum VoicePrintMath {
         let w = Float(count)
         return unit(zip(p, s).map { ($0 * w + $1) / (w + 1) })
     }
+}
+
+// MARK: - The person's own mouse and keyboard
+
+/// When the person last used the mouse or keyboard for real (the input guard reports it; VeloDive's
+/// own posted events never count). Foreground runs wait for a short pause before using the real
+/// mouse and keyboard, instead of stopping (21 Dec 2026). Thread-safe.
+public enum UserActivity {
+    private static let lock = NSLock()
+    private static var last: Double = 0
+    public static func touched() { lock.lock(); last = nowMillis(); lock.unlock() }
+    public static var millisSinceInput: Double { lock.lock(); defer { lock.unlock() }; return nowMillis() - last }
+}
+
+/// Wraps the executor: in foreground mode an action that uses the real mouse or keyboard first
+/// waits until the person has paused for `pause` ms (up to `maxWait`), so VeloDive and the person
+/// never fight over the pointer and nobody's work is stopped. Background actions go straight
+/// through (they don't use the person's pointer or keyboard).
+public final class YieldingExecutor: ActionExecuting {
+    private let inner: ActionExecuting
+    private let lock = NSLock()
+    private var generation = 0
+    public static let pause: Double = 600
+    public static let maxWait: Double = 15_000
+    /// Main queue: true while an action waits for the person, false when it goes ahead.
+    public var onWaiting: ((Bool) -> Void)?
+
+    public init(_ inner: ActionExecuting) { self.inner = inner }
+
+    private static func usesRealInput(_ a: Action) -> Bool {
+        switch a {
+        case .click, .press, .typeInto, .scroll, .type, .key, .drag, .draw, .mouse: return true
+        default: return false
+        }
+    }
+
+    /// The action may wait (up to maxWait) for the person to pause: real input in the foreground,
+    /// and strokes in either mode (a stroke borrows the real pointer even in the background).
+    public static func mayWait(_ a: Action, mode: ActMode) -> Bool {
+        // Letting go of a held button never waits: while it is down, the person's moves would drag.
+        if case .mouse(.up, _) = a { return false }
+        return usesRealInput(a) && (mode == .foreground || a.isContinuous)
+    }
+
+    public func execute(_ action: Action, context: ActionContext, completion: @escaping (ActionResult) -> Void) {
+        guard YieldingExecutor.mayWait(action, mode: context.mode), !context.dryRun,
+              UserActivity.millisSinceInput < YieldingExecutor.pause else {
+            inner.execute(action, context: context, completion: completion)
+            return
+        }
+        lock.lock(); let mine = generation; lock.unlock()
+        DispatchQueue.main.async { self.onWaiting?(true) }
+        DispatchQueue.global(qos: .userInitiated).async {
+            let start = nowMillis()
+            while UserActivity.millisSinceInput < YieldingExecutor.pause, nowMillis() - start < YieldingExecutor.maxWait {
+                self.lock.lock(); let gen = self.generation; self.lock.unlock()
+                if gen != mine {
+                    DispatchQueue.main.async { self.onWaiting?(false); completion(ActionResult(ok: false, message: "Stopped.")) }
+                    return
+                }
+                Thread.sleep(forTimeInterval: 0.05)
+            }
+            DispatchQueue.main.async {
+                self.onWaiting?(false)
+                self.lock.lock(); let gen = self.generation; self.lock.unlock()
+                guard gen == mine else { completion(ActionResult(ok: false, message: "Stopped.")); return }
+                self.inner.execute(action, context: context, completion: completion)
+            }
+        }
+    }
+
+    public func cancelAll() {
+        lock.lock(); generation += 1; lock.unlock()
+        inner.cancelAll()
+    }
+}
+
+// MARK: - Watching the screen (21 Dec 2026)
+
+/// What the screen did over a few seconds: pictures two a second, numbered, in one JPEG. For
+/// continuous jobs (a drawing, a video, a page that keeps moving) one picture after an action
+/// can't show what happened.
+public struct WatchGrid {
+    public var jpeg: Data
+    public var frames: Int
+    public var seconds: Double
+    /// How many pictures looked different from the one before (0: nothing moved).
+    public var changes: Int
+    public init(jpeg: Data, frames: Int, seconds: Double, changes: Int) {
+        self.jpeg = jpeg; self.frames = frames; self.seconds = seconds; self.changes = changes
+    }
+}
+
+public protocol ScreenWatching: AnyObject {
+    /// Keeps a picture of `pid`'s window (the screen when nil) every half second from now on, for
+    /// `seconds` (at most 8; a new call restarts the count).
+    func watch(pid: pid_t?, seconds: Double)
+    /// The pictures kept since `since` (nowMillis clock), at most 10 picked evenly, numbered in
+    /// reading order in one JPEG. nil when fewer than 2.
+    func grid(since: Double) -> WatchGrid?
+    /// Pictures kept since `since`, how many differed from the one before, and whether the newest did.
+    func motion(since: Double) -> (frames: Int, changes: Int, lastChanged: Bool)
+    /// When the running watch ends (nowMillis), 0 when none runs.
+    var watchEnds: Double { get }
+}
+
+/// The app's recorder (Control fills it in; nil in tests and when there's no screen reader).
+public enum ScreenWatch {
+    public static var shared: ScreenWatching?
 }

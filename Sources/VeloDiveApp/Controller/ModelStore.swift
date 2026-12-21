@@ -74,6 +74,8 @@ final class ModelStore {
     var planner: LLMModelInfo? { didSet { notify() } }
     var vision: LLMModelInfo? { didSet { notify() } }
     var pull: Pull? { didSet { notify() } }
+    /// A download is running or switching over (only a failed one leaves room for another).
+    var pullBusy: Bool { pull != nil && pull?.error == nil }
     var startingOllama = false { didSet { notify() } }
     /// VeloDive started Muse Glimmer's server and waits for it to answer (ModelSetup).
     var startingGlimmer = false
@@ -85,6 +87,28 @@ final class ModelStore {
     var voiceNote: String? { didSet { notify() } }
     /// The Caramel-2 voice for spoken replies is installed (TalkBack.swift).
     var talkBackAvailable = false { didSet { if talkBackAvailable != oldValue { notify() } } }
+    /// The voice replies are spoken in (ReplyVoice), nil when replies aren't spoken.
+    var replyVoice: String? { didSet { if replyVoice != oldValue { notify() } } }
+    /// The voice can run on this Mac (Apple silicon: it runs on MLX).
+    var naturalVoicePossible = true
+    /// VeloDive is talking now; sampleVoice: the voice whose sample is playing.
+    var talking = false { didSet { if talking != oldValue { notify() } } }
+    var sampleVoice: String? { didSet { if sampleVoice != oldValue { notify() } } }
+    /// Installing the natural voice (NaturalVoiceSetup.swift).
+    struct VoiceInstall: Equatable {
+        var step = 0, steps = 4
+        var text = "Starting…"
+        var fraction: Double?   // the download step only
+        var error: String?
+        var active: Bool { error == nil }
+    }
+    var voiceInstall: VoiceInstall? { didSet { if voiceInstall != oldValue { notify() } } }
+    /// Bring your own listening model (SpeechCustom.swift): what went wrong, and busy while a
+    /// file is checked or a link is looked up.
+    var customSpeechNote: String? { didSet { if customSpeechNote != oldValue { notify() } } }
+    var customSpeechBusy = false { didSet { if customSpeechBusy != oldValue { notify() } } }
+    /// Learning the voiceprint after Teach VeloDive My Voice: 0...1, nil when not learning.
+    var voiceTrainProgress: Double? { didSet { if voiceTrainProgress != oldValue { notify() } } }
     /// The models offered in Settings › Brain (from main.swift, else ModelChoice.builtIn).
     var modelCatalog: [ModelChoice] = ModelChoice.builtIn { didSet { notify() } }
     /// "Your runs" per model name (see ModelStats.swift).
@@ -122,10 +146,10 @@ final class ModelStore {
     }
 
     // MARK: Talk keys and live state
-    /// How to talk right now, e.g. "Hold Right ⌥ to talk".
-    var talkHint = "Hold Right ⌥ to talk" { didSet { notify() } }
-    /// Short name of the talk key for sentences: "Right ⌥" / "⌃⌥Space".
-    var talkKeyName = "Right ⌥" { didSet { notify() } }
+    /// How to talk right now, e.g. "Hold fn + ⌃ to talk".
+    var talkHint = "Hold fn + ⌃ to talk" { didSet { notify() } }
+    /// Short name of the talk key for sentences: "fn + ⌃" / "⌃⌥Space".
+    var talkKeyName = "fn + ⌃" { didSet { notify() } }
     /// Plain-words problems with the talk keys (empty when all is well).
     var hotKeyProblems: [String] = [] { didSet { notify() } }
     /// Plain-words notes that aren't problems ("VeloDive uses ⌃⇧Space because …").
@@ -173,6 +197,9 @@ protocol AppModel: AnyObject {
     func startDownload(_ option: SpeechDownloadOption)
     func cancelDownload()
     func rescanSpeechModels()
+    /// Your own listening model: a file on this Mac, or a Hugging Face link to one file.
+    func chooseSpeechModelFile()
+    func downloadSpeechModel(from link: String)
 
     func useLLMs(planner: LLMModelInfo?, vision: LLMModelInfo?)
     /// Switches an installed model in for the job it is good for (a model that can't see plans).
@@ -183,6 +210,24 @@ protocol AppModel: AnyObject {
     /// Downloads a catalog model with Ollama (live progress in the store), then gives it `role`.
     func downloadAndUse(_ choice: ModelChoice, for role: ModelRole)
     func cancelPull()
+    /// The setup window's Use: this model plans, and clicks too when it can see the screen.
+    func useForEverything(_ model: LLMModelInfo)
+    /// Downloads any Ollama model by name (or "hf.co/user/repo:quant"), then uses it for every step.
+    func downloadAndUseForEverything(_ choice: ModelChoice)
+    func downloadOnly(_ choice: ModelChoice)
+    /// Spoken replies in this voice (ReplyVoice), turned on.
+    func useReplyVoice(_ voice: String)
+    func playVoiceSample(_ voice: String)
+    /// How loud VeloDive's voice is right now, 0...1.
+    var voiceLevel: Float { get }
+    /// The mic's level while teaching VeloDive your voice, 0...1.
+    var teachLevel: Float { get }
+    /// What the listening model has heard of the reading so far.
+    var teachHeard: String { get }
+    func stopSpeaking()
+    /// Downloads and sets up the natural voice (Caramel-2, about 2.4 GB); progress in store.voiceInstall.
+    func installNaturalVoice()
+    func cancelNaturalVoiceInstall()
     func startOllama()
 
     func requestPermission(_ p: Permission)
@@ -216,6 +261,8 @@ protocol AppModel: AnyObject {
     func connectChatGPT(differentAccount: Bool)
     /// Asks for an API key (Claude or OpenAI), checks it, and on success uses it.
     func askForCloudKey(_ provider: CloudProvider)
+    /// Checks a key typed on the setup window's page, and on success uses it (no alert).
+    func addCloudKey(_ key: String, for provider: CloudProvider)
     func cancelCloudConnect()
     func disconnectCloud(_ provider: CloudProvider)
     /// The provider's model plans and clicks.

@@ -120,7 +120,7 @@ enum Rows {
     }
 }
 
-/// A key drawn like a keycap, for "Hold [Right ⌥] and speak".
+/// A key drawn like a keycap, for "Hold [fn + ⌃] and speak".
 final class KeycapView: NSView {
     private let text: String
 

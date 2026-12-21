@@ -521,6 +521,9 @@ enum DialectEvent {
 /// What a reply's points and keys need: the profile, the size of the picture the model saw,
 /// and the screen as read (an element to scroll, the app for shortcuts).
 struct DialectContext {
+    /// GUI-Owl's last mouse_move, as a 0-1000 grid point with its time (its left_click_drag names
+    /// only where the drag ends). Good for 2 minutes; cleared when a run starts.
+    static var lastMove: (gx: Double, gy: Double, at: Double)?
     var profile: DialectProfile
     var pictureWidth: Int
     var pictureHeight: Int
@@ -549,6 +552,18 @@ struct DialectContext {
         let gx = (g.0 * 10).rounded() / 10, gy = (g.1 * 10).rounded() / 10
         return .command(DialectCommand(line: "\(verb) \(CommandParser.fmt(gx)) \(CommandParser.fmt(gy))",
                                        command: .action(.click(.grid(gx, gy), button, count)), note: note))
+    }
+
+    /// A stroke from one picture point to another (press, move, let go). `fromGrid`: the start
+    /// is already a 0-1000 grid point.
+    func drag(_ from: (Double, Double), _ to: (Double, Double), fromGrid: Bool = false, note: String?, raw: String) -> DialectEvent {
+        guard let a = fromGrid ? from : grid(from.0, from.1), let b = grid(to.0, to.1) else {
+            return .reject(raw: raw, why: "a drag point is outside the screenshot")
+        }
+        let r = { (v: Double) in (v * 10).rounded() / 10 }
+        let f = CommandParser.fmt
+        return .command(DialectCommand(line: "drag \(f(r(a.0))) \(f(r(a.1))) \(f(r(b.0))) \(f(r(b.1)))",
+                                       command: .action(.drag([.grid(r(a.0), r(a.1)), .grid(r(b.0), r(b.1))], .left)), note: note))
     }
 
     func type(_ text: String, note: String?, raw: String) -> DialectEvent {
@@ -747,9 +762,21 @@ final class GUIOwlReader: DialectReader {
             guard !name.isEmpty else { return [.reject(raw: raw, why: "open needs an app name")] }
             return [ctx.simple(.open(name), note: note)]
         case "mouse_move":
-            return [.reject(raw: raw, why: "mouse_move does nothing in VeloDive; use left_click on the element")]
+            // Remembered as the start of a left_click_drag that comes next (that call names only its end).
+            guard let p = point, let g = ctx.grid(p.0, p.1) else { return [.reject(raw: raw, why: "mouse_move needs a coordinate on the screenshot")] }
+            DialectContext.lastMove = (g.0, g.1, nowMillis())
+            return [.reject(raw: raw, why: "mouse_move alone does nothing in VeloDive; it only marks where a left_click_drag starts")]
         case "left_click_drag", "drag":
-            return [.reject(raw: raw, why: "dragging is not available; click instead")]
+            guard let end = point else { return [.reject(raw: raw, why: "\(action) needs a coordinate")] }
+            if let s = dialectPoint(dialectNumbers(args["start_coordinate"])) {
+                DialectContext.lastMove = nil
+                return [ctx.drag(s, end, note: note, raw: raw)]
+            }
+            guard let m = DialectContext.lastMove, nowMillis() - m.at < 120_000 else {
+                return [.reject(raw: raw, why: "left_click_drag needs a start: give start_coordinate, or mouse_move to the start first")]
+            }
+            DialectContext.lastMove = nil
+            return [ctx.drag((m.gx, m.gy), end, fromGrid: true, note: note, raw: raw)]
         case "middle_click":
             return [.reject(raw: raw, why: "middle_click is not available; use left_click")]
         default:
@@ -989,7 +1016,9 @@ final class UITarsReader: DialectReader {
             guard !app.isEmpty else { return [.reject(raw: raw, why: "open_app needs an app name")] }
             return [ctx.simple(.open(app), note: note)]
         case "drag", "select", "left_drag":
-            return [.reject(raw: raw, why: "dragging is not available; click instead")]
+            let end = dialectPoint(dialectNumbers(args["end_box"] ?? args["end_point"]))
+            guard let from = point, let to = end else { return [.reject(raw: raw, why: "\(name) needs start_box and end_box")] }
+            return [ctx.drag(from, to, note: note, raw: raw)]
         case "hover", "mouse_move", "moveto":
             return [.reject(raw: raw, why: "hovering does nothing in VeloDive; click instead")]
         default:

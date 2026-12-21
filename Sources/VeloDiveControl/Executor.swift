@@ -66,12 +66,16 @@ final class Executor: ActionExecuting {
             let changesScreen = !context.dryRun && Executor.changesScreen(action)
             if changesScreen {
                 ActionClock.touch()
-                ScreenChange.markAction()      // "did the screen change after it?" (ControlModule.screenChangedSinceLastAction)
+                ScreenChange.markAction(stroke: action.isContinuous)   // "did the screen change after it?" (ControlModule.screenChangedSinceLastAction)
             }
             if gen != self.currentGeneration {
                 result = ActionResult(ok: false, message: "Stopped before it ran.")
             } else {
+                // Foreground: the real pointer glides to each target so the person can follow it
+                // (background keeps its quick, put-back pointer steps instant).
+                self.poster.glidesPointer = context.mode == .foreground
                 result = self.run(action, Step(context: context, generation: gen, executor: self))
+                self.poster.glidesPointer = false
                 if gen != self.currentGeneration && result.ok {
                     result = ActionResult(ok: false, message: "Stopped.", fallback: result.fallback)
                 }
@@ -134,6 +138,10 @@ final class Executor: ActionExecuting {
         case .say(let text): return ActionResult(ok: true, message: text)
         case .done(let summary): return ActionResult(ok: true, message: summary ?? "Done.")
         case .system(let a): return system(a, s)
+        case .drag(let points, let button): return drag(points, button, s)
+        case .draw(let shape): return draw(shape, s)
+        case .mouse(let phase, let point): return mouse(phase, point, s)
+        case .watch(let seconds): return watch(seconds, s)
         }
     }
 
@@ -182,7 +190,7 @@ final class Executor: ActionExecuting {
 
     func indicate(_ p: CGPoint?, _ kind: String, _ s: Step) {
         guard let p = p, !s.dryRun, p.x.isFinite, p.y.isFinite else { return }
-        let info: [String: Any] = ["x": Double(p.x), "y": Double(p.y), "kind": kind]
+        let info: [String: Any] = ["x": Double(p.x), "y": Double(p.y), "kind": kind, "background": s.background]
         DispatchQueue.main.async {
             NotificationCenter.default.post(name: Executor.actionTargetNotification, object: nil, userInfo: info)
         }

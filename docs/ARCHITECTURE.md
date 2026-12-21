@@ -135,6 +135,11 @@ key <combo>                            key cmd+t / key enter / key cmd+shift+4 /
 click <x> <y>                          0–1000 grid point on the screenshot (only after look)
 rightclick <x> <y> | doubleclick <x> <y>
 scroll <up|down|left|right> [amount] [#N]
+drag <x1> <y1> <x2> <y2> [<x3> <y3> …]  press, move through the points, let go (3+ points: a smooth curve)
+draw circle <cx> <cy> <r>              one stroke with the button held; also ellipse cx cy rx ry,
+draw rect|line|curve <points…>          rect x1 y1 x2 y2, line (sharp corners), curve (smooth)
+mousedown|mousemove|mouseup <x> <y>    a stroke by hand; the button stays down until mouseup or Stop
+watch [seconds]                        1-8 (default 5): next turn also gets a grid of pictures, 2 a second
 wait <seconds>                         max 5
 look                                   I need a screenshot next turn
 say <text>                             tell the user (answers, questions)
@@ -143,6 +148,17 @@ done [short summary]
 Parser rules: case-insensitive verbs; strip ``` fences, list bullets ("- ", "1. ") and trailing
 punctuation; reject anything else (report the rejected line back to the model as feedback and stop
 the rest of that turn). A half line cut at the token limit is dropped.
+
+Drawing and watching (21 Dec 2026): one click-then-look per turn can't draw, so strokes are real
+mouse-down / drag / mouse-up events along a path (Executor+Draw.swift, EventPoster strokes): shapes
+become smooth paths (circle 72 points, Catmull-Rom curves), every point at most 3 pt apart. Strokes
+always use the real pointer (canvases ignore events posted to a process); in background mode the
+app comes forward for the stroke and the pointer and your app go back. Up to 12 strokes run in one
+turn with no look between them, then one picture. The 5-second watch (FrameRecorder.swift) keeps a
+picture every half second after each action (from the live stream, else a quick window capture);
+the next turn gets them as one numbered grid (5 across) as a second image when the model wrote
+`watch`, when the screen was still changing as the turn began, or when two actions in a row changed
+nothing (at most every third turn; an app that moves in every picture, like a video, is skipped).
 
 ### Planner prompt (stable prefix, so the local server reuses its prompt cache)
 
@@ -172,7 +188,7 @@ Ollama: native `/api/chat` streaming, `think: false`, `keep_alive: "30m"`, `opti
   stream) and is reported back.
 - Settle after acting: ~250 ms after keys/press, ~800 ms after `open`; then re-read the screen.
 - Same commands as last turn → warn the model; third time → stop as stuck. 3 turns where every line
-  was refused → stop. Max turns = settings.maxTurns (8).
+  was refused → stop. No turn limit: a run stops when it is done, when the person stops it, or when six turns in a row change nothing (stuck).
 - Never fake verification. If nothing changed after a click, say so in feedback.
 - `done` is accepted unless the last action failed.
 

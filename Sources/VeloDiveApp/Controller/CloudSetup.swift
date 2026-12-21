@@ -120,6 +120,12 @@ extension VeloDiveAppController {
         }
     }
 
+    func addCloudKey(_ key: String, for provider: CloudProvider) {
+        let key = key.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard provider != .chatGPT, !key.isEmpty, deps.cloud != nil, store.cloudBusy == nil else { return }
+        checkCloudKey(key, for: provider)
+    }
+
     private func checkCloudKey(_ key: String, for provider: CloudProvider) {
         guard let cloud = deps.cloud else { return }
         store.cloudErrors[provider] = nil

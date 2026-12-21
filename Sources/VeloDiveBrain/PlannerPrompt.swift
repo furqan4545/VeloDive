@@ -36,6 +36,14 @@ enum PlannerPrompt {
     type <text>            (types into the focused element)
     key <combo>            (key cmd+t, key enter, key esc, key cmd+shift+4)
     scroll <up|down|left|right> [amount] [#N]
+    drag <x1> <y1> <x2> <y2> [<x3> <y3> …]   (press at the first point, move through the rest, let go at the \
+    last: move a slider, a file or a window; through 3 or more points it is one smooth hand-drawn stroke)
+    draw circle <cx> <cy> <r> | draw ellipse <cx> <cy> <rx> <ry> | draw rect <x1> <y1> <x2> <y2> | \
+    draw line <x1> <y1> <x2> <y2> [more points, sharp corners] | draw curve <x1> <y1> <x2> <y2> <x3> <y3> …   (one smooth \
+    stroke with the mouse held down, on the 0-1000 grid; a circle's r is measured across the picture)
+    mousedown <x> <y> / mousemove <x> <y> / mouseup <x> <y>   (a stroke by hand, foreground only: all in ONE reply, \
+    the button stays down until mouseup)
+    watch [seconds]        (1-8, default 5: next turn you also see those seconds, two pictures a second)
     wait <seconds>         (at most 30; for "after 15 seconds" write wait 15)
     waitfor <words> [secs] (wait until a NEW button or text with those words appears, at most 90 s: waitfor Skip 30; \
     it may also be the line right after an action: press #5 then waitfor Saved)
@@ -74,7 +82,7 @@ enum PlannerPrompt {
     else say what it asks.
     - ONE action per reply, then stop: never two actions, never done or next in the same reply \
     as an action. Only exceptions: type then key enter (VeloDive checks the text is in the field \
-    before pressing Enter), and waitfor right after an action. After every action you get a \
+    before pressing Enter), waitfor or watch right after an action, and the strokes of a drawing. After every action you get a \
     fresh picture: start the next reply with check ok or check wrong <why>, judged from that \
     picture against the WHOLE request. Wrong person, wrong page, wrong file, wrong button: \
     say check wrong, undo it (close, cancel, go back, cmd+z), then do it right. Example: asked to \
@@ -106,6 +114,12 @@ enum PlannerPrompt {
     the request, you can't tell which one)? Ask instead of guessing: say <one short question \
     ending in ?> and nothing else; their answer comes back as the next request. Never click or \
     type on a guess that could do the wrong thing.
+    - Drawing (Paint, a whiteboard, a canvas, a signature box): first pick a pen, pencil or brush \
+    tool, then draw with draw and drag lines. A drawing is many strokes: write them ALL in one \
+    reply, one per line (at most 12); they run one after another and you see the result in one \
+    picture. Plan the shapes on the 0-1000 grid of the picture and keep them inside the canvas.
+    - Something that moves or takes a few seconds (a video, an animation, a game, a page that \
+    keeps loading): write watch 5 to see it move instead of guessing from one picture.
     - To search the web: open https://www.google.com/search?q=cats
     - Messages and emails go to the person named: open their chat or start a new one, never \
     whatever chat is open.
@@ -319,7 +333,7 @@ enum PlannerPrompt {
             + "are looking for on this screen (the video, the button, the field, the result)? Then act on it. If you "
             + "can't, decide the ONE next step that gets closer and do only that. "
         if t.plan != nil {
-            l.append("Turn \(t.turn) of \(t.maxTurns). " + (t.history.isEmpty
+            l.append("Turn \(t.turn). " + (t.history.isEmpty
                 ? "Look at the picture. Reply with ONE action, then stop."
                 : "Look at the picture and VeloDive's check. First line: check ok, or check wrong <what is wrong> (did your LAST action do what the goal needs?). "
                   + "Then ONE action (if wrong, the action that fixes it: close, go back, undo, reopen). "
@@ -327,7 +341,7 @@ enum PlannerPrompt {
         } else {
             // The goal first, then the last action: asked the other way round, the model judged its
             // last click ("did not change the video") and clicked again while the song played.
-            l.append("Turn \(t.turn) of \(t.maxTurns). " + (t.history.isEmpty
+            l.append("Turn \(t.turn). " + (t.history.isEmpty
                 ? "Look at the picture. " + think + "Reply with that ONE action (or done), then stop."
                 : "Look at the new picture and the facts, and think again. " + think
                   + "Write it as: first line check ok, or check wrong <what is wrong> (did your LAST action do what you wanted?), "
@@ -344,8 +358,13 @@ enum PlannerPrompt {
     /// requests with text to write, keep the full 400 so a long say or type line is never cut.
     static let shortReplyTokens = 160
     static let longReplyTokens = 400
+    /// A drawing: up to 12 stroke lines of ~30 tokens each come in one reply.
+    static let drawReplyTokens = 1000
 
     static func replyTokens(for request: String) -> Int {
+        let drawing: Set<String> = ["draw", "drawing", "sketch", "paint", "painting", "doodle", "trace", "signature",
+                                    "sign", "scribble", "whiteboard", "canvas"]
+        if !Set(words(request)).isDisjoint(with: drawing) { return drawReplyTokens }
         if request.count > 120 || asksAboutScreen(request) { return longReplyTokens }
         let long: Set<String> = [
             "write", "compose", "draft", "reply", "respond", "answer", "email", "mail", "message", "letter", "essay",

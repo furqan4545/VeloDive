@@ -17,35 +17,80 @@ extension VeloDiveAppController {
     /// and keep hands-free off VeloDive's own voice.
     func setUpTalkBack() {
         guard let sp = deps.speaker else { return }
-        store.talkBackAvailable = sp.available
         sp.onSpeakingChanged = { [weak self] on in self?.speakingChanged(on) }
-        if talkBackOn { sp.warmUp() }
+        talkBackSettingChanged()
     }
 
-    /// Settings › Replies changed.
+    /// Settings › Replies (or the setup window's voice step) changed.
     func talkBackSettingChanged() {
         store.talkBackAvailable = deps.speaker?.available ?? false
-        if talkBackOn { deps.speaker?.warmUp() } else { stopSpeaking() }
+        store.naturalVoicePossible = naturalVoicePossible
+        store.replyVoice = talkBackOn ? settings.talkBackVoice : nil
+        if talkBackOn {
+            deps.speaker?.warmUp()
+            prepareAcknowledgements()      // "On it" ready to play at once (Acknowledge.swift)
+        } else {
+            stopSpeaking()
+            deps.speaker?.cancelPreparing()
+        }
+    }
+
+    /// The setup window's voice step: this voice speaks from now on.
+    func useReplyVoice(_ voice: String) {
+        guard deps.speaker?.available == true else { return }
+        settings.talkBackVoice = voice
+        settings.talkBack = true
+        talkBackSettingChanged()
+        Log.info("voice: replies in \(voice)", "talk")
+    }
+
+    /// How loud VeloDive's voice is right now, 0...1 (the setup window's waveform).
+    var voiceLevel: Float { deps.speaker?.outputLevel ?? 0 }
+
+    /// Plays a short line in `voice` (the first line waits for the voice to load).
+    func playVoiceSample(_ voice: String) {
+        guard let sp = deps.speaker, sp.available else { return }
+        store.sampleVoice = voice
+        sp.speak("Hi, I'm Velo. This is how I'll sound when I talk back to you.", voice: voice)
     }
 
     func speakReply(_ text: String) {
         guard talkBackOn, !store.voiceTeaching, let sp = deps.speaker else { return }
+        // "On it" is still playing: the reply follows it instead of cutting it off mid-word.
+        if acknowledging && sp.isSpeaking {
+            replyAfterAcknowledgement = text
+            return
+        }
+        acknowledging = false
         sp.speak(text, voice: settings.talkBackVoice)
     }
 
     func stopSpeaking() {
+        acknowledging = false
+        replyAfterAcknowledgement = nil
         deps.speaker?.stop()
     }
 
     var isSpeaking: Bool { deps.speaker?.isSpeaking ?? false }
 
     private func speakingChanged(_ on: Bool) {
+        store.talking = on
+        if !on { store.sampleVoice = nil }
         if on {
             Log.debug("voice: speaking; hands-free paused", "talk")
             // Hands-free's own "Listening" goes first (the pause below would leave it on screen).
             if handsFreeShowsListening { endHandsFreeListeningUI() }
             pauseHandsFreeForTalk()
         } else {
+            acknowledging = false
+            // A reply that came while "On it" played: now, right after it.
+            if replyAfterAcknowledgement != nil {
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self, let r = self.replyAfterAcknowledgement else { return }
+                    self.replyAfterAcknowledgement = nil
+                    self.speakReply(r)
+                }
+            }
             // A moment for the speaker's last sound to die away, then listen again.
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.35) { [weak self] in self?.resumeHandsFreeAfterTalk() }
         }

@@ -31,7 +31,10 @@ extension VeloDiveAppController {
         lastAsked = nil
         openQuestion = nil      // this request is the answer, or something new
         lastFailure = nil
-        currentRunMode = settings.actMode
+        // Hands-free: the person keeps working while VeloDive does the task, so it acts in the
+        // background (pointer and keyboard stay theirs) and their typing and mouse never stop it;
+        // only Stop (on the window, shown on hover), "stop" or Esc twice do (21 Dec 2026).
+        currentRunMode = settings.handsFree ? .background : settings.actMode
         runStartedAt = nowMillis()
         aiViewFeed?.reset()   // never show the last run's picture
         planFeed?.reset()
@@ -40,6 +43,8 @@ extension VeloDiveAppController {
         phase = .acting
         showHUD(.acting(step: "Working on it", heard: text))
         Log.info("run #\(id) (\(origin == .voice ? "voice" : origin == .typed ? "typed" : "cli"), \(currentRunMode.rawValue)\(dryRun ? ", dry run" : ""))", "run")
+        deps.speaker?.holdPreparing(true)   // no "On it" line is made while a request runs
+        acknowledgeRequest(text)      // "On it" out loud (Acknowledge.swift)
 
         // "Your runs" per model (Settings › Brain): every run that asked a model, even one a
         // newer request replaced. Dry runs act on nothing, so they don't count.
@@ -56,6 +61,7 @@ extension VeloDiveAppController {
                 }
             }
             guard let self = self, id == self.runID else { return }
+            self.acknowledgementSees(event)
             self.handle(event)
         }
     }
@@ -127,7 +133,7 @@ extension VeloDiveAppController {
     /// Actions the executor may carry out with a real pointer click at an element or point.
     static func mayClick(_ action: Action) -> Bool {
         switch action {
-        case .click, .press, .typeInto, .scroll: return true
+        case .click, .press, .typeInto, .scroll, .drag, .draw, .mouse: return true
         default: return false
         }
     }
@@ -140,12 +146,14 @@ extension VeloDiveAppController {
     }
 
     private func finishRun(success: Bool, summary: String) {
+        aiCursor?.runEnded()
         confirmationTimer?.invalidate(); confirmationTimer = nil
         pendingConfirmation = nil
         updateConfirmKeys()
         hud.passesClicksThrough = false
         phase = .finished
         currentStep = nil
+        deps.speaker?.holdPreparing(false)
         Log.info("run finished: \(success ? "ok" : "failed")", "run")
         if let p = aiViewFeed?.current {
             Log.info("AI view: last picture showed \(p.appName ?? "the screen") \(Int(p.frame.width))×\(Int(p.frame.height)) pt", "hud")
@@ -262,6 +270,7 @@ extension VeloDiveAppController {
         if yes, by == "button", nowMillis() - confirmationShownAt < 300 { return }
         pendingConfirmation = nil
         confirmationTimer?.invalidate(); confirmationTimer = nil
+        replyAfterAcknowledgement = nil     // the question waiting behind "On it" is answered already
         updateConfirmKeys()
         // The click or key that answered must not count as "user took over" in foreground mode.
         ignoreUserInputUntil = nowMillis() + 800

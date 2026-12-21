@@ -15,7 +15,7 @@ final class TryItSection: SectionView {
         let s = model.store
         var views: [NSView] = []
 
-        // Hold [Right ⌥] and say “open Safari”.
+        // Hold [fn + ⌃] and say “open Safari”.
         let hold = UI.label("Hold", .title)
         hold.font = .systemFont(ofSize: 17)
         let key = KeycapView(s.talkKeyName)

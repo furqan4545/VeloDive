@@ -81,6 +81,8 @@ enum ControlRun {
 
     static func end() {
         lock.lock(); mainWindows = [:]; open = false; target = nil; lock.unlock()
+        // A mouse button or key a run left down (a mousedown whose mouseup never came) is let go.
+        if EventPoster.shared.holdsAnything { EventPoster.shared.releaseAll() }
         LabelSnap.waitLock.lock(); LabelSnap.waitGeneration += 1; LabelSnap.waitLock.unlock()
         RunningApps.endRunAccessibility(reason: "run ended")
         LiveStream.targetChanged()

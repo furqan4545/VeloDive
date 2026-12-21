@@ -17,7 +17,11 @@ import VeloDiveShared
 
 public enum ControlModule {
     public static func makeScreenReader() -> ScreenReading {
-        return ScreenReader()
+        let reader = ScreenReader()
+        // The 5-second watch keeps its pictures through this reader.
+        FrameRecorder.shared.reader = reader
+        ScreenWatch.shared = FrameRecorder.shared
+        return reader
     }
 
     /// Call it on the main thread if you can: it builds the keyboard-layout table there.
@@ -41,6 +45,14 @@ public enum ControlModule {
     /// { s.settledScreenshot(...) } }` passed to BrainModule.makeAgent(…, settler:).
     public static func settler(for screen: ScreenReading) -> ScreenSettling? {
         return screen as? ScreenSettling
+    }
+
+    /// The points a drag or draw would move the mouse through (global points, ≤3 pt apart), with
+    /// grid points mapped onto `frame`; nil when the action is not a stroke or is out of range.
+    /// For previews and tests: nothing is posted.
+    public static func strokePath(_ action: Action, frame: CGRect) -> [CGPoint]? {
+        if case .success(let p) = Executor.strokePath(action, frame: frame) { return p }
+        return nil
     }
 
     /// A request starts: the window picture may pick the app's main window afresh.

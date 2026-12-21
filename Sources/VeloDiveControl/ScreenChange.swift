@@ -15,8 +15,15 @@
 // Unknown (nil) when the live stream is off (before macOS 12.3, Screen sharing not "always", no
 // Screen Recording), when it showed another region before and after, or when it is too early to
 // say (frames have not covered quietMillis after the action ended).
+// Strokes (drag, draw, mouse phases) are judged by what they leave, not by what shows while they
+// run (a select tool's rectangle comes and goes): only frames after the stroke ended count. The
+// strokes of one reply run back to back and share the "before" frame of the first one, so a small
+// last stroke (a leaf after an apple) is judged with the whole picture. A thin line changes few of
+// the ~10,000 cells, under the caret allowance: along the stroke's own path a few changed cells
+// are enough (live: an apple drawn in a whiteboard was reported as "nothing changed").
 
 import Foundation
+import CoreGraphics
 import VeloDiveShared
 
 enum ScreenChange {
@@ -31,18 +38,32 @@ enum ScreenChange {
         var cells = 0                // the most cells that changed in one frame (logs)
         var seenUntil: Double = 0    // the newest sample (frame or "unchanged") on screen after `started`
         var otherRegion = false      // a frame after the action showed another region
+        var stroke = false           // a drag, draw or mouse phase: judged by frames after it ended
+        var path: [CGPoint] = []     // the strokes' points (global), for the cells along them
+        var focus: Set<Int>?         // those cells in the grid (worked out from the first frame after)
     }
+
+    /// A stroke that starts this soon after the last one ended belongs to the same reply.
+    private static let sameReplyMillis: Double = 1500
 
     private static let lock = NSLock()
     private static var mark: Mark?
     private static var subscription: Int?
 
-    /// The executor starts an action that may change the screen.
-    static func markAction() {
+    /// The executor starts an action that may change the screen. `stroke`: a drag, draw or mouse
+    /// phase; right after another stroke it keeps that one's "before" frame (one reply's strokes).
+    static func markAction(stroke: Bool = false) {
         let now = nowMillis()
         let f = LiveStream.newestFrame()
         lock.lock()
+        if stroke, var m = mark, m.stroke, m.ended > 0, now - m.ended < sameReplyMillis {
+            m.ended = 0
+            mark = m
+            lock.unlock()
+            return
+        }
         var m = Mark(started: now)
+        m.stroke = stroke
         if let f = f, f.time <= now, let g = f.grid { m.key = f.key; m.before = g; m.beforeAt = f.time }
         mark = m
         let subscribe = subscription == nil
@@ -51,6 +72,14 @@ enum ScreenChange {
         if subscribe, let id = LiveStream.subscribe({ f, t in ScreenChange.sample(f, at: t) }) {
             lock.lock(); subscription = id; lock.unlock()
         }
+    }
+
+    /// The points a stroke goes through (global), right before it is posted.
+    static func notePath(_ points: [CGPoint]) {
+        lock.lock(); defer { lock.unlock() }
+        guard mark?.stroke == true else { return }
+        mark!.path.append(contentsOf: points)
+        mark!.focus = nil
     }
 
     /// The executor finished that action.
@@ -77,9 +106,36 @@ enum ScreenChange {
         m.seenUntil = max(m.seenUntil, t)
         if !m.changed, f.time > m.started, let g = f.grid, let n = g.changedCells(before) {
             m.cells = max(m.cells, n)
-            if !g.matches(before) { m.changed = true; m.changedAt = f.time }
+            if !m.stroke {
+                if !g.matches(before) { m.changed = true; m.changedAt = f.time }
+            } else if m.ended > 0, f.time >= m.ended, !g.matches(before) || leftMark(g, before, key.rect, &m) {
+                m.changed = true; m.changedAt = f.time
+            }
         }
         mark = m
+    }
+
+    /// Enough cells along the strokes' path changed: a line was drawn there.
+    private static func leftMark(_ g: LumaGrid, _ before: LumaGrid, _ rect: CGRect, _ m: inout Mark) -> Bool {
+        guard !m.path.isEmpty, rect.width > 0, rect.height > 0, g.cols == before.cols, g.rows == before.rows else { return false }
+        if m.focus == nil {
+            var cells = Set<Int>()
+            for p in m.path {
+                let c = Int((p.x - rect.minX) / rect.width * Double(g.cols))
+                let r = Int((p.y - rect.minY) / rect.height * Double(g.rows))
+                if c >= 0, c < g.cols, r >= 0, r < g.rows { cells.insert(r * g.cols + c) }
+            }
+            m.focus = cells
+        }
+        guard let cells = m.focus, !cells.isEmpty else { return false }
+        // A quarter of the path's cells, at least 2 and at most 8 (an in-page brush mark is 1 or 2).
+        let need = max(2, min(8, cells.count / 4))
+        var n = 0
+        for i in cells where abs(Int(g.px[i]) - Int(before.px[i])) > 10 {
+            n += 1
+            if n >= need { return true }
+        }
+        return false
     }
 
     /// See ControlModule.screenChangedSinceLastAction.
@@ -103,5 +159,6 @@ enum ScreenChange {
             + " (most cells changed \(m.cells)), frames seen until \(Int(m.seenUntil - since)) ms after the action "
             + "\(m.ended > 0 ? "ended" : "started"), before-frame \(Int(m.started - m.beforeAt)) ms old"
             + (m.otherRegion ? ", the stream showed another region after it" : "")
+            + (m.stroke ? ", stroke judged after it ended (\(m.focus?.count ?? 0) cells along its path)" : "")
     }
 }

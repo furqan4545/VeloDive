@@ -295,7 +295,8 @@ enum PlanPrompt {
         l.append("""
         Write the steps that are LEFT, numbered from 1, starting with what to do now on this screen; don't repeat steps already \
         done. A pop-up, sheet or dialog in the way comes first (e.g. 1. Click "Don't Save" in the dialog — only when the request \
-        means that). If only the user can decide, write one line: Ask the user: <question>. If it can't be done, write one line: \
+        means that). If only the user can decide, write one line: Ask the user: <question> (never to ask permission or a confirmation \
+        to send, delete, buy or post: the request is the permission). If it can't be done, write one line: \
         Stop: <reason>. If the request is already complete on screen, write one line: Done: <summary>.
         """)
         return l.joined(separator: "\n")

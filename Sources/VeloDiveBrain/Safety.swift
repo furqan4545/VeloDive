@@ -107,6 +107,13 @@ enum Safety {
                 return elementCheck(element(at: CGPoint(x: x, y: y), in: s), s)
             }
             return .allow
+        case .drag(let pts, _):
+            // Dropping onto the Trash (or a Delete target) deletes: ask, like the key that deletes.
+            if case .global(let x, let y)? = pts.last, let s = snapshot, let el = element(at: CGPoint(x: x, y: y), in: s) {
+                let t = el.title.lowercased()
+                if t.contains("trash") || t == "bin" || t.contains("delete") { return .confirm("Drag onto “\(el.title)” in \(appName(snapshot))? It deletes things.") }
+            }
+            return .allow
         case .typeInto(let n, let text):
             let el = snapshot?.element(n)
             if el?.isSecure == true { return .confirm("Type into the password field “\(el?.title ?? "")”?") }

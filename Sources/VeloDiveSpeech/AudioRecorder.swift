@@ -111,6 +111,12 @@ final class AudioRecorder: AudioCapturing {
         audioQueue.async { self.startEngine(id: id, requestedAt: requestedAt) }
     }
 
+    /// A copy of everything heard so far; recording goes on (copy-on-write: cheap here).
+    func snapshot() -> [Float] {
+        lock.lock(); defer { lock.unlock() }
+        return running ? samples : []
+    }
+
     /// Stops at once and returns everything heard since start() (all but the last I/O cycle,
     /// ~10 ms). The engine itself is stopped on the audio queue.
     func stop() -> [Float] {

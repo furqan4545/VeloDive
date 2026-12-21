@@ -51,14 +51,58 @@ final class Permissions: PermissionChecking {
             let trusted = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
             done(trusted ? .granted : .denied)
         case .screenRecording:
+            let askedBefore = asked.bool(forKey: Permissions.askedKey(p))
             asked.set(true, forKey: Permissions.askedKey(p))
-            // Shows the system prompt the first time; later it only reports.
-            let ok = CGRequestScreenCaptureAccess()
-            done(ok ? .granted : .denied)
+            if CGPreflightScreenCaptureAccess() { done(.granted); return }
+            // macOS shows its prompt only once per app: after a prompt that was closed or refused,
+            // the request answers no without a prompt, and System Settings doesn't list VeloDive.
+            // Clearing VeloDive's own answer first (tccutil, only this app's) brings both back.
+            // And macOS shows it only once per running process too, even after that reset: a
+            // repeat ask comes from a fresh copy of VeloDive (--ask-screen-recording).
+            DispatchQueue.global(qos: .userInitiated).async {
+                if askedBefore {
+                    Permissions.resetScreenCapture()
+                    if Permissions.askScreenRecordingInFreshProcess() { done(.denied); return }
+                }
+                DispatchQueue.main.async {
+                    let ok = CGRequestScreenCaptureAccess()
+                    done(ok ? .granted : .denied)
+                }
+            }
         case .speechRecognition:
             // Needs NSSpeechRecognitionUsageDescription in the app's Info.plist.
             SFSpeechRecognizer.requestAuthorization { _ in done(self.state(.speechRecognition)) }
         }
+    }
+
+    /// `tccutil reset ScreenCapture <this app>`: forgets VeloDive's Screen Recording answer (and
+    /// any stale name macOS kept for it), so the next request shows the prompt again.
+    static func resetScreenCapture() {
+        guard let id = Bundle.main.bundleIdentifier else { return }
+        let t = Process()
+        t.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
+        t.arguments = ["reset", "ScreenCapture", id]
+        t.standardOutput = FileHandle.nullDevice
+        t.standardError = FileHandle.nullDevice
+        do { try t.run(); t.waitUntilExit() } catch { return }
+    }
+
+    /// The asker started by an earlier press, still waiting on its prompt.
+    private static var asker: Process?
+
+    /// Starts VeloDive's own executable with --ask-screen-recording (main.swift), which shows the
+    /// prompt as VeloDive. false when this isn't the app (velodive-cli): ask in this process then.
+    static func askScreenRecordingInFreshProcess() -> Bool {
+        guard Bundle.main.bundlePath.hasSuffix(".app"), let exe = Bundle.main.executablePath else { return false }
+        if let old = asker, old.isRunning { old.terminate() }   // one prompt at a time
+        let p = Process()
+        p.executableURL = URL(fileURLWithPath: exe)
+        p.arguments = ["--ask-screen-recording"]
+        p.standardOutput = FileHandle.nullDevice
+        p.standardError = FileHandle.nullDevice
+        do { try p.run() } catch { return false }
+        asker = p
+        return true
     }
 
     func openSettings(for p: Permission) {

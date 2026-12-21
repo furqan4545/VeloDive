@@ -1,9 +1,10 @@
-// Registers the talk keys and the Command panel key from Settings, and reports problems in
-// plain words (a combo taken by another app, ⌃⌥Space used for input sources, Right Option
-// without Accessibility) to the shared store.
+// Registers the talk key and the Command panel key from Settings, and reports problems in
+// plain words (a combo taken by another app, ⌃⌥Space used for input sources, modifier keys
+// without Accessibility) to the shared store. One talk key (21 Dec 2026: Right Option is gone).
 //
-//   - Talk combo (Settings hotKeyCode/Modifiers, default ⌃⌥Space): always on, needs no permission.
-//   - Right Option alone: on when talkTrigger == .rightOption (needs Accessibility for other apps).
+//   - Talk combo (Settings hotKeyCode/Modifiers, default fn + ⌃ held together): always on. A combo
+//     with a key is a Carbon hot key (no permission); modifiers alone go through
+//     ModifierChordMonitor (needs Accessibility for other apps).
 //   - ⌃⌥K: opens the Command panel.
 //   - ⌃⌥H: turns hands-free listening on and off.
 
@@ -12,11 +13,12 @@ import Carbon
 import VeloDiveShared
 
 final class TalkKeys {
-    enum Source { case rightOption, combo }
+    /// combo: a Carbon hot key with a key; modifiers: modifier keys held alone (fn + ⌃).
+    enum Source { case modifiers, combo }
 
     var onTalkDown: ((Source) -> Void)?
     var onTalkUp: ((Source) -> Void)?
-    /// Right Option turned out to be part of a normal ⌥ shortcut.
+    /// The held modifier keys turned out to be part of a normal shortcut.
     var onTalkCancel: (() -> Void)?
     var onCommandPanel: (() -> Void)?
     var onHandsFree: (() -> Void)?
@@ -24,7 +26,7 @@ final class TalkKeys {
     private let settings: Settings
     private let store: ModelStore
     private let permissions: PermissionChecking
-    private let rightOption = RightOptionMonitor()
+    private let chord = ModifierChordMonitor()
     private var talkID: UInt32?
     private var panelID: UInt32?
     private var handsFreeID: UInt32?
@@ -35,9 +37,9 @@ final class TalkKeys {
         self.settings = settings
         self.store = store
         self.permissions = permissions
-        rightOption.onDown = { [weak self] in self?.onTalkDown?(.rightOption) }
-        rightOption.onUp = { [weak self] in self?.onTalkUp?(.rightOption) }
-        rightOption.onCancel = { [weak self] in self?.onTalkCancel?() }
+        chord.onDown = { [weak self] in self?.onTalkDown?(.modifiers) }
+        chord.onUp = { [weak self] in self?.onTalkUp?(.modifiers) }
+        chord.onCancel = { [weak self] in self?.onTalkCancel?() }
     }
 
     var talkCombo: KeyCombo {
@@ -45,8 +47,6 @@ final class TalkKeys {
         guard code > 0 || mods > 0 else { return .talkDefault }
         return KeyCombo(keyCode: UInt32(code), carbonModifiers: UInt32(mods))
     }
-
-    var usesRightOption: Bool { settings.talkTrigger == .rightOption }
 
     private static let movedKey = "ui.talkComboChecked"
     private static let noteKey = "ui.talkComboNote"        // [code, modifiers, note]
@@ -56,6 +56,15 @@ final class TalkKeys {
     /// to a free one and say why (Freefall did the same for ⌃Space — study app-shell.json).
     private func moveDefaultComboIfMacOSOwnsIt() {
         let d = settings.defaults
+        // Once, for people who talked with Right Option: it's gone, so say which keys talk now
+        // (shown under Settings › General › Hold to Talk while that combo is in use).
+        if d.string(forKey: Settings.Key.talkTrigger) == "rightOption" {
+            d.removeObject(forKey: Settings.Key.talkTrigger)
+            let c = talkCombo
+            d.set([Int(c.keyCode), Int(c.carbonModifiers), "Right Option no longer talks: hold \(c.display) instead, or click the key box to pick other keys."],
+                  forKey: TalkKeys.noteKey)
+            Log.info("talk: Right Option was the talk key; now \(c.display)", "keys")
+        }
         // Keep explaining the move for as long as the moved-to combo is in use.
         if let saved = d.array(forKey: TalkKeys.noteKey), saved.count == 3,
            let code = saved[0] as? Int, let mods = saved[1] as? Int, let note = saved[2] as? String {
@@ -88,12 +97,19 @@ final class TalkKeys {
         if let id = handsFreeID { HotKeyCenter.shared.unregister(id); handsFreeID = nil }
 
         let combo = talkCombo
-        switch HotKeyCenter.shared.register(combo, down: { [weak self] in self?.onTalkDown?(.combo) },
-                                            up: { [weak self] in self?.onTalkUp?(.combo) }) {
-        case .success(let id): talkID = id
-        case .failure(let e):
-            Log.error("talk combo \(combo.display) not registered (OSStatus \(e.status))", "keys")
-            problems.append(ProblemText.hotKeyTaken(combo.display))
+        axGranted = permissions.state(.accessibility) == .granted
+        if combo.isModifierOnly {
+            chord.start(combo)
+            if !axGranted { problems.append(ProblemText.chordNeedsAccessibility(combo.display)) }
+        } else {
+            chord.stop()
+            switch HotKeyCenter.shared.register(combo, down: { [weak self] in self?.onTalkDown?(.combo) },
+                                                up: { [weak self] in self?.onTalkUp?(.combo) }) {
+            case .success(let id): talkID = id
+            case .failure(let e):
+                Log.error("talk combo \(combo.display) not registered (OSStatus \(e.status))", "keys")
+                problems.append(ProblemText.hotKeyTaken(combo.display))
+            }
         }
         if combo.isUsedForInputSources {
             problems.append(ProblemText.hotKeyTakenBySystem(combo.display))
@@ -112,23 +128,15 @@ final class TalkKeys {
             }
         }
 
-        axGranted = permissions.state(.accessibility) == .granted
-        if usesRightOption {
-            rightOption.start()
-            if !axGranted { problems.append(ProblemText.rightOptionNeedsAccessibility(combo: combo.display)) }
-        } else {
-            rightOption.stop()
-        }
-
-        store.talkKeyName = usesRightOption ? "Right ⌥" : combo.display
-        store.talkHint = usesRightOption ? "Hold Right ⌥ (or \(combo.display)) to talk" : "Hold \(combo.display) to talk"
+        store.talkKeyName = combo.display
+        store.talkHint = "Hold \(combo.display) to talk"
         store.hotKeyProblems = problems
         startAccessibilityWatch()
     }
 
     func stop() {
         axTimer?.invalidate(); axTimer = nil
-        rightOption.stop()
+        chord.stop()
         if let id = talkID { HotKeyCenter.shared.unregister(id); talkID = nil }
         if let id = panelID { HotKeyCenter.shared.unregister(id); panelID = nil }
         if let id = handsFreeID { HotKeyCenter.shared.unregister(id); handsFreeID = nil }
@@ -143,7 +151,7 @@ final class TalkKeys {
             let now = self.permissions.state(.accessibility) == .granted
             if now != self.axGranted {
                 Log.info("accessibility changed to \(now); re-registering talk keys", "keys")
-                if !self.rightOption.isHeld { self.apply() }
+                if !self.chord.isHeld { self.apply() }
             }
         }
     }

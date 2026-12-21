@@ -438,6 +438,8 @@ if [ -d "$VENDOR_LICENSES" ]; then
     ditto "$VENDOR_LICENSES" "$APP_TMP/Contents/Resources/Licenses/transcribe.cpp"
 fi
 if [ -f "$ROOT/NOTICE" ]; then cp "$ROOT/NOTICE" "$APP_TMP/Contents/Resources/NOTICE"; fi
+# The natural voice's installer and server (NaturalVoiceSetup.swift copies them to ~/models/caramel-tools).
+ditto "$ROOT/Resources/NaturalVoice" "$APP_TMP/Contents/Resources/NaturalVoice"
 # Only listen to my voice: sherpa-onnx's C API and its onnxruntime (dlopen'ed from
 # Contents/Frameworks/voice; they find each other through @loader_path) and the CAM++ speaker
 # model (Contents/Resources/Voice). From $VELODIVE_VOICE_SRC, else ~/models/velodive-voiceprint, which

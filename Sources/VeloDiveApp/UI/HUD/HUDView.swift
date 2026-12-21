@@ -1,35 +1,60 @@
-// The listening HUD's content: one row (visual · text · optional trailing button) plus a
-// button row for confirmations and fixable problems. 420 pt wide, height follows content.
+// The listening window's content (redesigned 21 Dec 2026, the user: "so big… make it a small
+// liquid glass window"): liquid glass in the brand's colours with continuous rounded corners.
+// Listening and transcribing are a small pill (320 pt: a sky tile, the words, and a
+// live sky-to-dusk waveform of the mic); steps, questions and problems a 360 pt card. One row
+// (visual · text · optional trailing view) plus a button row for confirmations and problems.
+// Drag it anywhere (HUDController remembers where); right-click for Move Back / Hide.
 // While acting, one quiet line under the step says which model is doing what ("Planning with
 // qwen4…", "Clicking with Qwen3.5-4B", "Pop-up appeared — asking qwen4 what to do";
 // ModelRoles.swift), the plan shows under it as a small checklist (PlanChecklist.swift), and
 // a last row shows the picture the AI was last given (AIView.swift).
 //
-// panels.md › HUD-style panels: "Keep HUDs small", "Use color sparingly in HUDs" — colour
-// appears only in the level bars (accent), the done tick (green) and warnings (orange),
-// and each is paired with a symbol so nothing relies on colour alone.
+// panels.md › HUD-style panels: "Keep HUDs small", "Use color sparingly in HUDs" — brand sky
+// only in the listening tile and the waveform, green for done and orange for warnings, each
+// with a symbol so nothing relies on colour alone.
 
 import AppKit
 import VeloDiveShared
 
 final class HUDView: NSView {
-    static let width: CGFloat = 420
-    private static let inset = NSEdgeInsets(top: Space.m, left: Space.l, bottom: Space.m, right: Space.l)
+    /// The pill (listening, transcribing, notices) and the card (everything else).
+    static let pillWidth: CGFloat = 320
+    static let cardWidth: CGFloat = 360
+    private static let pillInset = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 16)
+    private static let cardInset = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
+    /// The width and insets of the state on show.
+    private(set) var w: CGFloat = HUDView.pillWidth
+    private var inset = HUDView.pillInset
+    private(set) var isPill = true
+    private var widthConstraint: NSLayoutConstraint!
+    private var contentConstraints: [NSLayoutConstraint] = []
 
     var onStop: (() -> Void)?
     var onConfirm: (() -> Void)?
     var onCancel: (() -> Void)?
     var onProblemAction: ((Problem.Action) -> Void)?
     var onClick: (() -> Void)?
+    /// The window was dragged to a new place (HUDController saves it).
+    var onMoved: (() -> Void)?
+    /// A drag began: the controller stops any resize animation and keeps its hands off.
+    var onDragStart: (() -> Void)?
+    private(set) var isDragging = false
+    /// The right-click menu (built by HUDController).
+    var makeMenu: (() -> NSMenu?)?
+    /// The pointer is over the window: Stop shows only then (it stays in VoiceOver's reach).
+    private(set) var hovering = false
+    private weak var stopButton: NSView?
 
-    /// Solid background instead of the translucent material (Reduce Transparency, and
-    /// --render-ui, where NSVisualEffectView can't be captured).
+    /// Solid background instead of the glass (Reduce Transparency, and --render-ui, where the
+    /// glass can't be captured).
     var solidBackground: Bool = A11y.reduceTransparency { didSet { rebuildBackground() } }
 
     private(set) var state: HUDState?
-    let bars = LevelBarsView()
+    /// The mic's live level, read by the waveform every frame while listening.
+    private var level: Float = 0
+    let wave = WaveformView(height: 22, count: 16)
     private var background: NSView?
-    private let border = FillView(fill: nil, stroke: nil, radius: 14)
+    private let rim = HUDRim()
     private let content = UI.vstack([], spacing: Space.m, alignment: .leading)
 
     // Kept so repeated states update in place (no flicker, the spinner keeps turning).
@@ -60,68 +85,110 @@ final class HUDView: NSView {
     override init(frame: NSRect) {
         super.init(frame: frame)
         translatesAutoresizingMaskIntoConstraints = false
-        widthAnchor.constraint(equalToConstant: HUDView.width).isActive = true
+        wantsLayer = true
+        layer?.masksToBounds = true
+        layer?.cornerCurve = .continuous
+        widthConstraint = widthAnchor.constraint(equalToConstant: w)
+        widthConstraint.isActive = true
         rebuildBackground()
         addSubview(content)
-        let i = HUDView.inset
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: i.left),
-            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -i.right),
-            content.topAnchor.constraint(equalTo: topAnchor, constant: i.top),
-            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -i.bottom),
-        ])
+        applyInsets()
+        wave.level = { [weak self] in self?.level ?? 0 }
         setAccessibilityElement(true)
         setAccessibilityRole(.group)
         setAccessibilityLabel("VeloDive")
     }
     required init?(coder: NSCoder) { fatalError("not used") }
 
-    override func mouseDown(with event: NSEvent) { onClick?() }
+    private func applyInsets() {
+        NSLayoutConstraint.deactivate(contentConstraints)
+        let i = inset
+        contentConstraints = [
+            content.leadingAnchor.constraint(equalTo: leadingAnchor, constant: i.left),
+            content.trailingAnchor.constraint(equalTo: trailingAnchor, constant: -i.right),
+            content.topAnchor.constraint(equalTo: topAnchor, constant: i.top),
+            content.bottomAnchor.constraint(equalTo: bottomAnchor, constant: -i.bottom),
+        ]
+        NSLayoutConstraint.activate(contentConstraints)
+    }
+
+    /// A pill is fully round at its ends; a card has 20 pt corners.
+    override func layout() {
+        super.layout()
+        layer?.cornerRadius = isPill ? bounds.height / 2 : 20
+        rim.radius = layer?.cornerRadius ?? 20
+    }
+
+    /// Click: what the controller wants (closes a finished state). Drag: moves the window,
+    /// and the controller remembers the place.
+    override func mouseDown(with event: NSEvent) {
+        guard let win = window else { onClick?(); return }
+        let start = NSEvent.mouseLocation
+        let origin = win.frame.origin
+        var dragged = false
+        while let e = win.nextEvent(matching: [.leftMouseDragged, .leftMouseUp]) {
+            let p = NSEvent.mouseLocation
+            if e.type == .leftMouseUp { break }
+            if !dragged, hypot(p.x - start.x, p.y - start.y) < 3 { continue }
+            if !dragged { dragged = true; isDragging = true; onDragStart?() }
+            win.setFrameOrigin(NSPoint(x: origin.x + p.x - start.x, y: origin.y + p.y - start.y))
+        }
+        isDragging = false
+        if dragged { onMoved?() } else { onClick?() }
+    }
     override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func menu(for event: NSEvent) -> NSMenu? { makeMenu?() }
 
     private func rebuildBackground() {
         background?.removeFromSuperview()
         let bg: NSView
         if solidBackground {
-            bg = FillView(fill: .windowBackgroundColor, stroke: .separatorColor, radius: 14)
+            let fill = FillView(fill: Brand.solidGround, radius: 0)
+            let sheen = SheenView()
+            sheen.solid = true
+            UI.pin(sheen, in: fill)
+            bg = fill
         } else {
-            let fx = NSVisualEffectView()
-            fx.material = .hudWindow
-            fx.blendingMode = .behindWindow
-            fx.state = .active
-            fx.maskImage = HUDView.roundedMask(radius: 14)
-            bg = fx
+            bg = GlassBackdrop(cornerRadius: 0)
         }
+        bg.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bg, positioned: .below, relativeTo: subviews.first)
         UI.pin(bg, in: self)
         background = bg
-        // Hairline edge for definition on busy wallpapers; stronger with Increase Contrast.
-        border.removeFromSuperview()
-        border.stroke = A11y.increaseContrast ? NSColor.labelColor.withAlphaComponent(0.45)
-                                              : NSColor.labelColor.withAlphaComponent(0.08)
-        addSubview(border, positioned: .above, relativeTo: bg)
-        UI.pin(border, in: self)
+        // A bright rim like light on a glass edge; stronger with Increase Contrast.
+        rim.removeFromSuperview()
+        addSubview(rim, positioned: .above, relativeTo: bg)
+        UI.pin(rim, in: self)
     }
 
-    /// A stretchable rounded-rect mask for the visual effect view.
-    private static func roundedMask(radius: CGFloat) -> NSImage {
-        let edge = radius * 2 + 1
-        let img = NSImage(size: NSSize(width: edge, height: edge), flipped: false) { rect in
-            NSColor.black.setFill()
-            NSBezierPath(roundedRect: rect, xRadius: radius, yRadius: radius).fill()
-            return true
+    /// The pointer came over the window or left it: Stop fades in or out (0.15 s).
+    func setHover(_ on: Bool) {
+        hovering = on
+        guard let b = stopButton else { return }
+        if A11y.reduceMotion { b.alphaValue = on ? 1 : 0; return }
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = 0.15
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+            b.animator().alphaValue = on ? 1 : 0
         }
-        img.capInsets = NSEdgeInsets(top: radius, left: radius, bottom: radius, right: radius)
-        img.resizingMode = .stretch
-        return img
     }
+
+    /// The mic's level (0...1), from the recorder, many times a second.
+    func push(level l: Float) { level = l }
+
+    /// --render-ui: a still waveform at a speaking level.
+    func showSampleLevel() { level = 0.7 }
 
     // MARK: - State
 
     /// Forget the shown state (after prewarming) so the next show() announces and rebuilds.
-    func forgetState() { state = nil }
+    func forgetState() {
+        state = nil
+        wave.mode = .idle      // no 60 Hz timer for a window nobody sees
+    }
 
     func show(_ newState: HUDState) {
+        if case .listening = newState { wave.mode = .playing } else { wave.mode = .idle }
         if let old = state, sameShape(old, newState), updateInPlace(newState) {
             state = newState
             return
@@ -162,6 +229,15 @@ final class HUDView: NSView {
     }
 
     private func rebuild(_ s: HUDState) {
+        switch s {
+        case .listening, .transcribing: isPill = true
+        default: isPill = false
+        }
+        w = isPill ? HUDView.pillWidth : HUDView.cardWidth
+        inset = isPill ? HUDView.pillInset : HUDView.cardInset
+        widthConstraint.constant = w
+        applyInsets()
+        needsLayout = true
         content.arrangedSubviews.forEach { content.removeArrangedSubview($0); $0.removeFromSuperview() }
         primary = nil; secondary = nil; spinner = nil
         aiRow = nil; aiThumb = nil; aiCaption = nil
@@ -170,15 +246,16 @@ final class HUDView: NSView {
 
         switch s {
         case .listening(let hint):
-            bars.reset()
-            addRow(visual: bars, title: "Listening", subtitle: hint, trailing: nil)
+            level = 0
+            wave.removeFromSuperview()
+            addRow(visual: HUDTile(symbol: "mic.fill"), title: "Listening", subtitle: hint, trailing: wave)
         case .transcribing(let detail):
             addRow(visual: makeSpinner(), title: "Transcribing", subtitle: detail, trailing: nil)
         case .acting(let step, let heard):
-            let stop = ClosureButton(title: "Stop", style: .rounded) { [weak self] in self?.onStop?() }
-            stop.controlSize = .small
-            stop.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+            let stop = GlassButton("Stop", style: .secondary, small: true) { [weak self] in self?.onStop?() }
             stop.setAccessibilityLabel("Stop VeloDive")
+            stop.alphaValue = hovering ? 1 : 0
+            stopButton = stop
             addRow(visual: makeSpinner(), title: step, subtitle: heard.map { "“\($0)”" }, trailing: stop)
             stepRow = content.arrangedSubviews.last
             if let r = roleNote { addRoleRow(r) }
@@ -187,11 +264,11 @@ final class HUDView: NSView {
         case .confirming(let prompt, let left):
             let icon = UI.symbol(.warning, size: 18, weight: .medium, tint: Palette.warning, label: "Needs confirmation")
             addRow(visual: icon, title: prompt, subtitle: HUDView.confirmHint(left), trailing: nil, titleLines: 3)
-            let cancel = ClosureButton(title: "Cancel") { [weak self] in self?.onCancel?() }
+            let cancel = GlassButton("Cancel", style: .secondary, small: true) { [weak self] in self?.onCancel?() }
             // Not a default (Return) button: this confirms something risky, and people should
             // read it rather than press Return out of habit (alerts.md › Buttons; buttons.md ›
             // Role: don't give a destructive action the primary role).
-            let confirm = ClosureButton(title: "Confirm") { [weak self] in self?.onConfirm?() }
+            let confirm = GlassButton("Confirm", style: .secondary, small: true) { [weak self] in self?.onConfirm?() }
             cancel.setAccessibilityHelp("Or press Esc, or say no")
             confirm.setAccessibilityHelp("Or say yes")
             content.addFullWidth(buttonRow([cancel, confirm]))
@@ -202,15 +279,15 @@ final class HUDView: NSView {
             let icon = UI.symbol(.warning, size: 18, weight: .medium, tint: Palette.warning, label: "Problem")
             addRow(visual: icon, title: p.message, subtitle: p.fix, trailing: nil, titleLines: 3, subtitleLines: 3)
             if let title = p.actionTitle, let action = p.action {
-                let b = ClosureButton(title: title) { [weak self] in self?.onProblemAction?(action) }
+                let b = GlassButton(title, style: .secondary, small: true) { [weak self] in self?.onProblemAction?(action) }
                 content.addFullWidth(buttonRow([b]))
             }
         case .notice(let text, let detail, let glyph):
             let icon = UI.symbol(glyph, size: 16, weight: .regular, tint: .secondaryLabelColor, label: nil)
-            addRow(visual: icon, title: text, subtitle: detail, trailing: nil, quiet: true)
+            addRow(visual: icon, title: text, subtitle: detail, trailing: nil, titleLines: 2, subtitleLines: 2, quiet: true)
         case .question(let text, let hint):
             // The accent, not the warning colour: a question is not a problem.
-            let icon = UI.symbol(.question, size: 18, weight: .medium, tint: .controlAccentColor, label: "Question")
+            let icon = UI.symbol(.question, size: 18, weight: .medium, tint: Brand.skyDeep, label: "Question")
             addRow(visual: icon, title: text, subtitle: hint, trailing: nil, titleLines: 3)
         }
         setAccessibilityLabel(HUDView.spokenText(s))
@@ -222,11 +299,13 @@ final class HUDView: NSView {
                         titleLines: Int = 1, subtitleLines: Int = 1, quiet: Bool = false) {
         let visualWidth = max(visual.intrinsicContentSize.width, 22)
         let trailingWidth = trailing.map { $0.fittingSize.width + Space.m } ?? 0
-        let textWidth = HUDView.width - HUDView.inset.left - HUDView.inset.right - visualWidth - Space.m - trailingWidth
+        let textWidth = w - inset.left - inset.right - visualWidth - Space.m - trailingWidth
 
         let t = HUDView.text(title, .headline, width: textWidth, lines: titleLines)
+        t.font = .systemFont(ofSize: 13, weight: .semibold)
         if quiet { t.font = .systemFont(ofSize: 13, weight: .medium); t.textColor = .secondaryLabelColor }
         let s = HUDView.text(subtitle ?? "", .secondary, width: textWidth, lines: subtitleLines)
+        s.font = .systemFont(ofSize: 11.5)
         s.isHidden = subtitle == nil || subtitle?.isEmpty == true
 
         let text = UI.vstack([t, s], spacing: 2, alignment: .leading)
@@ -323,7 +402,7 @@ final class HUDView: NSView {
 
     /// [indent to the text column] [one truncating 11 pt line], right under the step.
     private func addRoleRow(_ n: ModelRoleNote) {
-        let width = HUDView.width - HUDView.inset.left - HUDView.inset.right - HUDView.textIndent
+        let width = w - inset.left - inset.right - HUDView.textIndent
         let l = HUDView.text("", .secondary, width: width, lines: 1)
         HUDView.styleRole(l, n)
         let indent = NSView()
@@ -353,7 +432,7 @@ final class HUDView: NSView {
 
     /// The checklist goes right under the step line, above the AI's picture.
     private func addPlanRow(_ p: PlanProgress) {
-        let v = PlanChecklistView(width: HUDView.width - HUDView.inset.left - HUDView.inset.right)
+        let v = PlanChecklistView(width: w - inset.left - inset.right)
         v.show(p)
         if let row = aiRow, let i = content.arrangedSubviews.firstIndex(of: row) {
             content.insertArrangedSubview(v, at: i)
@@ -393,7 +472,7 @@ final class HUDView: NSView {
     private func addAIRow(_ p: AIViewPicture) {
         let thumb = AIViewThumbnail()
         thumb.show(p)
-        let captionWidth = HUDView.width - HUDView.inset.left - HUDView.inset.right - HUDView.textIndent
+        let captionWidth = w - inset.left - inset.right - HUDView.textIndent
             - AIViewThumbnail.size.width - Space.m
         let caption = HUDView.text(p.caption, .secondary, width: captionWidth, lines: 2)
         // VoiceOver reads the picture, whose label is the same sentence.
@@ -440,5 +519,55 @@ final class HUDView: NSView {
         case .notice(let t, let d, _): return [t, d].compactMap { $0 }.joined(separator: ". ")
         case .question(let q, let hint): return "VeloDive asks: \(q) \(hint)"
         }
+    }
+}
+
+/// The listening tile: a sky circle with a navy glyph (ink on sky is 6.8:1).
+final class HUDTile: NSView {
+    private let symbol: String
+    init(symbol: String) {
+        self.symbol = symbol
+        super.init(frame: NSRect(x: 0, y: 0, width: 28, height: 28))
+        translatesAutoresizingMaskIntoConstraints = false
+        widthAnchor.constraint(equalToConstant: 28).isActive = true
+        heightAnchor.constraint(equalToConstant: 28).isActive = true
+        setAccessibilityElement(false)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override var intrinsicContentSize: NSSize { NSSize(width: 28, height: 28) }
+
+    override func draw(_ dirtyRect: NSRect) {
+        let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5))
+        NSGradient(colors: [Brand.sky, Brand.skyDeep])?.draw(in: circle, angle: -90)
+        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+        guard let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config),
+              let tinted = img.copy() as? NSImage else { return }
+        tinted.lockFocus()
+        Brand.ink.set()
+        NSRect(origin: .zero, size: tinted.size).fill(using: .sourceAtop)
+        tinted.unlockFocus()
+        let sz = tinted.size
+        tinted.draw(in: NSRect(x: bounds.midX - sz.width / 2, y: bounds.midY - sz.height / 2, width: sz.width, height: sz.height))
+    }
+}
+
+/// The window's edge: a bright one-pixel rim, like light on glass (stronger with Increase
+/// Contrast so the window stands out on any wallpaper).
+final class HUDRim: NSView {
+    var radius: CGFloat = 20 { didSet { needsDisplay = true } }
+    override init(frame: NSRect) {
+        super.init(frame: frame)
+        translatesAutoresizingMaskIntoConstraints = false
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+    override func hitTest(_ point: NSPoint) -> NSView? { nil }
+    override func draw(_ dirtyRect: NSRect) {
+        let dark = Brand.isDark(effectiveAppearance)
+        let path = NSBezierPath(roundedRect: bounds.insetBy(dx: 0.5, dy: 0.5), xRadius: radius - 0.5, yRadius: radius - 0.5)
+        path.lineWidth = 1
+        let color: NSColor = Brand.increaseContrast ? NSColor.labelColor.withAlphaComponent(0.5)
+            : (dark ? NSColor(white: 1, alpha: 0.16) : NSColor(white: 1, alpha: 0.7))
+        color.setStroke()
+        path.stroke()
     }
 }

@@ -8,6 +8,8 @@
 //   com.velodive.mac.model     userInfo: action "use"/"cancel", model (name, id or Ollama tag), id,
 //                           role "planner"/"clicker" (optional; default: the job it is good for)
 //                           → what Settings › Brain's buttons do: Use This Model, Download & Use, Cancel
+//   com.velodive.mac.onboarding userInfo: action "show" / "next" / "back" / "close" /
+//                           "choose:<local|chatGPT|apiKey>" / "page:<name>[:<choice>]" → drives the setup window
 //
 // Results: one JSON line per request appended to ~/Library/Logs/VeloDive/cli-results.jsonl
 // (id, ok, text, summary, events with ms timings); status in ~/Library/Logs/VeloDive/status.json.
@@ -21,6 +23,7 @@ final class CLIChannel {
     static let status = Notification.Name("com.velodive.mac.status")
     static let handsFree = Notification.Name("com.velodive.mac.handsfree")
     static let model = Notification.Name("com.velodive.mac.model")
+    static let onboarding = Notification.Name("com.velodive.mac.onboarding")
     private static let timeoutSeconds: TimeInterval = 180
 
     private weak var controller: VeloDiveAppController?
@@ -46,6 +49,32 @@ final class CLIChannel {
         })
         observers.append(dnc.addObserver(forName: CLIChannel.model, object: nil, queue: .main) { [weak self] n in
             self?.handleModel(n.userInfo ?? [:])
+        })
+        observers.append(dnc.addObserver(forName: CLIChannel.onboarding, object: nil, queue: .main) { [weak self] n in
+            guard let c = self?.controller, let action = n.userInfo?["action"] as? String else { return }
+            if action == "show" {
+                c.showOnboarding()
+            } else if action.hasPrefix("cursor:") {
+                // cursor:x,y[,kind] moves the AI cursor there (global points; tests and screenshots)
+                let parts = action.dropFirst(7).split(separator: ",").map(String.init)
+                if parts.count >= 2, let x = Double(parts[0]), let y = Double(parts[1]) {
+                    NotificationCenter.default.post(name: AICursorController.targetNotification, object: nil,
+                                                    userInfo: ["x": x, "y": y, "kind": parts.count > 2 ? parts[2] : "click", "background": true])
+                }
+            } else if action.hasPrefix("hud:") {
+                // hud:listening | hud:acting | hud:hide shows the listening window (screenshots)
+                switch action.dropFirst(4) {
+                case "listening": c.showHUD(.listening(hint: "Let go of \(c.store.talkKeyName) to send"))
+                case "acting": c.showHUD(.acting(step: "Opening Safari", heard: "open safari and go to youtube.com"))
+                default: c.hud.hide()
+                }
+            } else if action.hasPrefix("settings") {
+                // settings[:<page>] opens Settings on that page (tests and screenshots)
+                let page = action.split(separator: ":").dropFirst().first.flatMap { SettingsPane(rawValue: String($0)) }
+                c.showSettings(pane: page)
+            } else {
+                c.onboarding?.testAction(action)
+            }
         })
         Log.info("CLI test channel is ON (--allow-cli)", "cli")
         writeStatus()

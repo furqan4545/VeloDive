@@ -21,8 +21,8 @@ extension AgentRun {
     /// Never lower than turnFloor: a re-plan that shortens the plan doesn't cut the turns the run
     /// already has (at most 40 in all).
     var maxTurnsNow: Int {
-        guard let p = plan else { return max(config.maxTurns, min(40, turnFloor)) }
-        return min(40, max(min(30, max(config.maxTurns, config.maxTurns * max(1, p.steps.count))), turnFloor))
+        guard let p = plan else { return max(config.maxTurns, min(60, turnFloor)) }
+        return min(60, max(min(30, max(config.maxTurns, config.maxTurns * max(1, p.steps.count))), turnFloor))
     }
 
     // MARK: - The first plan

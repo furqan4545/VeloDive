@@ -12,15 +12,14 @@ import VeloDiveShared
 extension VeloDiveAppController {
     /// Seconds before an un-released talk key stops on its own.
     private static let maxRecordSeconds: TimeInterval = 60
-    /// Right Option: wait this long before showing the HUD or cancelling a run, so a normal
-    /// ⌥ shortcut (⌥-click, ⌥E) never flashes anything. Recording starts at once regardless.
-    private static let rightOptionSettle: TimeInterval = 0.15
+    /// Modifier keys held alone (fn + ⌃): wait this long before showing the HUD or cancelling a
+    /// run, so a normal shortcut (⌃fn←, ⌃-click) never flashes anything. Recording starts at once.
+    private static let modifiersSettle: TimeInterval = 0.15
 
     /// The key the user is holding right now, for hints ("Let go of ⌃⌥Space to send").
     private var pressedTalkKeyName: String {
         switch talkSource {
-        case .combo?: return talkKeys?.talkCombo.display ?? store.talkKeyName
-        case .rightOption?: return "Right ⌥"
+        case .combo?, .modifiers?: return talkKeys?.talkCombo.display ?? store.talkKeyName
         case nil: return store.talkKeyName
         }
     }
@@ -29,7 +28,25 @@ extension VeloDiveAppController {
 
     func talkDown(_ source: TalkKeys.Source) {
         guard !recording else { return }
-        stopSpeaking()          // talking over VeloDive cuts it off
+        // Keys held alone may still turn out to be a shortcut (⌃fn←): nothing visible or audible
+        // happens until they settle. With the mic allowed, recording starts at once (so no
+        // word is lost) and the rest waits in beginListeningUI; without it, everything waits.
+        if source == .modifiers, deps.permissions.state(.microphone) != .granted {
+            deferredTalkDown?.cancel()
+            let work = DispatchWorkItem { [weak self] in
+                self?.deferredTalkDown = nil
+                self?.talkDownNow(source, settled: true)
+            }
+            deferredTalkDown = work
+            DispatchQueue.main.asyncAfter(deadline: .now() + VeloDiveAppController.modifiersSettle, execute: work)
+            return
+        }
+        talkDownNow(source, settled: source != .modifiers)
+    }
+
+    private func talkDownNow(_ source: TalkKeys.Source, settled: Bool) {
+        guard !recording else { return }
+        if settled { stopSpeaking() }          // talking over VeloDive cuts it off
 
         // A question is on screen and the mic can't answer it: keep the question (it still
         // takes Confirm/Cancel and Esc) rather than covering it with a mic problem.
@@ -70,14 +87,23 @@ extension VeloDiveAppController {
         talkSource = source
         bargedIn = false
         pauseHandsFreeForTalk()   // the key owns the mic while held
-        Log.info("mic on in \(String(format: "%.1f", nowMillis() - t0)) ms (\(source == .combo ? "combo" : "right option"))", "talk")
+        Log.info("mic on in \(String(format: "%.1f", nowMillis() - t0)) ms (\(source == .combo ? "combo" : "modifier keys"))", "talk")
 
         answeringConfirmation = phase == .confirming && pendingConfirmation != nil
         if answeringConfirmation { pauseConfirmationCountdown() }
         let isRunning = phase == .acting || deps.agent.isRunning
         bargeInPending = !answeringConfirmation && isRunning
+        loudWindows = 0
 
-        deps.recorder.onLevel = { [weak self] level in self?.hud.pushLevel(level) }
+        deps.recorder.onLevel = { [weak self] level in
+            guard let self = self else { return }
+            self.hud.pushLevel(level)
+            // Keys held alone: cut in on the running request only once the person speaks
+            // (150 ms above -34 dBFS), never for a shortcut held over it.
+            guard self.talkSource == .modifiers, self.bargeInPending, self.hudDelayTimer == nil else { return }
+            self.loudWindows = level >= 0.4 ? self.loudWindows + 1 : 0
+            if self.loudWindows >= 3 { self.bargeIn() }
+        }
         maxRecordTimer?.invalidate()
         maxRecordTimer = Timer.scheduledTimer(withTimeInterval: VeloDiveAppController.maxRecordSeconds, repeats: false) { [weak self] _ in
             Log.info("talk key held for \(Int(VeloDiveAppController.maxRecordSeconds)) s; stopping", "talk")
@@ -85,9 +111,9 @@ extension VeloDiveAppController {
         }
         warmPlannerIfNeeded()
 
-        if source == .rightOption {
+        if source == .modifiers {
             hudDelayTimer?.invalidate()
-            hudDelayTimer = Timer.scheduledTimer(withTimeInterval: VeloDiveAppController.rightOptionSettle, repeats: false) { [weak self] _ in
+            hudDelayTimer = Timer.scheduledTimer(withTimeInterval: VeloDiveAppController.modifiersSettle, repeats: false) { [weak self] _ in
                 self?.beginListeningUI()
             }
         } else {
@@ -96,35 +122,42 @@ extension VeloDiveAppController {
     }
 
     /// The visible half of key down: cancel a running request (barge-in) and show "Listening".
+    /// Keys held alone cut in only once speech is heard (onLevel), so a shortcut held over a
+    /// running request leaves it alone.
     private func beginListeningUI() {
         hudDelayTimer = nil
         guard recording else { return }
-        if bargeInPending {
-            // Talking over a running request stops it, and anything still being transcribed
-            // (a spoken answer to its question is moot now).
-            bargeInPending = false
-            bargedIn = true
-            Log.info("barge-in: stopping the running request; what you say next may continue, correct or replace it", "talk")
-            talkGeneration += 1
-            heldTranscription = nil
-            heldText = nil
-            pendingSamples = nil
-            cancelRun(forNewWords: true)
-        }
+        if talkSource == .modifiers { stopSpeaking() }   // now it's surely talk
+        if bargeInPending, talkSource != .modifiers { bargeIn() }
         phase = .listening
         let hint = answeringConfirmation ? "Say “yes” or “no”, then let go" : "Let go of \(pressedTalkKeyName) to send"
         showHUD(.listening(hint: hint))
     }
 
+    /// Talking over a running request stops it, and anything still being transcribed (a
+    /// spoken answer to its question is moot now).
+    private func bargeIn() {
+        guard bargeInPending else { return }
+        bargeInPending = false
+        bargedIn = true
+        Log.info("barge-in: stopping the running request; what you say next may continue, correct or replace it", "talk")
+        talkGeneration += 1
+        heldTranscription = nil
+        heldText = nil
+        pendingSamples = nil
+        cancelRun(forNewWords: true)
+    }
+
     // MARK: - Key up
 
     func talkUp(_ source: TalkKeys.Source) {
+        deferredTalkDown?.cancel(); deferredTalkDown = nil
         guard recording else { return }
-        let quickTap = hudDelayTimer != nil   // Right Option released before it settled
+        let quickTap = hudDelayTimer != nil   // modifier keys let go before they settled
         hudDelayTimer?.invalidate(); hudDelayTimer = nil
         maxRecordTimer?.invalidate(); maxRecordTimer = nil
         if quickTap {
-            // A tap of Right Option alone is almost always an accident: nothing visible
+            // A quick tap of the modifier keys is almost always an accident: nothing visible
             // happened yet, so drop it without a word (and leave any running request alone).
             talkCancelled()
             return
@@ -144,6 +177,9 @@ extension VeloDiveAppController {
             endPressWithoutSpeech(notice: ("Didn’t catch that", detail))
             return
         }
+        // Keys held alone over a running request: real words came, so they cut in now (if the
+        // level check hadn't already).
+        if bargeInPending, source == .modifiers { bargeIn() }
         learnVoiceFromTalk(samples)      // Only listen to my voice learns from presses (VoiceOnly.swift)
         let answering = answeringConfirmation
         answeringConfirmation = false
@@ -163,16 +199,17 @@ extension VeloDiveAppController {
         transcribe(samples, generation: talkGeneration, answering: answering)
     }
 
-    /// Right Option turned out to be part of a ⌥ shortcut: drop the audio quietly.
+    /// The held modifier keys turned out to be part of a shortcut: drop the audio quietly.
     func talkCancelled() {
-        guard recording, talkSource == .rightOption else { return }
+        deferredTalkDown?.cancel(); deferredTalkDown = nil
+        guard recording, talkSource == .modifiers else { return }
         hudDelayTimer?.invalidate(); hudDelayTimer = nil
         maxRecordTimer?.invalidate(); maxRecordTimer = nil
         _ = deps.recorder.stop()
         recording = false
         deps.recorder.onLevel = nil
         resumeHandsFreeAfterTalk()
-        Log.debug("right option was a shortcut; recording dropped", "talk")
+        Log.debug("the held keys were a shortcut; recording dropped", "talk")
         endPressWithoutSpeech(notice: nil)
     }
 
@@ -198,6 +235,13 @@ extension VeloDiveAppController {
         if transcriptionStillRunning {
             phase = .transcribing
             showHUD(.transcribing(detail: pendingSamples != nil ? "Loading the voice model…" : nil))
+            return
+        }
+        if !stoppedARun, deps.agent.isRunning, pendingConfirmation == nil {
+            // Keys held alone over a running request that brought no words never cut in:
+            // the request is still going, so its steps show again.
+            phase = .acting
+            showHUD(.acting(step: currentStep ?? "Working on it", heard: currentHeard))
             return
         }
         if stoppedARun {
@@ -456,16 +500,25 @@ extension VeloDiveAppController {
     }
 
     /// Foreground mode: real mouse/keyboard input from the user takes over and stops the run.
+    /// The person used the mouse or keyboard for real. It never stops a run (21 Dec 2026, the user:
+    /// "it's stopping the work"): in foreground mode the next real click or key waits until they
+    /// pause (YieldingExecutor); in the background their input doesn't meet VeloDive's at all.
     func handleUserInput() {
-        guard currentRunMode == .foreground, phase == .acting, pendingConfirmation == nil, !recording else { return }
-        let now = nowMillis()
-        // Ignore the key release / click that started the run, and clicks on the HUD itself.
-        guard now - runStartedAt > 500, now > ignoreUserInputUntil else { return }
-        Log.info("user input during a foreground run: stopping", "talk")
-        stopEverything(reason: "Stopped — you took over the mouse or keyboard")
+        UserActivity.touched()
+    }
+
+    /// A foreground step is waiting for the person to pause the mouse and keyboard.
+    public func waitingForUser(_ waiting: Bool) {
+        guard phase == .acting else { return }
+        if waiting {
+            showHUD(.acting(step: "Waiting for you to pause the mouse…", heard: currentHeard))
+        } else if let step = currentStep {
+            showHUD(.acting(step: step, heard: currentHeard))
+        }
     }
 
     func stopEverything(reason: String) {
+        aiCursor?.runEnded()
         stopSpeaking()
         talkGeneration += 1
         heldTranscription = nil
@@ -502,6 +555,8 @@ extension VeloDiveAppController {
         runID += 1
         if pendingConfirmation != nil { answerConfirmation(false, by: "stop", silent: true) }
         if forNewWords { deps.agent.cancelForNewWords() } else { deps.agent.cancel() }
+        ackWaiting = nil
+        deps.speaker?.holdPreparing(false)
         currentStep = nil
         hud.passesClicksThrough = false
         aiViewFeed?.reset()
@@ -522,7 +577,13 @@ extension VeloDiveAppController {
         guard settings.showHUD || essential else {
             // Status display off: the next press or step means the question was answered or
             // set aside, so it doesn't linger over the answer's run.
-            if case .question? = hud.view.state, hud.isVisible { hud.hide() }
+            if hud.isVisible, let st = hud.view.state {
+                switch st {
+                case .question: hud.hide()
+                case .confirming where pendingConfirmation == nil: hud.hide()   // answered: don't leave it up
+                default: break
+                }
+            }
             return
         }
         wireHUDActionsOnce()
@@ -562,5 +623,19 @@ extension VeloDiveAppController {
             guard let self = self, let s = self.hud.view.state, s.isFinal else { return }
             self.hud.hide()
         }
+        // Right-click › Hide This Window: off until turned on again in Settings › General
+        // (questions and problems still show).
+        hud.onHideWindow = { [weak self] in
+            guard let self = self else { return }
+            self.settings.showHUD = false
+            if let s = self.hud.view.state {
+                switch s {
+                case .confirming where self.pendingConfirmation != nil: break
+                case .problem, .question: break
+                default: self.hud.hide()
+                }
+            }
+        }
+        hud.onOpenSettings = { [weak self] in self?.showSettings(pane: .general) }
     }
 }

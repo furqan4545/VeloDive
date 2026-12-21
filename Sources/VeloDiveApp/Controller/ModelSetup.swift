@@ -396,16 +396,31 @@ extension VeloDiveAppController: AppModel {
 
     /// The same, for `role` (Planner or Clicker).
     func downloadAndUse(_ choice: ModelChoice, for role: ModelRole) {
-        guard store.pull?.active != true else { return }
+        startPull(choice, role: role, switchWhenDone: true)
+    }
+
+    /// Downloads `choice` and only adds it to the list: the model in use stays in use until the
+    /// person clicks Use (the setup window's Download while a model already works).
+    func downloadOnly(_ choice: ModelChoice) {
+        guard !store.pullBusy, store.installed(choice) == nil else { return }
+        startPull(choice, role: .planner, switchWhenDone: false)
+    }
+
+    private func startPull(_ choice: ModelChoice, role: ModelRole, switchWhenDone: Bool) {
+        guard !store.pullBusy else { return }
         if let have = store.installed(choice) {   // already here: just switch
             useModel(have, for: role)
             return
         }
+        pendingEverything = false
         pullToken += 1
         let token = pullToken
         let tag = choice.ollamaTag
         pendingSwitch = nil
         store.switchNote = nil
+        // The models at work now: if they change while it downloads (the person picks another,
+        // or Muse Glimmer finishes loading), the download doesn't take over when it's done.
+        let startPlanner = store.planner?.id, startVision = store.vision?.id
         store.pull = ModelStore.Pull(tag: tag, name: choice.name, status: "Starting…",
                                      fraction: 0, finished: false, error: nil)
         Log.info("pull started: \(tag)", "brain")
@@ -419,6 +434,20 @@ extension VeloDiveAppController: AppModel {
             switch result {
             case .success:
                 Log.info("pull finished: \(tag)", "brain")
+                if !switchWhenDone {
+                    self.pendingEverything = false
+                    self.store.pull = nil
+                    self.store.switchNote = "Downloaded \(choice.name). Click Use to switch to it."
+                    self.startLLMSetup()
+                    return
+                }
+                guard self.store.planner?.id == startPlanner, self.store.vision?.id == startVision else {
+                    self.pendingEverything = false
+                    self.store.pull = nil
+                    self.store.switchNote = "Downloaded \(choice.name). It's in the list if you want to use it."
+                    self.startLLMSetup()
+                    return
+                }
                 self.store.pull?.finished = true
                 self.store.pull?.fraction = 1
                 self.store.pull?.status = "Downloaded"
@@ -441,11 +470,17 @@ extension VeloDiveAppController: AppModel {
         pendingSwitch = nil
         guard let m = report.models.first(where: { $0.server == .ollama && ModelNames.sameTag($0.name, p.tag) }) else {
             store.pull?.finished = false
-            store.pull?.error = "It downloaded, but Ollama doesn't list it yet. Click Look Again in a moment."
+            store.pull?.error = ModelSetupText.notListed
+            // Look Again (the next scan) can still finish the switch.
+            pendingSwitch = (tag: p.tag, name: p.name, scan: llmScanGeneration + 1, role: p.role)
             return
         }
         // e.g. the saved id was spelled differently
         if store.model(for: p.role)?.id != m.id { useModel(m, for: p.role) }
+        if pendingEverything {
+            pendingEverything = false
+            useForEverything(m)
+        }
         store.pull = nil
         let note = "Now \(p.role == .planner ? "planning" : "clicking") with \(p.name)"
         store.switchNote = note
@@ -458,11 +493,43 @@ extension VeloDiveAppController: AppModel {
                 hideAfter: 4)
     }
 
+    /// The setup window's Use: this model plans, and clicks too when it can see the screen (one
+    /// model for every step, as VeloDive runs Muse Glimmer).
+    func useForEverything(_ model: LLMModelInfo) {
+        defer { Log.info("model: \(model.name) now does every step it can", "brain") }
+        if model.isCloud {
+            pinCloudModel(model)
+            useLLMs(planner: model, vision: model.vision ? model : store.vision)
+            return
+        }
+        settings.defaults.set(BrainMode.local.rawValue, forKey: BrainModeKeys.mode)
+        if model.vision { useLLMs(planner: model, vision: model); return }
+        // It can't see: it plans, and a model on this Mac that sees clicks (never an online one,
+        // never a saved "none").
+        settings.plannerModelID = model.id
+        if settings.visionModelID == noModelID || store.vision?.isCloud == true { settings.visionModelID = nil }
+        let clicker = store.vision?.isCloud == false ? store.vision
+            : store.llmReport.flatMap { ModelRoles.defaultClicker($0, catalog: store.modelCatalog) }
+        setLLMs(planner: model, vision: clicker)
+    }
+
+    /// Downloads any Ollama model by name ("qwen3.5:9b", or a Hugging Face GGUF as
+    /// "hf.co/user/repo:Q4_K_M"), then uses it for every step it can do.
+    func downloadAndUseForEverything(_ choice: ModelChoice) {
+        guard !store.pullBusy else { return }
+        if let have = store.installed(choice) { useForEverything(have); return }
+        downloadAndUse(choice, for: .planner)
+        if store.pull?.active == true, store.pull.map({ ModelNames.sameTag($0.tag, choice.ollamaTag) }) == true {
+            pendingEverything = true
+        }
+    }
+
     func cancelPull() {
         pullToken += 1
         pullHandle?.cancel()
         pullHandle = nil
         pendingSwitch = nil
+        pendingEverything = false
         store.pull = nil
     }
 
@@ -601,7 +668,9 @@ extension VeloDiveAppController: AppModel {
 
     func requestPermission(_ p: Permission) {
         let state = deps.permissions.state(p)
-        if state == .denied {
+        // Screen Recording always asks again: the request brings macOS's prompt back (and puts
+        // VeloDive in System Settings' list). The others, once refused, are switched on in Settings.
+        if state == .denied, p != .screenRecording {
             deps.permissions.openSettings(for: p)
             return
         }
@@ -612,9 +681,9 @@ extension VeloDiveAppController: AppModel {
             if p == .accessibility { self.talkKeys?.apply() }
             self.store.notify()
         }
-        // Accessibility and Screen Recording are granted in System Settings, not a dialog
-        // that answers here: open the pane too so the switch is one click away.
-        if p == .accessibility || p == .screenRecording { deps.permissions.openSettings(for: p) }
+        // Only macOS's own prompt shows: its Open System Settings button goes to the pane with
+        // VeloDive already in the list. Opening the pane at the same time showed it before
+        // VeloDive was listed.
     }
 
     func openPermissionSettings(_ p: Permission) {
@@ -633,4 +702,9 @@ extension VeloDiveAppController: AppModel {
         settings.onboardingDone = true
         onboarding?.close()
     }
+}
+
+/// Words shared by the setup window and Settings.
+enum ModelSetupText {
+    static let notListed = "It downloaded, but Ollama doesn't list it yet. Click Look Again in a moment."
 }

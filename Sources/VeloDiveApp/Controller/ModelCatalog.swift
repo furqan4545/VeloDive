@@ -107,7 +107,10 @@ enum ModelNames {
     }
 
     static func normalized(_ tag: String) -> String {
-        let t = tag.trimmingCharacters(in: .whitespaces).lowercased()
+        var t = tag.trimmingCharacters(in: .whitespaces).lowercased()
+        for prefix in ["registry.ollama.ai/", "ollama.com/", "library/"] where t.hasPrefix(prefix) {
+            t.removeFirst(prefix.count)
+        }
         let last = t.split(separator: "/").last.map(String.init) ?? t
         return last.contains(":") ? t : t + ":latest"
     }

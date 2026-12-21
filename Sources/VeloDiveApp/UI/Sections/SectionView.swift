@@ -79,8 +79,12 @@ class SectionView: NSView {
         guard force || sig != lastSignature else { return }
         lastSignature = sig
         stack.arrangedSubviews.forEach { stack.removeArrangedSubview($0); $0.removeFromSuperview() }
-        for v in build() { stack.addFullWidth(v) }   // wrap lone buttons in an hstack
+        for v in decorate(build()) { stack.addFullWidth(v) }   // wrap lone buttons in an hstack
     }
+
+    /// Subclasses: a last look at the built views (the setup pages add their main button when
+    /// they sit in Settings).
+    func decorate(_ views: [NSView]) -> [NSView] { views }
 
     /// Subclasses: everything that would change what's shown.
     func signature() -> String { "" }

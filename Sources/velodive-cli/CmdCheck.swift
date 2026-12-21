@@ -1,0 +1,115 @@
+// Test helpers for the drawing commands and the 5-second watch (21 Dec 2026). Neither posts an
+// event or moves the pointer.
+//   velodive-cli parse "<line>" ["<line>" …]   each planner line as VeloDive reads it (or why not)
+//   velodive-cli watch [seconds] --out <file.jpg>   keeps pictures of the front app two a second
+//                                                    and writes them as the model's grid picture
+//   velodive-cli strokes --over <picture> --out <file.jpg> "<line>" …   draws the strokes those lines
+//                                                    would make onto the picture (nothing is posted)
+//   velodive-cli shot <app> --out <file.jpg>        a picture of that app's window, as the model
+//                                                    sees it (even behind other windows)
+//   velodive-cli ack "<words>" ["<words>" …]       whether VeloDive says "On it" at once, "Let me
+//                                                    check", or waits for the brain (Acknowledgement)
+
+import Foundation
+import AppKit
+import VeloDiveShared
+import VeloDiveBrain
+import VeloDiveControl
+import ImageIO
+
+enum CheckCommand {
+    static func parse(_ raw: [String]) {
+        guard !raw.isEmpty else { CLI.usageError("parse needs one or more lines, e.g. velodive-cli parse \"draw circle 500 500 100\"") }
+        for line in raw {
+            if let a = BrainModule.parseLine(line) {
+                print("\(line)\n  -> \(Fmt.command(a))   [\(a.humanDescription)]")
+            } else {
+                print("\(line)\n  -> not a command")
+            }
+        }
+        exit(0)
+    }
+
+    static func ack(_ raw: [String]) {
+        guard !raw.isEmpty else { CLI.usageError("ack needs words, e.g. velodive-cli ack \"open Safari\"") }
+        for words in raw {
+            switch Acknowledgement.kind(words) {
+            case .act?: print("\(words)\n  -> at once: an instruction (“On it.”)")
+            case .check?: print("\(words)\n  -> at once: a question (“Let me check.”)")
+            case nil: print("\(words)\n  -> waits: the brain decides (“On it.” once understood, or its question)")
+            }
+        }
+        exit(0)
+    }
+
+    static func strokes(_ raw: [String]) {
+        let args = Args(raw, flags: [], values: ["--over", "--out"])
+        guard let over = args.value("--over"), let out = args.value("--out"),
+              let src = CGImageSourceCreateWithURL(URL(fileURLWithPath: over) as CFURL, nil),
+              let img = CGImageSourceCreateImageAtIndex(src, 0, nil) else { CLI.usageError("strokes needs --over <picture> --out <file.jpg>") }
+        let w = img.width, h = img.height
+        guard let ctx = CGContext(data: nil, width: w, height: h, bitsPerComponent: 8, bytesPerRow: 0,
+                                  space: CGColorSpaceCreateDeviceRGB(), bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else { exit(1) }
+        ctx.draw(img, in: CGRect(x: 0, y: 0, width: w, height: h))
+        ctx.setLineWidth(4); ctx.setLineCap(.round); ctx.setLineJoin(.round)
+        ctx.setStrokeColor(CGColor(red: 0.85, green: 0.1, blue: 0.1, alpha: 1))
+        var drawn = 0
+        for line in args.positional {
+            guard let a = BrainModule.parseLine(line),
+                  let path = ControlModule.strokePath(a, frame: CGRect(x: 0, y: 0, width: w, height: h)) else {
+                print("skipped: \(line)"); continue
+            }
+            ctx.beginPath()
+            ctx.move(to: CGPoint(x: path[0].x, y: CGFloat(h) - path[0].y))   // picture y runs down
+            for p in path.dropFirst() { ctx.addLine(to: CGPoint(x: p.x, y: CGFloat(h) - p.y)) }
+            ctx.strokePath()
+            drawn += 1
+            print("\(Fmt.command(a)): \(path.count) points")
+        }
+        guard let outImg = ctx.makeImage(),
+              let dest = CGImageDestinationCreateWithURL(URL(fileURLWithPath: out) as CFURL, "public.jpeg" as CFString, 1, nil) else { exit(1) }
+        CGImageDestinationAddImage(dest, outImg, nil)
+        CGImageDestinationFinalize(dest)
+        print("\(drawn) strokes -> \(out)")
+        exit(0)
+    }
+
+    static func shot(_ raw: [String]) {
+        let args = Args(raw, flags: [], values: ["--out", "--edge"])
+        guard let out = args.value("--out") else { CLI.usageError("shot needs --out <file.jpg>") }
+        let name = args.text.lowercased()
+        guard let app = NSWorkspace.shared.runningApplications.first(where: { ($0.localizedName ?? "").lowercased() == name }) else {
+            CLI.fail("\(args.text) is not running")
+        }
+        let reader = ControlModule.makeScreenReader()
+        reader.windowScreenshot(pid: app.processIdentifier, maxLongEdge: Int(args.value("--edge") ?? "") ?? 1280) { shot in
+            guard let s = shot else { CLI.fail("no picture (Screen Recording may be off for this terminal)") }
+            do { try s.jpeg.write(to: URL(fileURLWithPath: out)) } catch { CLI.fail("could not write \(out): \(error)") }
+            print("picture \(s.pixelWidth)x\(s.pixelHeight) of \(app.localizedName ?? "?") at \(Int(s.globalFrame.minX)),\(Int(s.globalFrame.minY)) "
+                  + "\(Int(s.globalFrame.width))x\(Int(s.globalFrame.height)) pt -> \(out)")
+            exit(0)
+        }
+    }
+
+    static func watch(_ raw: [String]) {
+        let args = Args(raw, flags: [], values: ["--out"])
+        let seconds = Double(args.text).map { max(1, min(8, $0)) } ?? 5
+        guard let out = args.value("--out") else { CLI.usageError("watch needs --out <file.jpg>") }
+        _ = ControlModule.makeScreenReader()        // registers the recorder
+        guard let watcher = ScreenWatch.shared else { CLI.fail("no recorder") }
+        let since = nowMillis()
+        let pid = NSWorkspace.shared.frontmostApplication?.processIdentifier
+        watcher.watch(pid: pid, seconds: seconds)
+        DispatchQueue.main.asyncAfter(deadline: .now() + seconds + 0.4) {
+            let m = watcher.motion(since: since)
+            guard let g = watcher.grid(since: since) else {
+                print("no grid: \(m.frames) pictures kept (Screen Recording may be off for this terminal)")
+                exit(1)
+            }
+            do { try g.jpeg.write(to: URL(fileURLWithPath: out)) } catch { CLI.fail("could not write \(out): \(error)") }
+            print("grid: \(g.frames) pictures over \(String(format: "%.1f", g.seconds)) s, \(g.changes) changed, "
+                  + "\(g.jpeg.count / 1024) KB -> \(out)")
+            exit(0)
+        }
+    }
+}

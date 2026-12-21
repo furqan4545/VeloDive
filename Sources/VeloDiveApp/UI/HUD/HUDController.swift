@@ -1,10 +1,12 @@
-// The HUD window: a non-activating floating panel, top-centre just below the menu bar on
-// the screen with the pointer. It never takes focus from the app you're working in.
+// The listening window: a non-activating floating panel that never takes focus from the app
+// you're working in. By default it sits at the bottom right of the screen with the pointer,
+// above the Dock (21 Dec 2026, the user: "it's so big and in the centre of the notch… by default
+// on the right side"). Drag it anywhere: it remembers the corner it's nearest and how far from
+// it, and grows away from that corner. Right-click: Move Back to the Right, Hide This Window.
 //
-// Motion: it appears instantly — it answers a key press made many times a day, and
-// animating keyboard-initiated feedback only makes it feel late (Emil Kowalski: "Never
-// animate keyboard-initiated actions"). It fades out over 0.15 s. Size changes between
-// states are instant. Reduce Motion: no fades either.
+// Motion: it arrives quickly — a 0.22 s spring from 92 % with a fade (it answers a key press, so
+// it must not feel late), changes size with a 0.22 s ease-out, and leaves in 0.15 s, shrinking a
+// little. Reduce Motion: fades only.
 
 import AppKit
 import VeloDiveShared
@@ -25,6 +27,18 @@ final class HUDController {
 
     var isVisible: Bool { panel.isVisible && panel.alphaValue > 0 }
 
+    /// Where the person put the window: [corner, x, y], the corner it's nearest ("br", "tr",
+    /// "bl", "tl") and that corner's place as fractions of the screen's visible area.
+    static let positionKey = "ui.hudPosition"
+    /// Hide This Window and Open Settings (wired by the app controller).
+    var onHideWindow: (() -> Void)?
+    var onOpenSettings: (() -> Void)?
+    private var placing = false
+    /// On screen (from appear until hide starts): a show while it's arriving doesn't restart it.
+    private var shown = false
+    /// The display it appeared on: it stays there while visible (no jumping between displays).
+    private var screen: NSScreen?
+
     /// True while VeloDive itself may post a real (HID) click: the HUD sits top-centre over the
     /// user's apps (a browser's tab strip or address bar), so it must let that click through
     /// to the app below instead of swallowing it. Screenshots and the executor's "is another
@@ -33,7 +47,7 @@ final class HUDController {
     var passesClicksThrough = false { didSet { applyMouseHandling() } }
 
     init() {
-        panel = HUDPanel(contentRect: NSRect(x: 0, y: 0, width: HUDView.width, height: 56),
+        panel = HUDPanel(contentRect: NSRect(x: 0, y: 0, width: HUDView.pillWidth, height: 48),
                          styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
         panel.isFloatingPanel = true
         panel.level = .statusBar
@@ -43,20 +57,30 @@ final class HUDController {
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
-        panel.isMovable = false
+        panel.isMovable = true      // dragged by HUDView itself
         panel.isReleasedWhenClosed = false
         panel.title = "VeloDive"
         panel.setAccessibilityTitle("VeloDive")
 
         let host = HoverView { [weak self] inside in self?.hoverChanged(inside) }
         host.translatesAutoresizingMaskIntoConstraints = false
+        host.wantsLayer = true
         panel.contentView = host
         UI.pin(view, in: host)
+        view.onMoved = { [weak self] in self?.savePosition() }
+        view.onDragStart = { [weak self] in
+            // Stop a resize in flight so it doesn't fight the drag.
+            guard let self = self else { return }
+            NSAnimationContext.runAnimationGroup { ctx in
+                ctx.duration = 0
+                self.panel.animator().setFrame(self.panel.frame, display: false)
+            }
+        }
+        view.makeMenu = { [weak self] in self?.makeMenu() }
 
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: A11y.displayOptionsChanged, object: nil, queue: .main) { [weak self] _ in
             self?.view.solidBackground = A11y.reduceTransparency
-            self?.view.bars.reduceMotion = A11y.reduceMotion
         }
     }
 
@@ -67,12 +91,13 @@ final class HUDController {
     /// Shows `state`. `hideAfter` (seconds) schedules a fade-out; hovering pauses it.
     func show(_ state: HUDState, hideAfter: TimeInterval? = nil, announce: Bool = true) {
         let wasShowing = view.state
+        let appearing = !shown
+        if appearing { screen = HUDController.pointerScreen() }
         view.show(state)
         applyMouseHandling()
-        layoutAndPlace()
+        layoutAndPlace(animated: !appearing)
         fadeGeneration += 1            // cancels a fade-out in progress
-        panel.alphaValue = 1
-        if !panel.isVisible { panel.orderFrontRegardless() }
+        if appearing { appear() }
         scheduleHide(hideAfter)
         if announce, wasShowing.map({ HUDView.spokenText($0) }) != HUDView.spokenText(state) {
             let high: Bool
@@ -109,36 +134,49 @@ final class HUDController {
 
     /// The AI's latest picture (nil clears it); shown under the step while acting.
     func setAIView(_ picture: AIViewPicture?) {
-        if view.setAIView(picture), panel.isVisible { layoutAndPlace() }
+        if view.setAIView(picture), panel.isVisible { layoutAndPlace(animated: true) }
     }
 
     /// Which model is at work (nil clears it); one line under the step while acting. An
     /// interruption ("Pop-up appeared — asking qwen4 what to do") is also read out.
     func setRole(_ note: ModelRoleNote?) {
         let was = view.roleNote
-        if view.setRole(note), panel.isVisible { layoutAndPlace() }
+        if view.setRole(note), panel.isVisible { layoutAndPlace(animated: true) }
         if let n = note, n.isInterruption, n != was, panel.isVisible { A11y.announce(n.line, high: false) }
     }
 
     /// The thinking model's plan (nil clears it); a checklist under the step while acting.
     func setPlan(_ plan: PlanProgress?) {
-        if view.setPlan(plan), panel.isVisible { layoutAndPlace() }
+        if view.setPlan(plan), panel.isVisible { layoutAndPlace(animated: true) }
     }
 
     func pushLevel(_ level: Float) {
         guard case .listening? = view.state else { return }
-        view.bars.push(level)
+        view.push(level: level)
     }
 
     func hide(animated: Bool = true) {
         hideTimer?.invalidate(); hideTimer = nil
         pendingHideDelay = nil
         guard panel.isVisible else { return }
+        shown = false
         fadeGeneration += 1
         let gen = fadeGeneration
         if !animated || A11y.reduceMotion {
             panel.orderOut(nil)
+            gone()
             return
+        }
+        // A little smaller as it goes, faster than it came.
+        if let l = panel.contentView?.layer {
+            let shrink = CABasicAnimation(keyPath: "transform")
+            shrink.fromValue = CATransform3DIdentity
+            shrink.toValue = HUDController.scale(0.96, in: l.bounds)
+            shrink.duration = 0.15
+            shrink.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+            shrink.fillMode = .forwards
+            shrink.isRemovedOnCompletion = false
+            l.add(shrink, forKey: "leave")
         }
         NSAnimationContext.runAnimationGroup({ ctx in
             ctx.duration = 0.15
@@ -147,7 +185,9 @@ final class HUDController {
         }, completionHandler: { [weak self] in
             guard let self = self, self.fadeGeneration == gen else { return }
             self.panel.orderOut(nil)
+            self.panel.contentView?.layer?.removeAnimation(forKey: "leave")
             self.panel.alphaValue = 1
+            self.gone()
         })
     }
 
@@ -162,6 +202,7 @@ final class HUDController {
     /// (accessibility.md › "Minimize use of time-boxed interface elements").
     private func hoverChanged(_ inside: Bool) {
         hovering = inside
+        view.setHover(inside)
         if inside {
             hideTimer?.invalidate(); hideTimer = nil
         } else if let d = pendingHideDelay {
@@ -169,20 +210,143 @@ final class HUDController {
         }
     }
 
-    private func layoutAndPlace() {
+    /// Ordered out: no waveform timer, and no hover left over (AppKit sends no mouseExited for
+    /// a window that goes away under the pointer, and a stale hover would block auto-hide).
+    private func gone() {
+        view.wave.mode = .idle
+        hovering = false
+        view.setHover(false)
+    }
+
+    /// Arrives: a quick spring from 92 % with a fade; Reduce Motion: the fade alone. A show
+    /// during a fade-out just fades back in from where it is.
+    private func appear() {
+        shown = true
+        let returning = panel.isVisible
+        panel.contentView?.layer?.removeAnimation(forKey: "leave")
+        if !returning { panel.alphaValue = 0; panel.orderFrontRegardless() }
+        hovering = NSMouseInRect(NSEvent.mouseLocation, panel.frame, false)
+        view.setHover(hovering)
+        NSAnimationContext.runAnimationGroup { ctx in
+            ctx.duration = A11y.reduceMotion ? 0.12 : 0.16
+            ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+            panel.animator().alphaValue = 1
+        }
+        guard !A11y.reduceMotion, !returning, let l = panel.contentView?.layer else { return }
+        let grow = CASpringAnimation(keyPath: "transform")
+        grow.fromValue = HUDController.scale(0.92, in: l.bounds)
+        grow.toValue = CATransform3DIdentity
+        grow.mass = 1
+        grow.stiffness = 420      // ~0.3 s response
+        grow.damping = 34         // a touch under critical: settles without a visible bounce
+        grow.duration = grow.settlingDuration
+        l.add(grow, forKey: "arrive")
+    }
+
+    /// A scale about the centre of `bounds` (an NSView layer's anchor is its corner).
+    private static func scale(_ k: CGFloat, in bounds: CGRect) -> CATransform3D {
+        let cx = bounds.midX, cy = bounds.midY
+        var t = CATransform3DMakeTranslation(cx, cy, 0)
+        t = CATransform3DScale(t, k, k, 1)
+        return CATransform3DTranslate(t, -cx, -cy, 0)
+    }
+
+    private func layoutAndPlace(animated: Bool) {
         guard let host = panel.contentView else { return }
         host.layoutSubtreeIfNeeded()
-        let size = NSSize(width: HUDView.width, height: ceil(view.fittingSize.height))
-        let screen = HUDController.pointerScreen()
-        let vf = screen.visibleFrame
-        let origin = NSPoint(x: round(vf.midX - size.width / 2), y: round(vf.maxY - size.height - Space.s))
-        panel.setFrame(NSRect(origin: origin, size: size), display: true)
+        let size = NSSize(width: view.w, height: ceil(view.fittingSize.height))
+        // Being dragged: only the size changes; the person decides where it goes.
+        if view.isDragging {
+            panel.setFrame(NSRect(origin: panel.frame.origin, size: size), display: true)
+            panel.invalidateShadow()
+            return
+        }
+        let frame = HUDController.frame(for: size, saved: Settings.shared.defaults.array(forKey: HUDController.positionKey),
+                                        on: screen ?? HUDController.pointerScreen())
+        placing = true
+        if animated && !A11y.reduceMotion && panel.frame.size != size {
+            NSAnimationContext.runAnimationGroup({ ctx in
+                ctx.duration = 0.22
+                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+                panel.animator().setFrame(frame, display: true)
+            }, completionHandler: { [weak self] in self?.panel.invalidateShadow() })
+        } else {
+            panel.setFrame(frame, display: true)
+            panel.invalidateShadow()
+        }
+        placing = false
     }
+
+    /// Where a window of `size` goes: the saved corner and place on the screen with the
+    /// pointer, else the bottom right above the Dock; always inside the visible area.
+    static func frame(for size: NSSize, saved: [Any]?, on screen: NSScreen) -> NSRect {
+        let vf = screen.visibleFrame
+        let margin: CGFloat = 16
+        var corner = "br"
+        var anchor = NSPoint(x: vf.maxX - margin, y: vf.minY + margin)
+        if let s = saved, s.count == 3, let c = s[0] as? String, let fx = s[1] as? Double, let fy = s[2] as? Double {
+            corner = c
+            anchor = NSPoint(x: vf.minX + CGFloat(fx) * vf.width, y: vf.minY + CGFloat(fy) * vf.height)
+        }
+        var o = anchor
+        if corner.hasSuffix("r") { o.x -= size.width }
+        if corner.hasPrefix("t") { o.y -= size.height }
+        o.x = min(max(o.x, vf.minX + 4), vf.maxX - size.width - 4)
+        o.y = min(max(o.y, vf.minY + 4), vf.maxY - size.height - 4)
+        return NSRect(origin: NSPoint(x: round(o.x), y: round(o.y)), size: size)
+    }
+
+    /// After a drag: remember the corner the window is nearest, and where that corner is.
+    private func savePosition() {
+        let f = panel.frame
+        let s = panel.screen ?? HUDController.pointerScreen()
+        screen = s     // dropped on this display: it stays here
+        let vf = s.visibleFrame
+        let right = f.midX > vf.midX, top = f.midY > vf.midY
+        let corner = (top ? "t" : "b") + (right ? "r" : "l")
+        let x = right ? f.maxX : f.minX
+        let y = top ? f.maxY : f.minY
+        let fx = Double((x - vf.minX) / max(1, vf.width)), fy = Double((y - vf.minY) / max(1, vf.height))
+        Settings.shared.defaults.set([corner, min(1, max(0, fx)), min(1, max(0, fy))], forKey: HUDController.positionKey)
+        Log.info("listening window moved (\(corner))", "hud")
+    }
+
+    /// Back to the bottom right.
+    func resetPosition() {
+        Settings.shared.defaults.removeObject(forKey: HUDController.positionKey)
+        if panel.isVisible { layoutAndPlace(animated: true) }
+    }
+
+    private func makeMenu() -> NSMenu {
+        let m = NSMenu()
+        let back = NSMenuItem(title: "Move Back to the Right", action: #selector(MenuTarget.run(_:)), keyEquivalent: "")
+        back.isEnabled = Settings.shared.defaults.array(forKey: HUDController.positionKey) != nil
+        let hideItem = NSMenuItem(title: "Hide This Window", action: #selector(MenuTarget.run(_:)), keyEquivalent: "")
+        let settingsItem = NSMenuItem(title: "Listening Window Settings…", action: #selector(MenuTarget.run(_:)), keyEquivalent: "")
+        menuTarget.actions = [
+            ObjectIdentifier(back): { [weak self] in self?.resetPosition() },
+            ObjectIdentifier(hideItem): { [weak self] in self?.onHideWindow?() },
+            ObjectIdentifier(settingsItem): { [weak self] in self?.onOpenSettings?() },
+        ]
+        for item in [back, hideItem] { item.target = menuTarget; m.addItem(item) }
+        m.addItem(.separator())
+        settingsItem.target = menuTarget
+        m.addItem(settingsItem)
+        return m
+    }
+    private let menuTarget = MenuTarget()
 
     static func pointerScreen() -> NSScreen {
         let p = NSEvent.mouseLocation
         return NSScreen.screens.first { NSMouseInRect(p, $0.frame, false) } ?? NSScreen.main ?? NSScreen.screens[0]
     }
+}
+
+/// Runs a menu item's closure.
+private final class MenuTarget: NSObject {
+    var actions: [ObjectIdentifier: () -> Void] = [:]
+    @objc func run(_ sender: NSMenuItem) { actions[ObjectIdentifier(sender)]?() }
+    override func responds(to aSelector: Selector!) -> Bool { super.responds(to: aSelector) }
 }
 
 /// Reports the pointer entering and leaving (for the hover pause).

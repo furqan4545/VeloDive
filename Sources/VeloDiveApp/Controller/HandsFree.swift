@@ -279,6 +279,7 @@ extension VeloDiveAppController {
     }
 
     private func handsFreeSpeechStarted() {
+        handsFreeSpeechAt = nowMillis()
         guard store.handsFreeListening, !recording else { return }
         let armed = nowMillis() < handsFreeWakeArmedUntil
         // With a wake word, talk around the Mac shows nothing until the word is heard.
@@ -306,6 +307,7 @@ extension VeloDiveAppController {
         } else {
             handsFreeAmbientLevel += (level - handsFreeAmbientLevel) * 0.005
         }
+        if level > max(0.2, handsFreeAmbientLevel + 0.24) { handsFreeVoiceAt = nowMillis() }
         guard handsFreeShowsListening else { return }
         if level > max(0.2, handsFreeAmbientLevel + 0.24) { handsFreeLastLoud = nowMillis() }   // 0.2 ≈ -42 dBFS
         hud.pushLevel(level)
@@ -344,6 +346,7 @@ extension VeloDiveAppController {
     // MARK: - Phrases → text
 
     private func handsFreeUtterance(_ samples: [Float]) {
+        handsFreeUtteranceAt = nowMillis()
         guard store.handsFreeListening, !recording else { return }
         handsFreeQuietTimer?.invalidate(); handsFreeQuietTimer = nil
         guard SpeechGate.check(samples) == .speech else {
@@ -638,9 +641,11 @@ enum HandsFreeText {
     static func strippingWakeWord(_ wake: String, from text: String) -> String? {
         let target = SpeechGate.normalize(wake).replacingOccurrences(of: " ", with: "")
         guard !target.isEmpty else { return text }
-        // Letters speech-to-text may get wrong: one for names of 5-7 letters, two from 8
-        // ("VeloDive" as "Vellodyve").
-        let tol = target.count >= 8 ? 2 : (target.count >= 5 ? 1 : 0)
+        // Letters speech-to-text may get wrong: one for names of 4-7 letters, two from 8
+        // ("VeloDive" as "Vellodyve"). And spelling doesn't matter, sound does (21 Dec 2026, the
+        // user: "vello, velo or veilo should trigger the word"): words that sound alike match.
+        let tol = target.count >= 8 ? 2 : (target.count >= 4 ? 1 : 0)
+        let targetSound = soundKey(target)
         let tokens = text.split(whereSeparator: { $0 == " " || $0 == "\n" || $0 == "\t" }).map(String.init)
         guard !tokens.isEmpty else { return nil }
         for skip in [0, 1] {
@@ -651,7 +656,13 @@ enum HandsFreeText {
                 joined += SpeechGate.normalize(tokens[k]).replacingOccurrences(of: " ", with: "")
                 let close = tol > 0 && joined.count >= target.count - tol
                     && editDistance(joined, target) <= tol
-                if joined == target || close {
+                // Sounds the same ("Vello", "Bello", "Veilo" for "velo"), or starts with it
+                // ("VeloDive" for "velo").
+                // (Sound alone would also take "fill" or "pull": it must be spelled close too.)
+                let sounds = target.count >= 3 && soundKey(joined) == targetSound
+                    && editDistance(joined, target) <= tol + 1
+                let starts = k == skip && target.count >= 4 && joined.hasPrefix(target)
+                if joined == target || close || sounds || starts {
                     let rest = tokens[(k + 1)...].joined(separator: " ")
                     let trim = CharacterSet(charactersIn: ",.;:!?-–—").union(.whitespacesAndNewlines)
                     return rest.trimmingCharacters(in: trim)
@@ -660,6 +671,34 @@ enum HandsFreeText {
             }
         }
         return nil
+    }
+
+    /// How a word sounds, roughly: its first letter's sound group, then each new consonant
+    /// group (b f p v · c g j k q s x z · d t · l · m n · r); vowels, h, w and y don't count, and
+    /// a repeated group counts once. "velo", "vello", "bello", "veilo", "fellow" -> "14";
+    /// "hello" -> "h4" (so a greeting isn't the wake word).
+    static func soundKey(_ word: String) -> String {
+        let s = word.lowercased().filter { $0.isLetter }
+        guard let f = s.first else { return "" }
+        func group(_ c: Character) -> Character? {
+            switch c {
+            case "b", "f", "p", "v": return "1"
+            case "c", "g", "j", "k", "q", "s", "x", "z": return "2"
+            case "d", "t": return "3"
+            case "l": return "4"
+            case "m", "n": return "5"
+            case "r": return "6"
+            default: return nil
+            }
+        }
+        var out = String(group(f) ?? f)
+        var last = group(f)
+        for c in s.dropFirst() {
+            let g = group(c)
+            if let g = g, g != last { out.append(g) }
+            last = g
+        }
+        return out
     }
 
     /// Levenshtein distance for short words.

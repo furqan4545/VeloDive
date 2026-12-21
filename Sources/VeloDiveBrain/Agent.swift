@@ -82,6 +82,7 @@ final class Agent: AgentRunning {
             DispatchQueue.main.async { self.run(text: text, mode: mode, dryRun: dryRun, onEvent: onEvent) }
             return
         }
+        DialectContext.lastMove = nil      // a GUI-Owl mouse_move never starts a drag in a later request
         // The running request is cut off, not thrown away: these words may finish or correct it
         // (its onFinish keeps it in `cutOff`, CutOff.swift).
         current?.stop("Stopped when the person said more.", forNewWords: true)

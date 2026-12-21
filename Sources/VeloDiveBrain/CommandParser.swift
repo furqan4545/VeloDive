@@ -79,6 +79,14 @@ enum CommandParser {
             return parseWait(trimTrailingPunct(rest))
         case "waitfor", "waituntil", "wait-for", "wait_for":
             return parseWaitFor(trimTrailingPunct(rest))
+        case "drag":
+            return parseDrag(trimTrailingPunct(rest))
+        case "draw", "sketch", "trace":
+            return parseDraw(trimTrailingPunct(rest))
+        case "mousedown", "mousemove", "mouseup", "mouse":
+            return parseMouse(verb: verb, rest: trimTrailingPunct(rest))
+        case "watch", "observe":
+            return parseWatch(trimTrailingPunct(rest))
         case "look":
             let r = trimTrailingPunct(rest).lowercased()
             guard r.isEmpty || r == "at the screen" || r == "at screen" else { return .reject("look takes nothing after it") }
@@ -102,6 +110,7 @@ enum CommandParser {
         "right-click", "doubleclick", "double-click", "double", "right", "type", "write", "key", "keys",
         "hotkey", "shortcut", "keypress", "scroll", "wait", "waitfor", "waituntil", "sleep", "look", "say", "tell", "answer", "reply",
         "done", "finish", "finished", "complete", "next",
+        "drag", "draw", "sketch", "trace", "mousedown", "mousemove", "mouseup", "mouse", "watch", "observe",
     ]
 
     /// A line of plain words, not a command: "Looking at the screenshot, I can see …",
@@ -291,6 +300,135 @@ enum CommandParser {
         guard let d = dir else { return .reject("scroll needs up, down, left or right") }
         let a = max(1, min(maxScroll, amount ?? 5))
         return .command(.action(.scroll(d, a, element)))
+    }
+
+    // MARK: Drawing (21 Dec 2026)
+
+    static let maxPathPoints = 200
+
+    /// Every number in the text ("120 340, 200 360", "(120,340) (200,360)", "x=1 y=2"), or nil when
+    /// a word that is not a number is left over (filler words like "from", "to", "then" are fine).
+    static func numbers(_ text: String, allowWords: Set<String> = []) -> [Double]? {
+        var t = text.lowercased()
+        for c in ["x=", "y=", "x:", "y:", "r=", "r:", "(", ")", "[", "]", ",", "->", "→", ";"] { t = t.replacingOccurrences(of: c, with: " ") }
+        let filler: Set<String> = ["from", "to", "then", "and", "through", "via", "at", "center", "centre", "radius", "r",
+                                   "points", "point", "on", "the", "a", "of", "with"]
+        var out: [Double] = []
+        for w in t.split(separator: " ").map(String.init) where !w.isEmpty {
+            if let d = Double(w) { out.append(d); continue }
+            if filler.contains(w) || allowWords.contains(w) { continue }
+            return nil
+        }
+        return out
+    }
+
+    /// Grid points from pairs of numbers, each inside 0...1000.
+    private static func gridPoints(_ nums: [Double], verb: String) -> ([PointSpec]?, String?) {
+        guard nums.count % 2 == 0 else { return (nil, "\(verb) needs x y pairs (an even count of numbers)") }
+        var pts: [PointSpec] = []
+        var i = 0
+        while i + 1 < nums.count {
+            let x = nums[i], y = nums[i + 1]
+            guard x.isFinite, y.isFinite, (0...1000).contains(x), (0...1000).contains(y) else {
+                return (nil, "point \(fmt(x)) \(fmt(y)) is outside the 0-1000 grid")
+            }
+            pts.append(.grid(x, y))
+            i += 2
+        }
+        return (pts, nil)
+    }
+
+    /// "drag 100 200 300 400" (press at the first point, move through the rest, let go at the
+    /// last): two or more points; "drag from 100 200 to 300 400"; "rightdrag" is not a thing.
+    private static func parseDrag(_ rest: String) -> ParsedLine {
+        guard let nums = numbers(rest) else {
+            return .reject("drag takes only points: drag x1 y1 x2 y2 (more points for a path)")
+        }
+        guard nums.count >= 4 else { return .reject("drag needs at least two points: drag x1 y1 x2 y2") }
+        guard nums.count / 2 <= maxPathPoints else { return .reject("drag takes at most \(maxPathPoints) points") }
+        let (pts, why) = gridPoints(nums, verb: "drag")
+        guard let p = pts else { return .reject(why ?? "bad points") }
+        return .command(.action(.drag(p, .left)))
+    }
+
+    /// "draw circle 500 400 120", "draw ellipse 500 400 200 100", "draw line 100 100 400 400"
+    /// (more points: straight lines through them), "draw rect 100 100 400 300", "draw curve x1 y1
+    /// x2 y2 x3 y3 …" (a smooth line through them). Bare numbers: a curve.
+    private static func parseDraw(_ rest: String) -> ParsedLine {
+        let words = rest.split(separator: " ", maxSplits: 1).map(String.init)
+        guard let first = words.first?.lowercased() else {
+            return .reject("draw needs a shape: draw circle x y r, draw line x1 y1 x2 y2, draw curve x1 y1 x2 y2 x3 y3")
+        }
+        let shapeWords: [String: String] = ["circle": "circle", "ellipse": "ellipse", "oval": "ellipse", "line": "line",
+                                            "lines": "line", "polyline": "line", "rect": "rect", "rectangle": "rect",
+                                            "box": "rect", "square": "rect", "curve": "curve", "path": "curve", "stroke": "curve"]
+        let shape: String
+        let numText: String
+        if let s = shapeWords[first.trimmingCharacters(in: CharacterSet(charactersIn: ":"))] {
+            shape = s; numText = words.count > 1 ? words[1] : ""
+        } else if Double(first.trimmingCharacters(in: CharacterSet(charactersIn: "(,"))) != nil {
+            shape = "curve"; numText = rest
+        } else {
+            return .reject("draw knows circle, ellipse, line, rect and curve (got “\(String(first.prefix(20)))”)")
+        }
+        guard let nums = numbers(numText) else { return .reject("draw \(shape) takes only numbers after the shape") }
+        func inGrid(_ v: [Double]) -> Bool { v.allSatisfy { $0.isFinite && (0...1000).contains($0) } }
+        switch shape {
+        case "circle":
+            guard nums.count == 3 else { return .reject("draw circle needs cx cy r (three numbers)") }
+            guard inGrid(Array(nums[0...1])), nums[2] > 0, nums[2] <= 500 else { return .reject("draw circle: the centre is outside the grid or the radius is not 1-500") }
+            return .command(.action(.draw(.circle(nums[0], nums[1], nums[2]))))
+        case "ellipse":
+            guard nums.count == 4 else { return .reject("draw ellipse needs cx cy rx ry (four numbers)") }
+            guard inGrid(Array(nums[0...1])), nums[2] > 0, nums[3] > 0, nums[2] <= 500, nums[3] <= 500 else {
+                return .reject("draw ellipse: the centre is outside the grid or a radius is not 1-500")
+            }
+            return .command(.action(.draw(.ellipse(nums[0], nums[1], nums[2], nums[3]))))
+        case "rect":
+            guard nums.count == 4 else { return .reject("draw rect needs x1 y1 x2 y2 (two opposite corners)") }
+            guard inGrid(nums) else { return .reject("draw rect: a corner is outside the 0-1000 grid") }
+            return .command(.action(.draw(.rect(nums[0], nums[1], nums[2], nums[3]))))
+        case "line":
+            guard nums.count >= 4, nums.count % 2 == 0 else { return .reject("draw line needs x1 y1 x2 y2 (more pairs: straight lines through them)") }
+            guard inGrid(nums) else { return .reject("draw line: a point is outside the 0-1000 grid") }
+            guard nums.count / 2 <= maxPathPoints else { return .reject("draw line takes at most \(maxPathPoints) points") }
+            if nums.count == 4 { return .command(.action(.draw(.line(nums[0], nums[1], nums[2], nums[3])))) }
+            return .command(.action(.draw(.polyline(nums))))
+        default:
+            guard nums.count >= 4, nums.count % 2 == 0 else { return .reject("draw curve needs x y pairs: draw curve x1 y1 x2 y2 x3 y3") }
+            guard inGrid(nums) else { return .reject("draw curve: a point is outside the 0-1000 grid") }
+            guard nums.count / 2 <= maxPathPoints else { return .reject("draw curve takes at most \(maxPathPoints) points") }
+            return .command(.action(.draw(.curve(nums))))
+        }
+    }
+
+    /// "mousedown 100 200", "mousemove 150 220", "mouseup 200 240", "mouse down 100 200".
+    private static func parseMouse(verb: String, rest: String) -> ParsedLine {
+        var phaseWord = String(verb.dropFirst(5))      // "down" / "move" / "up" / "" for "mouse"
+        var r = rest
+        if phaseWord.isEmpty {
+            let parts = rest.split(separator: " ", maxSplits: 1).map(String.init)
+            phaseWord = parts.first?.lowercased() ?? ""
+            r = parts.count > 1 ? parts[1] : ""
+        }
+        guard let phase = MousePhase(rawValue: phaseWord) else { return .reject("write mousedown x y, mousemove x y or mouseup x y") }
+        guard let nums = numbers(r), nums.count == 2 else { return .reject("mouse\(phase.rawValue) needs one point: mouse\(phase.rawValue) x y") }
+        let (pts, why) = gridPoints(nums, verb: "mouse\(phase.rawValue)")
+        guard let p = pts?.first else { return .reject(why ?? "bad point") }
+        return .command(.action(.mouse(phase, p)))
+    }
+
+    /// "watch", "watch 5", "watch 5 seconds": pictures two a second, shown next turn (1-8 s, default 5).
+    private static func parseWatch(_ rest: String) -> ParsedLine {
+        var r = rest.lowercased()
+        for w in ["the screen", "screen", "for"] { r = r.replacingOccurrences(of: w, with: " ") }
+        for suf in ["seconds", "second", "secs", "sec", "s"] where r.trimmingCharacters(in: .whitespaces).hasSuffix(suf) {
+            r = String(r.trimmingCharacters(in: .whitespaces).dropLast(suf.count)); break
+        }
+        r = r.trimmingCharacters(in: .whitespaces)
+        if r.isEmpty { return .command(.action(.watch(5))) }
+        guard let v = Double(r), v.isFinite, v > 0 else { return .reject("watch takes a number of seconds (1-8), like watch 5") }
+        return .command(.action(.watch(max(1, min(8, v)))))
     }
 
     /// "waitfor Skip 30", "waitfor the Skip button up to 30 seconds" → label + seconds (default 30, max 90).

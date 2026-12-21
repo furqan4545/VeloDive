@@ -59,13 +59,13 @@ enum ProblemText {
     static func noVoiceModel() -> Problem {
         Problem("VeloDive has no voice model yet.",
                 fix: "Choose or download one in Settings › Voice. You can type commands with ⌃⌥K meanwhile.",
-                actionTitle: "Open Voice Settings", action: .openSettings(.voice))
+                actionTitle: "Open Listening Settings", action: .openSettings(.listening))
     }
 
     static func voiceModelFailed(_ message: String) -> Problem {
         Problem("The voice model didn't load: \(settingsNamesForThisMac(message))",
                 fix: "Choose another model in Settings › Voice.",
-                actionTitle: "Open Voice Settings", action: .openSettings(.voice))
+                actionTitle: "Open Listening Settings", action: .openSettings(.listening))
     }
 
     static func transcribeFailed(_ error: Error) -> Problem {
@@ -105,7 +105,8 @@ enum ProblemText {
 
     /// `combo` is the talk shortcut that works without Accessibility (it may have been moved
     /// off ⌃⌥Space), so the fix names the key that really works.
-    static func rightOptionNeedsAccessibility(combo: String = "⌃⌥Space") -> String {
-        "Right Option needs Accessibility to work in other apps. Turn on VeloDive in \(privacyPath(.accessibility)), or use \(combo)."
+    static func chordNeedsAccessibility(_ combo: String) -> String {
+        "\(combo) needs Accessibility to work in other apps. Turn on VeloDive in \(privacyPath(.accessibility))."
     }
+
 }

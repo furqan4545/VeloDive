@@ -75,6 +75,13 @@ public final class VeloDiveAppController: NSObject {
     var pullToken = 0
     /// A finished download waiting for the scan that lists it (then VeloDive switches and says so).
     var pendingSwitch: (tag: String, name: String, scan: Int, role: ModelRole)?
+    /// That download was asked for every step (the setup window): when it can see, it clicks too.
+    var pendingEverything = false
+    /// Installing the natural voice (NaturalVoiceSetup.swift).
+    var voiceInstallProcess: Process?
+    var voiceInstallTimer: Timer?
+    var voiceInstallCancelled = false
+    var voiceInstallLog: [String] = []
     var llmScanGeneration = 0
     var switchNoteTimer: Timer?
     var ollamaPollTimer: Timer?
@@ -117,6 +124,18 @@ public final class VeloDiveAppController: NSObject {
     var runStartedAt: Double = 0
     var ignoreUserInputUntil: Double = 0
     var hudDelayTimer: Timer?
+    /// Keys held alone with the mic not allowed: the reaction waits until they've settled.
+    var deferredTalkDown: DispatchWorkItem?
+    /// Keys held alone over a running request: 50 ms mic windows in a row loud enough to be
+    /// speech; the request is cut off only once they add up (a ⌃fn← shortcut never does).
+    var loudWindows = 0
+    /// The mic's level while Teach VeloDive My Voice records (the read-along follows it).
+    var teachLevel: Float = 0
+    /// What the listening model heard so far while teaching (the read-along lines it up with
+    /// the sentences), and the timer that transcribes the recording as it grows.
+    var teachHeard = ""
+    var teachTimer: Timer?
+    var teachTranscribing = false
     var maxRecordTimer: Timer?
     var bargeInPending = false
     /// The current press already cancelled a running request (barge-in).
@@ -125,6 +144,17 @@ public final class VeloDiveAppController: NSObject {
     var currentOrigin: RequestOrigin = .voice
     /// velodive-cli send --speak: the next CLI request is spoken too.
     var cliSpeaks = false
+    /// "On it" (Controller/Acknowledge.swift): the kind still to say once the brain understood,
+    /// the last line said (never twice in a row), whether one is playing, and a reply waiting for it.
+    var ackWaiting: Acknowledgement?
+    var lastAcknowledgement: String?
+    var acknowledging = false
+    var replyAfterAcknowledgement: String?
+    /// Hands-free: when speech last started, when the last phrase ended, and the last loud moment
+    /// (the person may still be talking: "On it" would pause the mic over their words).
+    var handsFreeSpeechAt: Double = 0
+    var handsFreeUtteranceAt: Double = 0
+    var handsFreeVoiceAt: Double = 0
     /// The online-model connect in progress (Sign in with ChatGPT, or a key check).
     var cloudConnect: Cancellable?
 
@@ -328,6 +358,11 @@ public final class VeloDiveAppController: NSObject {
                 DispatchQueue.main.async { self.applyHandsFree() }
             case Settings.Key.talkBack:
                 self.talkBackSettingChanged()
+            case Settings.Key.talkBackVoice, Settings.Key.talkBackAcknowledge:
+                // Only the "On it" lines (useReplyVoice writes the voice before turning talk-back
+                // on: the full change would stop the voice sample it is about to play).
+                self.store.replyVoice = self.talkBackOn ? self.settings.talkBackVoice : nil
+                self.prepareAcknowledgements()
             default:
                 break
             }
@@ -357,6 +392,7 @@ public final class VeloDiveAppController: NSObject {
         deps.inputGuard.stop()
         if recording { _ = deps.recorder.stop(); recording = false }
         stopHandsFreeForQuit()
+        if voiceInstallProcess != nil { cancelNaturalVoiceInstall() }
         deps.speaker?.shutdown()
         aiCursor?.stop()
         aiViewFeed?.stop()

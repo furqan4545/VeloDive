@@ -321,8 +321,8 @@ enum Understand {
         }
         // A Means that only restates the Remember ("Remember that the person's favorite artist is
         // Drake") is not a task: live, it made VeloDive write the fact into a new note in Notes.
-        // "Means: Remember that the person's sister is called Aisha" with no Remember line: a fact
-        // to keep, not a task (chain tests: "her name is Aisha" -> "and remember that").
+        // "Means: Remember that the person's sister is called Maya" with no Remember line: a fact
+        // to keep, not a task (chain tests: "her name is Maya" -> "and remember that").
         if p.remember == nil, let m = p.meant {
             let l = m.lowercased()
             for lead in ["remember that ", "remember: ", "keep in mind that "] where l.hasPrefix(lead) {
@@ -341,8 +341,8 @@ enum Understand {
             if restates { p.meant = nil }
         }
         // VeloDive's memory isn't on the screen: a Means about remembering or forgetting is never a
-        // task for the clicker. Live: "Forget: sister Aisha" came with "Means: Remove the fact that
-        // the person's sister is called Aisha from memory", and the planner typed those words into
+        // task for the clicker. Live: "Forget: sister Maya" came with "Means: Remove the fact that
+        // the person's sister is called Maya from memory", and the planner typed those words into
         // the Claude window seven times.
         if let m = p.meant {
             let l = m.lowercased()
@@ -417,7 +417,7 @@ enum Understand {
 
     static let sensitiveRefusal = "I don't keep passwords, codes or card numbers in my memory. The Passwords app keeps them safely."
 
-    /// A question ("did that work?") that came back as a risky task ("send Bilal the message…"):
+    /// A question ("did that work?") that came back as a risky task ("send Sam the message…"):
     /// never run it on a question; ask first. Live in the chain tests, 1 time in 4.
     static func riskyAnswerToQuestion(said: String, meant: String) -> Bool {
         guard PlanGate.isQuestion(said) else { return false }

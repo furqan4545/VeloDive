@@ -177,14 +177,44 @@ extension AgentRun {
             whenPlanReady { [weak self] in self?.nextTurn() }
             return
         }
-        turnNumber += 1
-        if turnNumber > maxTurnsNow {
-            if let pending = pendingDone {
-                finish(false, "Ran out of turns before it could check the result" + (pending.map { ": \($0)" } ?? "."))
-            } else {
-                finish(false, "Stopped after \(maxTurnsNow) turns without finishing"
-                       + (plan.map { " (step \(min($0.current + 1, $0.steps.count)) of \($0.steps.count): \(TaskPlan.goal($0.currentStep ?? ""))" } ?? "") + ".")
+        // The reply ended with the mouse button still down (its mouseup was cut, refused or never
+        // written): let go there before looking, and tell the model.
+        if let held = mouseHeldAt {
+            mouseHeldAt = nil
+            feedback.append("The mouse button was still down when your reply ended, so VeloDive let go of it. "
+                            + "Write mousedown, mousemove and mouseup in ONE reply, or use drag / draw for a whole stroke.")
+            let ctx = ActionContext(mode: config.mode, snapshot: nil, screenshot: nil, targetPID: targetPID, dryRun: config.dryRun)
+            executor.execute(.mouse(.up, held), context: ctx) { [weak self] _ in
+                DispatchQueue.main.async { self?.nextTurn() }
             }
+            return
+        }
+        // The 5-second watch: when one picture after the last action can't show what happened,
+        // wait until 5 s of pictures exist; the turn then carries them as a second picture.
+        if !watchWaited, pendingWatch == nil, let w = watchTrigger() {
+            pendingWatch = w
+            let wait = w.waitUntil - nowMillis()
+            if wait > 200 {
+                watchWaited = true
+                emit(.thinking("Watching the screen"))
+                Log.info("turn \(turnNumber + 1): watching the screen \(Int(wait)) ms more (\(w.why))", "brain")
+                DispatchQueue.main.asyncAfter(deadline: .now() + wait / 1000) { [weak self] in
+                    guard let self = self, !self.finished else { return }
+                    self.nextTurn()
+                }
+                return
+            }
+        }
+        watchWaited = false
+        if pendingWatch != nil, config.vision != nil, config.useVision { needLook = true }
+        turnNumber += 1
+        // No turn limit (21 Dec 2026, the user: "there should be no limit"): a run goes on until
+        // it's done or the person stops it (Stop, "stop", Esc twice). It stops by itself only when
+        // it's stuck: six turns in a row whose actions changed nothing on screen.
+        if turnNumber - lastProgressTurn > AgentRun.stuckTurns {
+            Log.info("turn \(turnNumber): nothing changed for \(AgentRun.stuckTurns) turns; stopping", "brain")
+            finish(false, "Stopped: nothing changed for \(AgentRun.stuckTurns) steps"
+                   + (plan.map { " (stuck at step \(min($0.current + 1, $0.steps.count)) of \($0.steps.count): \(TaskPlan.goal($0.currentStep ?? ""))" } ?? "") + ".")
             return
         }
         turnStartedAt = nowMillis()
@@ -256,6 +286,46 @@ extension AgentRun {
             }
         }
         go()
+    }
+
+    /// When the next turn should see the seconds after the last action, not just one picture:
+    /// the model asked (`watch`), the screen was still changing when the turn began, or two actions
+    /// in a row changed nothing. At most once every three turns unless asked.
+    private func watchTrigger() -> AgentRun.PendingWatch? {
+        // GUI-Owl and UI-TARS are asked in their own one-picture format: no second picture there.
+        let ownFormat = config.vision.map { DialectProfile.forModel($0.model.name).dialect != .veloDiveLines } ?? true
+        guard let watcher = ScreenWatch.shared, config.vision != nil, config.useVision, !config.dryRun, !ownFormat else {
+            watchAsked = nil
+            return nil
+        }
+        if let since = watchAsked {
+            watchAsked = nil
+            return AgentRun.PendingWatch(since: since, waitUntil: 0, why: "You asked to watch the screen.")
+        }
+        guard lastActionAt > 0, lastActionTurn == turnNumber, turnNumber - lastWatchTurn > 2 else { return nil }
+        let m = watcher.motion(since: lastActionAt)
+        guard m.frames >= 2 else { return nil }
+        let full = lastActionAt + 5000
+        let pid = targetPID ?? snapshot?.pid
+        // "Still changing" is motion AFTER the action's own effect: the settle waited its whole time
+        // without the window going quiet, or (no settle) two changes in a row after the action ended.
+        // The effect itself (a menu opening after a click, a stroke being drawn) is not "kept changing"
+        // (live: a click that opened a panel cost a 4 s watch and 18 s more model time).
+        let stillMoving: Bool
+        if let quiet = lastSettleQuiet {
+            stillMoving = !quiet && m.changes >= 1
+        } else {
+            let after = watcher.motion(since: lastActionEndedAt)
+            stillMoving = after.lastChanged && after.changes >= 2
+        }
+        if stillMoving && (pid == nil || pid != alwaysMovingPID) {
+            return AgentRun.PendingWatch(since: lastActionAt, waitUntil: full, why: "The screen kept changing after your last action.")
+        }
+        if m.changes == 0, turnNumber >= 2, lastProgressTurn < turnNumber {
+            return AgentRun.PendingWatch(since: lastActionAt, waitUntil: full,
+                                         why: "Your last two actions showed no change, so VeloDive watched the screen for a few seconds after the last one.")
+        }
+        return nil
     }
 
     /// The elements (and the picture, when one was wanted) are in: check progress and ask.
@@ -492,6 +562,7 @@ extension AgentRun {
                     + "The element list may not show it (web page text often isn't listed); trust this over \"nothing changed\".",
                 changed: true, sure: true, newFrontApp: change.newFrontApp)
         }
+        if change.changed { lastProgressTurn = turnNumber }
         var top = [change.text]
         if let v = ResultCheck.judge(rec, after: snap, facts: facts, change: change, request: config.text) {
             codeVerdict = v
@@ -529,7 +600,7 @@ extension AgentRun {
     /// A click or press: where it lands decides what it does.
     static func isPointer(_ a: Action) -> Bool {
         switch a {
-        case .press, .click: return true
+        case .press, .click, .drag, .draw, .mouse: return true
         default: return false
         }
     }
@@ -570,6 +641,7 @@ extension AgentRun {
         if let shot = shot {
             let profile = DialectProfile.forModel(client.model.name)
             if profile.dialect != .veloDiveLines {
+                pendingWatch = nil
                 askInDialect(snap, shot, client: client, profile: profile, sharing: sharing)
                 return
             }
@@ -607,8 +679,19 @@ extension AgentRun {
             earlier: earlier))
         emit(.timing("prompt", nowMillis() - tPrompt))
         feedback = []
+        var images = shot.map { [$0.jpeg] } ?? []
+        var userText = user
+        if let w = pendingWatch, shot != nil, let g = ScreenWatch.shared?.grid(since: w.since) {
+            images.append(g.jpeg)
+            userText += "\n\n" + AgentRun.watchNote(g, why: w.why)
+            lastWatchTurn = turnNumber
+            if g.frames >= 4 && g.changes >= g.frames - 2 { alwaysMovingPID = snap.pid }
+            Log.info("turn \(t.number): watch picture, \(g.frames) frames over \(String(format: "%.1f", g.seconds)) s, "
+                     + "\(g.changes) changed (\(w.why))", "brain")
+        }
+        pendingWatch = nil
         let messages = [ChatMessage(role: .system, text: PlannerPrompt.system),
-                        ChatMessage(role: .user, text: user, imagesJPEG: shot.map { [$0.jpeg] } ?? [])]
+                        ChatMessage(role: .user, text: userText, imagesJPEG: images)]
         emit(.thinking("Asking \(client.model.name)"))
         if let shot = shot {
             Log.info("turn \(t.number): \(shared ? "screen shared" : "looked"), picture \(shot.pixelWidth)x\(shot.pixelHeight) "
@@ -977,6 +1060,28 @@ extension AgentRun {
     /// thought lines are read as usual; anything else ends the reply.
     private func acceptFollowUp(_ line: String, _ t: TurnState) {
         guard t.followUp != .none, !line.isEmpty else { return }
+        // A drawing: after a stroke, more strokes may follow in the same reply (one picture after
+        // them all), and a `watch` may close it. Anything else ends the reply as usual.
+        if case .command(let c) = CommandParser.parse(line), case .action(let a) = c {
+            let firstIsStroke: Bool = { if let f = t.firstActing, case .action(let fa) = f { return fa.isContinuous }; return false }()
+            if a.isContinuous && firstIsStroke {
+                t.modelLines.append(line)
+                t.commandLines += 1
+                t.queue.append((line, c))
+                Log.info("turn \(t.number): stroke “\(PlannerPrompt.clip(line, 60))” runs in the same turn", "brain")
+                pump(t)
+                return
+            }
+            if case .watch = a {
+                t.followUp = .none
+                t.modelLines.append(line)
+                t.commandLines += 1
+                t.queue.append((line, c))
+                Log.info("turn \(t.number): “\(line)” runs right after the action", "brain")
+                pump(t)
+                return
+            }
+        }
         if AgentRun.memoryLine(line, keyword: "check") != nil || AgentRun.memoryLine(line, keyword: "note") != nil
             || AgentRun.thought(line) != nil {
             let open = t.followUp
@@ -1122,8 +1227,14 @@ extension AgentRun {
                 // (check ok / check wrong) before anything else runs. Only its follow-up stays
                 // (key enter after typing, waitfor); while one may still be written, the reply
                 // is read on (acceptFollowUp ends it at any other line).
+                let strokeRan: Bool = { if case .action(let a) = cmd { return a.isContinuous }; return false }()
                 t.queue.removeAll { item in
                     if case .waitFor = item.cmd { return false }
+                    if case .action(let a) = item.cmd {
+                        // acceptFollowUp queued these on purpose: a watch after the action, more strokes after a stroke.
+                        if case .watch = a { return false }
+                        if strokeRan && a.isContinuous { return false }
+                    }
                     return !(AgentRun.isEnterKey(item.cmd) && AgentRun.typesWithoutEnter(cmd))
                 }
                 if t.followUp == .none || t.streamDone { self.cutReply(t) }
@@ -1353,15 +1464,27 @@ extension AgentRun {
             next(false)
             return
         }
-        if t.actionCount >= AgentRun.maxActionsPerTurn {
-            feedback.append("Only \(AgentRun.maxActionsPerTurn) commands run per turn; “\(line)” and the rest did not run.")
+        let cap = action.isContinuous ? AgentRun.maxStrokesPerTurn : AgentRun.maxActionsPerTurn
+        // A mouseup always runs (a held button must be let go); a watch closes the reply.
+        let exempt: Bool = { if case .mouse(.up, _) = action { return true }; if case .watch = action { return true }; return false }()
+        if !exempt && t.actionCount >= cap {
+            feedback.append("Only \(cap) \(action.isContinuous ? "strokes" : "commands") run per turn; “\(line)” and the rest did not run.")
             next(false)
             return
         }
         t.actionCount += 1
         let actionStart = nowMillis()
+        // Pictures two a second from now on (5 s), in case the next turn needs to see what happened.
+        if !config.dryRun, config.vision != nil, config.useVision, let watcher = ScreenWatch.shared {
+            if t.actionCount == 1 || !action.isContinuous { lastActionAt = actionStart }
+            lastActionTurn = turnNumber
+            lastSettleQuiet = nil
+            watcher.watch(pid: targetPID ?? snap.pid, seconds: 5)
+            if case .watch = action { watchAsked = actionStart }
+        }
         perform(action, line: line, fromUser: false, snapshot: view, screenshot: t.screenshot) { [weak self] result in
             guard let self = self, !self.finished else { return }
+            self.lastActionEndedAt = nowMillis()
             if AgentRun.isTimeout(result) {
                 self.actionTimedOut(action, line: line, t, next: next)
                 return
@@ -1398,6 +1521,14 @@ extension AgentRun {
                 }
                 t.acted.append(line)
                 self.actedEver = true
+                if case .mouse(let phase, let point) = action {
+                    // A mousemove with no button down only moves the pointer: nothing is held.
+                    switch phase {
+                    case .down: self.mouseHeldAt = point
+                    case .move: if self.mouseHeldAt != nil { self.mouseHeldAt = point }
+                    case .up: self.mouseHeldAt = nil
+                    }
+                }
                 if result.verified != true {
                     t.allVerified = false
                     t.unconfirmed.append(action)
@@ -1485,6 +1616,28 @@ extension AgentRun {
             }
             action = .click(.global(Double(p.x), Double(p.y)), b, c)
             return nil
+        case .drag(let pts, let b):
+            guard let s = shot else { return "drag needs a screenshot: write look first" }
+            var out: [PointSpec] = []
+            for pt in pts {
+                guard case .grid(let x, let y) = pt else { out.append(pt); continue }
+                guard let p = s.globalPoint(gridX: x, gridY: y) else {
+                    return "point \(CommandParser.fmt(x)) \(CommandParser.fmt(y)) is outside the screenshot"
+                }
+                out.append(.global(Double(p.x), Double(p.y)))
+            }
+            action = .drag(out, b)
+            return nil
+        case .mouse(let phase, .grid(let x, let y)):
+            guard let s = shot else { return "mouse\(phase.rawValue) needs a screenshot: write look first" }
+            guard let p = s.globalPoint(gridX: x, gridY: y) else {
+                return "point \(CommandParser.fmt(x)) \(CommandParser.fmt(y)) is outside the screenshot"
+            }
+            action = .mouse(phase, .global(Double(p.x), Double(p.y)))
+            return nil
+        case .draw:
+            // The shape stays in grid units: Control draws it on this same picture.
+            return shot == nil ? "draw needs a screenshot: write look first" : nil
         default:
             return nil
         }
@@ -1889,6 +2042,14 @@ extension AgentRun {
     /// Otherwise the full settle, so the next line or turn sees the change.
     private func settleLine(_ action: Action, pid: pid_t?, verified: Bool, ready: Bool, _ t: TurnState,
                             then: @escaping () -> Void) {
+        // Strokes of one drawing run straight after each other: one look after the last.
+        if action.isContinuous, let nextLine = t.queue.first, case .action(let n) = nextLine.cmd, n.isContinuous {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
+                guard let self = self, !self.finished else { return }
+                then()
+            }
+            return
+        }
         let limit = AgentRun.settleTime(action)
         guard verified, !config.dryRun, limit > 0 else {
             settle(after: action, more: true, pid: pid, ready: ready, visual: true, then: then)
@@ -1916,7 +2077,7 @@ extension AgentRun {
     /// A press, click, key or scroll: confirmed only by a change on screen.
     static func isEffect(_ a: Action) -> Bool {
         switch a {
-        case .press, .click, .key, .scroll: return true
+        case .press, .click, .key, .scroll, .drag, .draw, .mouse(.up, _): return true
         default: return false
         }
     }
@@ -2322,7 +2483,7 @@ extension AgentRun {
 
     static func expectsChange(_ a: Action) -> Bool {
         switch a {
-        case .press, .click: return true
+        case .press, .click, .drag, .draw, .mouse(.up, _): return true
         case .key(let k): return k == "enter" || k.hasPrefix("cmd+")
         default: return false
         }

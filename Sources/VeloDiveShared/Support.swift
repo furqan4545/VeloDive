@@ -223,10 +223,10 @@ public final class Settings {
         self.defaults.register(defaults: [
             Key.actMode: ActMode.background.rawValue,
             Key.confirmRisky: true,
-            Key.maxTurns: 8,
-            Key.talkTrigger: TalkTrigger.rightOption.rawValue,
-            Key.hotKeyCode: 49,                 // Space
-            Key.hotKeyModifiers: 0x0800 | 0x1000, // optionKey | controlKey (Carbon): ⌃⌥Space
+            Key.maxTurns: 15,   // only paces plan re-checks now: runs have no turn limit (AgentTurn.nextTurn)
+            Key.talkTrigger: TalkTrigger.hotKey.rawValue,   // the only talk key since 21 Dec 2026
+            Key.hotKeyCode: 0xFFFF,              // no key: modifiers alone
+            Key.hotKeyModifiers: 0x20000 | 0x1000, // fn | controlKey (Carbon): hold fn + ⌃
             Key.showHUD: true,
             Key.useVisionFallback: true,
             Key.thinkFirst: true,
@@ -238,6 +238,7 @@ public final class Settings {
             Key.voiceOnlyMine: false,
             Key.talkBack: true,
             Key.talkBackVoice: "caramel-2-female",
+            Key.talkBackAcknowledge: true,
             Key.voiceStrictness: VoiceStrictness.normal.rawValue,
             Key.onboardingDone: false,
         ])
@@ -268,6 +269,7 @@ public final class Settings {
         /// Speak replies out loud (CaramelSpeaker), and with which voice.
         public static let talkBack = "talkBack"
         public static let talkBackVoice = "talkBackVoice"
+        public static let talkBackAcknowledge = "talkBackAcknowledge"
         public static let voiceStrictness = "voiceStrictness"
         /// The person's voiceprint (Float32 little-endian), how many phrases it was made from, and when.
         public static let voicePrint = "voicePrint"
@@ -317,7 +319,7 @@ public final class Settings {
         set { set(newValue, Key.thinkFirst) }
     }
     public var maxTurns: Int {
-        get { max(1, min(20, defaults.integer(forKey: Key.maxTurns))) }
+        get { max(1, min(40, defaults.integer(forKey: Key.maxTurns))) }
         set { set(newValue, Key.maxTurns) }
     }
     public var talkTrigger: TalkTrigger {
@@ -400,10 +402,15 @@ public final class Settings {
         get { defaults.bool(forKey: Key.talkBack) }
         set { set(newValue, Key.talkBack) }
     }
-    /// "caramel-2-female" or "caramel-2-male".
+    /// ReplyVoice: "caramel-2-female" (the default) or "caramel-2-male".
     public var talkBackVoice: String {
         get { defaults.string(forKey: Key.talkBackVoice) ?? "caramel-2-female" }
         set { set(newValue, Key.talkBackVoice) }
+    }
+    /// Say a short "On it" the moment a request is taken (when replies are spoken). 21 Dec 2026.
+    public var talkBackAcknowledge: Bool {
+        get { defaults.bool(forKey: Key.talkBackAcknowledge) }
+        set { set(newValue, Key.talkBackAcknowledge) }
     }
     public var voiceStrictness: VoiceStrictness {
         get { VoiceStrictness(rawValue: defaults.string(forKey: Key.voiceStrictness) ?? "") ?? .normal }
