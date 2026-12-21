@@ -239,6 +239,9 @@ final class AgentRun {
     var judgeRejections = 0
     /// The turn whose claim VeloDive's ✗ already blocked once (the same claim again is believed).
     var claimBlockedFor = -1
+    /// How many finish claims the app's facts refused: from the third, the model is believed (a
+    /// wrong check must never trap a run).
+    var factsRefusals = 0
     /// The turn in which code ticked a plan step off, and that step's index: the model's reply in
     /// that turn judges its last action, so a `next` / `done` / bare "check ok" there must not
     /// finish the step it hasn't seen yet (review finding: a run ended "done" before Enter).
@@ -256,7 +259,7 @@ final class AgentRun {
 
     /// A `done` the app's own facts contradict ("make it bold" but the font isn't bold; "write
     /// X" but X isn't in the text). Live: Qwen claimed "text is bold" while the app said bold: no.
-    static func factsContradict(_ request: String, _ facts: [String]) -> String? {
+    static func factsContradict(_ request: String, _ facts: [String], shown: [String] = []) -> String? {
         guard !facts.isEmpty else { return nil }
         let r = request.lowercased()
         if let f = facts.first(where: { $0.hasPrefix("Font ") }) {
@@ -286,8 +289,11 @@ final class AgentRun {
             want = want.trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”‘’"))
             guard want.count >= 2, want.count <= 80 else { continue }
             // Normalized: TextEdit's smart quotes and dashes ("I’m", "—") are the same text.
+            // Text anywhere on screen counts too: a request that types into several fields (To,
+            // Subject, body) is past the first one, and Gmail turns a typed address into a chip
+            // (live 22 Dec: done refused 4 times for "team@example.com" while the chip showed it).
             if let focused = facts.first(where: { $0.hasPrefix("Focused:") }), focused.contains("character"),
-               !TextMatch.contains(focused, want) {
+               !TextMatch.contains(focused, want), !shown.contains(where: { TextMatch.contains($0, want) }) {
                 return "Not done: the app's text doesn't contain “\(want)” (\(focused))."
             }
         }

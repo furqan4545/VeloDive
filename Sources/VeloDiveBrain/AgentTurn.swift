@@ -1970,7 +1970,11 @@ extension AgentRun {
         if lastActionFailed { return "the last action failed. Look at the screen and fix that first." }
         let lastStep = plan.map { $0.isLastStep || $0.finishedAll } ?? true
         let text = lastStep ? config.text : (plan?.currentGoal ?? config.text)
-        if let why = AgentRun.factsContradict(text, lastFacts) { return why }
+        let shown = (snapshot?.elements ?? []).flatMap { [$0.title, $0.value ?? ""] }.filter { !$0.isEmpty }
+        if factsRefusals < 2, let why = AgentRun.factsContradict(text, lastFacts, shown: shown) {
+            factsRefusals += 1
+            return why
+        }
         if let v = codeVerdict, v.passed == false, claimBlockedFor != turnNumber - 1 {
             claimBlockedFor = turnNumber
             return "VeloDive checked your last action: ✗ \(v.text). If the screen already shows the step is done anyway, write next (or done) again."
