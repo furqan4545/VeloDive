@@ -59,7 +59,8 @@ enum PlannerPrompt {
     Only when the request is about what pictures show; never for sorting by name)
     say <text>
     next [short summary]   (the plan's current step is done: you get the next step)
-    done [short summary]
+    done [summary]         (the person hears the summary: one short plain sentence, no commands or paths; \
+    done Moved 94 screenshots into Screenshots and 1 recording into Screen Recordings)
     thought <at most 15 words>   (optional, first line only: what you will do now; it is not run)
     check ok | check wrong <why>   (first line from turn 2: did your LAST action do what the goal needs?)
     note <fact>            (remember something for the rest of the task; shown back to you every turn)

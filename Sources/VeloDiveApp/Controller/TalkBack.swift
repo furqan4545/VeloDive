@@ -115,8 +115,11 @@ extension VeloDiveAppController {
         if success, let s = lastSaid, !s.isEmpty { speakReply(s); return }
         if success {
             // "Opened Safari" is worth hearing; a long list of steps is not.
+            // Never a command line read aloud (live 22 Dec: "Running mkdir -p $HOME/Desktop/…" was
+            // spoken as gibberish at the end of the clean-up).
             let words = summary.split(separator: " ").count
-            speakReply(!summary.isEmpty && words <= 12 ? summary : "Done.")
+            let commandLike = summary.contains("$") || summary.contains("/") || summary.contains("“") || summary.hasPrefix("Running ")
+            speakReply(!summary.isEmpty && words <= 12 && !commandLike ? summary : "Done.")
             return
         }
         speakReply(VeloDiveAppController.firstSentence(summary.isEmpty ? "That didn't work." : summary))

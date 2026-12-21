@@ -42,6 +42,14 @@ public enum Acknowledgement: String {
     /// .act for a clear instruction, .check for a clear question, nil when the words alone don't
     /// say clearly what to do (then the brain's understanding decides, and may ask back).
     public static func kind(_ text: String) -> Acknowledgement? {
+        // Several sentences: "There's a mess on my desktop. Can you put the files into folders?"
+        // is an instruction, though it has a "?" (live 22 Dec it got "Let me check").
+        let parts = sentences(text)
+        if parts.count > 1 {
+            let kinds = parts.map { kind($0) }
+            if kinds.contains(.act) { return .act }
+            return kinds.contains(.check) ? .check : nil
+        }
         var w = words(text)
         // "Hey Velo, can you please open Safari" -> "open Safari".
         strip: while let first = w.first {
@@ -71,6 +79,21 @@ public enum Acknowledgement: String {
     }
 
     // MARK: Words
+
+    /// The sentences, each with its ". ? !" (a dot inside "youtube.com" or "2.5" doesn't end one).
+    static func sentences(_ text: String) -> [String] {
+        var out: [String] = [], cur = ""
+        let chars = Array(text)
+        for (i, c) in chars.enumerated() {
+            cur.append(c)
+            if ".?!".contains(c), i + 1 == chars.count || chars[i + 1].isWhitespace {
+                if !words(cur).isEmpty { out.append(cur.trimmingCharacters(in: .whitespaces)) }
+                cur = ""
+            }
+        }
+        if !words(cur).isEmpty { out.append(cur.trimmingCharacters(in: .whitespaces)) }
+        return out
+    }
 
     static func words(_ text: String) -> [String] {
         let t = text.lowercased().replacingOccurrences(of: "’", with: "'")
