@@ -63,7 +63,15 @@ enum Safety {
     static func check(_ action: Action, snapshot: ScreenSnapshot?, fromUser: Bool,
                       confirmRisky: Bool) -> SafetyVerdict {
         if case .key(let combo) = action, let why = neverSendReason(combo) { return .deny(why) }
+        if case .shell(let command) = action, let why = ShellGuard.refusal(command) { return .deny(why) }
         if fromUser || !confirmRisky { return .allow }
+        if case .shell(let command) = action {
+            // Long lines: the start, the end and every program in it, so nothing runs unseen.
+            let one = command.replacingOccurrences(of: "\n", with: " ")
+            if one.count <= 220 { return .confirm("Run this command? \(one)") }
+            let programs = Array(Set(ShellGuard.programsIn(command))).sorted().joined(separator: ", ")
+            return .confirm("Run this command (\(programs))? \(one.prefix(120)) … \(one.suffix(80))")
+        }
 
         switch action {
         case .key(let combo):

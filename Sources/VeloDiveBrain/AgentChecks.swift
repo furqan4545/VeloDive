@@ -243,6 +243,10 @@ enum ResultCheck {
             if let other = landedElsewhere() { return other }
             if change.changed { return CodeVerdict(passed: nil, text: "something changed (see What changed); check it is what the step needs") }
             return nothing("after pressing #\(n)", change, tip: "Try another way: click it on the picture, a keyboard shortcut, or its menu")
+        case .shell:
+            // The command says itself whether it worked (its exit code); the output is in the prompt.
+            if rec.result.ok { return CodeVerdict(passed: true, text: "the command ran (\(rec.result.exitCode == 1 ? "exit 1: no match" : "exit 0")); its output shows what it did") }
+            return CodeVerdict(passed: false, text: "the command did not work: \(PlannerPrompt.clip(rec.result.message, 160))")
         case .drag, .draw, .mouse(.up, _):
             if let other = landedElsewhere() { return other }
             if change.changed { return CodeVerdict(passed: nil, text: "something changed (see What changed); check the stroke is where and what you wanted") }
@@ -505,7 +509,7 @@ enum DoneJudge {
     }
 
     static func ask(_ client: LLMClient, request: String, facts: [String], history: [String], checks: [String],
-                    picture: Screenshot?, done: @escaping (Verdict) -> Void) -> Cancellable {
+                    picture: Screenshot?, commands: [String] = [], done: @escaping (Verdict) -> Void) -> Cancellable {
         var l: [String] = []
         l.append("Task: \(PlannerPrompt.oneLine(request))")
         if !facts.isEmpty {
@@ -514,11 +518,19 @@ enum DoneJudge {
         }
         if !history.isEmpty {
             l.append("Last actions (oldest first) and what each did:")
-            l += history.suffix(8).map { "- " + PlannerPrompt.clip(PlannerPrompt.oneLine($0), 200) }
+            // The start and the end (" -> what it did") of each line.
+            l += history.suffix(8).map { h -> String in
+                let one = PlannerPrompt.oneLine(h)
+                return "- " + (one.count > 240 ? String(one.prefix(150)) + " … " + String(one.suffix(80)) : one)
+            }
         }
         if !checks.isEmpty {
             l.append("VeloDive's checks:")
             l += checks.suffix(3).map { "- " + PlannerPrompt.oneLine($0) }
+        }
+        if !commands.isEmpty {
+            l.append("Command output of the last run lines (exact):")
+            l += commands
         }
         l.append(picture != nil ? "The picture is the screen right now." : "No picture.")
         l.append("Is the whole task done? One line: ACCEPT: … or REJECT: …")

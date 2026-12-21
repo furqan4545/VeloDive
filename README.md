@@ -22,6 +22,7 @@ and screen stay on your Mac unless you choose an online model.
 | **Voice in, on your Mac** | Hold **fn + ⌃** and talk. Speech becomes text on the device with [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) (Parakeet, Whisper, Moonshine): about 40 ms for a 5 s sentence. It reuses models other apps already downloaded. |
 | **Hands-free** | **⌃⌥H**: the mic stays on and VeloDive acts when you pause. Optional wake word ("Velo"). **Only listen to my voice**: a voiceprint made on your Mac ignores the TV and other people. |
 | **Uses apps like a person** | Each step it gets a fresh picture of the screen plus the app's list of buttons and fields (`#12 button "Send"`). The model writes one short command per line (`press #12`, `type …`, `key cmd+t`); each runs the moment it is written, and VeloDive reads back what happened. It clears pop-ups first and only says done when it sees the job is done. |
+| **Fastest way first** | Before acting it picks the fastest sure way: a terminal command (`run mkdir -p …`, `run mv -n …`, whose output it reads back exactly), then a keyboard shortcut, then a button, clicking last. Files and folders take seconds instead of minutes of clicking. It makes, moves and deletes files (rm, or the Trash) inside your home folder; it never uses sudo, never touches macOS or your main folders themselves, and can't read your keys or send files off the Mac. |
 | **Works in the background** | Acts through macOS accessibility, so your pointer and keyboard stay yours while it works. A glowing AI cursor shows where it acts. Pick **Act in the Foreground** in the menu to watch it use the real mouse. |
 | **Drawing and moving things** | Real held-mouse strokes: `drag` paths and `draw circle / ellipse / rect / line / curve`, up to 12 strokes in one reply. `watch 5` shows the model 10 numbered pictures from 5 seconds, for videos, animations and games. |
 | **Talks back** | Caramel-2 voice (female or male), made on your Mac. Says "On it" the moment it takes a clear request, then the answer or result. |
@@ -90,8 +91,8 @@ seconds).
 1. **Hear:** fn + ⌃ (or hands-free) → text on your Mac in ~40 ms.
 2. **Understand:** the brain works out what you meant from your words, its memory and the
    screen. Unclear → it asks you. Clear → "On it."
-3. **Act, check, repeat:** picture + button list → one command per line → each runs at once →
-   VeloDive reads back the result → next step.
+3. **Act, check, repeat:** picture + button list → the fastest way (a terminal command, a shortcut,
+   a button, a click) → each line runs at once → VeloDive reads back the result → next step.
 4. **Finish:** only when the screen shows the job is done, then it says what it did.
 
 Speed on an M5 Pro with Muse Glimmer 1.5: voice to text 40 ms, "On it" 0.1 s, understanding
@@ -141,6 +142,7 @@ The setup window walks you through the rest, one step per screen:
 | `build/velodive-cli plan "open Downloads"` | Shows the AI's steps without pressing anything |
 | `build/velodive-cli parse "draw circle 500 500 100"` | How VeloDive reads a model's command |
 | `build/velodive-cli ack "call her"` | Whether it says "On it" at once or waits for the brain |
+| `build/velodive-cli shell "rm -rf ~/x"` | Whether a model's terminal command would run (add `--run` to run an allowed one) |
 | `build/VeloDive.app/Contents/MacOS/VeloDive --render-ui /tmp/ui` | Draws every screen to PNG with fake data |
 
 Code rules: Swift 5 mode, AppKit only, no async/await, so the same code runs on macOS 10.15.

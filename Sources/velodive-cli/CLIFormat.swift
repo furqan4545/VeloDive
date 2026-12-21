@@ -88,6 +88,7 @@ enum Fmt {
             }
         case .mouse(let p, let pt): return "mouse\(p.rawValue) " + pointText(pt)
         case .watch(let s): return "watch \(num(s))"
+        case .shell(let c): return "run \(c)"
         }
     }
 
@@ -126,6 +127,7 @@ enum Fmt {
         case .draw(let shape): d["kind"] = "draw"; d["shape"] = shape.name
         case .mouse(let p, let pt): d["kind"] = "mouse"; d["phase"] = p.rawValue; d["point"] = pointText(pt)
         case .watch(let s): d["kind"] = "watch"; d["seconds"] = s
+        case .shell(let c): d["kind"] = "run"; d["command"] = c
         }
         return d
     }

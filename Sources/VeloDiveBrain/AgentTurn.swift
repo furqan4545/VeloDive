@@ -676,7 +676,8 @@ extension AgentRun {
             // step, and the last result ("Nothing moved in Edge" brings the scroll entry).
             howTo: HowTo.block(for: [config.text, plan?.currentStep ?? "", feedback.joined(separator: " "),
                                      history.suffix(2).joined(separator: " ")]),
-            earlier: earlier))
+            earlier: earlier, commandOutputs: commandOutputs))
+        commandOutputs = []
         emit(.timing("prompt", nowMillis() - tPrompt))
         feedback = []
         var images = shot.map { [$0.jpeg] } ?? []
@@ -905,6 +906,7 @@ extension AgentRun {
             } else if let last = t.splitter.finish() {
                 if usage.outputTokens >= t.maxTokens {
                     t.modelLines.append(last)
+                    t.rejected += 1      // a bare "check ok" before it can't finish the run or the step
                     feedback.append("Your reply was cut off at the length limit; its last line did not run. Write fewer commands.")
                 } else {
                     accept(last, t)
@@ -1064,6 +1066,16 @@ extension AgentRun {
         // them all), and a `watch` may close it. Anything else ends the reply as usual.
         if case .command(let c) = CommandParser.parse(line), case .action(let a) = c {
             let firstIsStroke: Bool = { if let f = t.firstActing, case .action(let fa) = f { return fa.isContinuous }; return false }()
+            let firstIsShell: Bool = { if let f = t.firstActing, case .action(.shell) = f { return true }; return false }()
+            // Command lines: several in one reply (mkdir, then the moves); one look after them all.
+            if case .shell = a, firstIsShell {
+                t.modelLines.append(line)
+                t.commandLines += 1
+                t.queue.append((line, c))
+                Log.info("turn \(t.number): command “\(PlannerPrompt.clip(line, 60))” runs in the same turn", "brain")
+                pump(t)
+                return
+            }
             if a.isContinuous && firstIsStroke {
                 t.modelLines.append(line)
                 t.commandLines += 1
@@ -1228,12 +1240,15 @@ extension AgentRun {
                 // (key enter after typing, waitfor); while one may still be written, the reply
                 // is read on (acceptFollowUp ends it at any other line).
                 let strokeRan: Bool = { if case .action(let a) = cmd { return a.isContinuous }; return false }()
+                let shellRan: Bool = { if case .action(.shell) = cmd { return true }; return false }()
                 t.queue.removeAll { item in
                     if case .waitFor = item.cmd { return false }
                     if case .action(let a) = item.cmd {
-                        // acceptFollowUp queued these on purpose: a watch after the action, more strokes after a stroke.
+                        // acceptFollowUp queued these on purpose: a watch after the action, more strokes
+                        // after a stroke, more command lines after a command line.
                         if case .watch = a { return false }
                         if strokeRan && a.isContinuous { return false }
+                        if shellRan, case .shell = a { return false }
                     }
                     return !(AgentRun.isEnterKey(item.cmd) && AgentRun.typesWithoutEnter(cmd))
                 }
@@ -1396,7 +1411,7 @@ extension AgentRun {
         // is for another app): keys, typing and clicks would land in an app nobody looked at.
         if let other = t.namedApp {
             switch action {
-            case .open, .switchTo, .quit: break
+            case .open, .switchTo, .quit, .shell: break
             default:
                 refuseLine(line, "the request is for \(other): open or switch to it first", t)
                 next(false)
@@ -1464,11 +1479,16 @@ extension AgentRun {
             next(false)
             return
         }
-        let cap = action.isContinuous ? AgentRun.maxStrokesPerTurn : AgentRun.maxActionsPerTurn
+        let cap: Int = {
+            if action.isContinuous { return AgentRun.maxStrokesPerTurn }
+            if case .shell = action { return AgentRun.maxCommandsPerTurn }
+            return AgentRun.maxActionsPerTurn
+        }()
         // A mouseup always runs (a held button must be let go); a watch closes the reply.
         let exempt: Bool = { if case .mouse(.up, _) = action { return true }; if case .watch = action { return true }; return false }()
         if !exempt && t.actionCount >= cap {
-            feedback.append("Only \(cap) \(action.isContinuous ? "strokes" : "commands") run per turn; “\(line)” and the rest did not run.")
+            let what: String = { if action.isContinuous { return "strokes" }; if case .shell = action { return "run lines" }; return "commands" }()
+            feedback.append("Only \(cap) \(what) run per turn; “\(line)” and the rest did not run.")
             next(false)
             return
         }
@@ -1564,6 +1584,18 @@ extension AgentRun {
                 if let summary = self.declinedSummary() {
                     self.finish(false, summary)
                     return
+                }
+                if case .shell(let c) = action {
+                    // The next turn's check is about this command, not the one before it.
+                    self.lastActed = ActedRecord(action: action, line: line, before: snap, factsBefore: self.lastFacts, result: result,
+                                                 target: nil, stepText: self.plan?.currentStep ?? self.config.text)
+                    self.lastActedJudged = false
+                    if ShellGuard.refusal(c) != nil {
+                        t.refused += 1
+                        self.feedback.append("“\(line)” was refused: \(result.message)")
+                        next(false)
+                        return
+                    }
                 }
                 if result.message.hasPrefix("VeloDive never") {
                     t.refused += 1
@@ -1962,7 +1994,7 @@ extension AgentRun {
             guard let self = self, !self.finished else { return }
             let facts = pid.flatMap { AgentRun.factsProvider?($0) } ?? self.lastFacts
             self.judgeCall = DoneJudge.ask(client, request: self.config.text, facts: facts, history: self.history,
-                                           checks: self.codeChecks, picture: shot) { [weak self] v in
+                                           checks: self.codeChecks, picture: shot, commands: self.recentCommandOutputs) { [weak self] v in
                 guard let self = self else { return }
                 self.judgeCall = nil
                 guard !self.finished else { return }
@@ -2042,8 +2074,14 @@ extension AgentRun {
     /// Otherwise the full settle, so the next line or turn sees the change.
     private func settleLine(_ action: Action, pid: pid_t?, verified: Bool, ready: Bool, _ t: TurnState,
                             then: @escaping () -> Void) {
-        // Strokes of one drawing run straight after each other: one look after the last.
-        if action.isContinuous, let nextLine = t.queue.first, case .action(let n) = nextLine.cmd, n.isContinuous {
+        // Strokes of one drawing, and command lines, run straight after each other: one look after the last.
+        let chained: Bool = {
+            guard let nextLine = t.queue.first, case .action(let n) = nextLine.cmd else { return false }
+            if action.isContinuous && n.isContinuous { return true }
+            if case .shell = action, case .shell = n { return true }
+            return false
+        }()
+        if chained {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.04) { [weak self] in
                 guard let self = self, !self.finished else { return }
                 then()

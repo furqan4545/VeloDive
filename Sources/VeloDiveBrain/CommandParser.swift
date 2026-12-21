@@ -87,6 +87,14 @@ enum CommandParser {
             return parseMouse(verb: verb, rest: trimTrailingPunct(rest))
         case "watch", "observe":
             return parseWatch(trimTrailingPunct(rest))
+        case "run", "shell", "terminal", "cmd", "exec", "bash", "zsh":
+            // The command line as written (no trailing-punctuation trim: "ls *." is a command).
+            var c = rest.trimmingCharacters(in: .whitespaces)
+            if c.hasPrefix("$ ") { c = String(c.dropFirst(2)) }
+            if c.count >= 2, c.first == "`", c.last == "`" { c = String(c.dropFirst().dropLast()) }
+            c = c.trimmingCharacters(in: .whitespaces)
+            guard !c.isEmpty else { return .reject("run needs a command line, e.g. run ls -1 ~/Desktop") }
+            return .command(.action(.shell(c)))
         case "look":
             let r = trimTrailingPunct(rest).lowercased()
             guard r.isEmpty || r == "at the screen" || r == "at screen" else { return .reject("look takes nothing after it") }
@@ -111,6 +119,7 @@ enum CommandParser {
         "hotkey", "shortcut", "keypress", "scroll", "wait", "waitfor", "waituntil", "sleep", "look", "say", "tell", "answer", "reply",
         "done", "finish", "finished", "complete", "next",
         "drag", "draw", "sketch", "trace", "mousedown", "mousemove", "mouseup", "mouse", "watch", "observe",
+        "run", "shell", "terminal", "cmd", "exec", "bash", "zsh",
     ]
 
     /// A line of plain words, not a command: "Looking at the screenshot, I can see …",

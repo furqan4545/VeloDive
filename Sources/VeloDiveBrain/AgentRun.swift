@@ -58,6 +58,8 @@ final class AgentRun {
     /// Strokes of one drawing (drag, draw, mousedown/move/up) may come several to a turn: they run
     /// one after another with no look in between, and one picture shows the result after.
     static let maxStrokesPerTurn = 12
+    /// Command lines in one reply (run …): they don't need a look in between.
+    static let maxCommandsPerTurn = 10
 
     /// config.text becomes what the user means once the brain has understood it (`heard` keeps
     /// the words as speech recognition wrote them).
@@ -190,6 +192,11 @@ final class AgentRun {
     struct PendingWatch { let since: Double; let waitUntil: Double; let why: String }
     var lastActionAt: Double = 0
     var lastActionTurn = -1
+    /// Command lines run since the last prompt, with their output: the next turn shows them
+    /// under "Command output" (a run line's output is how the model reads what it found).
+    var commandOutputs: [String] = []
+    /// The last few, kept for the final done check (commandOutputs is emptied by each prompt).
+    var recentCommandOutputs: [String] = []
     /// When the last action's answer came back (its strokes, presses or keys were done).
     var lastActionEndedAt: Double = 0
     /// The visual settle after the last action: true = the window went quiet before its limit,
@@ -1137,6 +1144,15 @@ final class AgentRun {
                 : result.ok ? Outcome.status(result)
                 : "failed: \(result.message)"
             self.history.append("\(line) -> \(status)")
+            if case .shell(let command) = action, !timedOut {
+                let head = "$ \(command)\n(" + (result.exitCode.map { "exit \($0)" } ?? (result.ok ? "done" : "not run")) + ")"
+                let out = result.output ?? (result.ok ? "" : result.message)
+                let entry = out.isEmpty ? head + " no output" : head + "\n" + out
+                self.commandOutputs.append(entry)
+                if self.commandOutputs.count > 12 { self.commandOutputs.removeFirst(self.commandOutputs.count - 12) }
+                self.recentCommandOutputs.append(ShellGuard.clipOutput(entry, limit: 1000))
+                if self.recentCommandOutputs.count > 3 { self.recentCommandOutputs.removeFirst() }
+            }
             done(result)
         }
     }
@@ -1353,6 +1369,7 @@ final class AgentRun {
         // A stroke: the glide, readying the app, ~3 s of moves (Control's budget), putting things back.
         case .drag, .draw: return 12
         case .mouse: return 8
+        case .shell: return ShellGuard.timeoutSeconds + 5
         default: return 6
         }
     }
@@ -1444,6 +1461,7 @@ final class AgentRun {
         case .draw: return "draw"
         case .mouse(let p, _): return "mouse" + p.rawValue
         case .watch: return "watch"
+        case .shell: return "run"
         }
     }
 
@@ -1482,6 +1500,7 @@ final class AgentRun {
             }
         case .mouse(let p, let pt): return "mouse\(p.rawValue) " + pointText(pt)
         case .watch(let s): return "watch \(CommandParser.fmt(s))"
+        case .shell(let c): return "run \(c)"
         }
     }
 

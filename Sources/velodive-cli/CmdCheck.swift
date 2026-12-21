@@ -9,6 +9,8 @@
 //                                                    sees it (even behind other windows)
 //   velodive-cli ack "<words>" ["<words>" …]       whether VeloDive says "On it" at once, "Let me
 //                                                    check", or waits for the brain (Acknowledgement)
+//   velodive-cli shell "<command>" … [--run]        whether the model's run line would run (ShellGuard),
+//                                                    and with --run its output, as the model gets it
 
 import Foundation
 import AppKit
@@ -28,6 +30,27 @@ enum CheckCommand {
             }
         }
         exit(0)
+    }
+
+    static func shell(_ raw: [String]) {
+        let live = raw.contains("--run")
+        let lines = raw.filter { $0 != "--run" }
+        guard !lines.isEmpty else { CLI.usageError("shell needs a command, e.g. velodive-cli shell \"ls -1 ~/Desktop\" --run") }
+        var refused = 0
+        for c in lines {
+            guard case .allow(let line, _) = ShellGuard.check(c) else {
+                refused += 1
+                print("✗ \(c)\n  -> refused: \(ShellGuard.refusal(c) ?? "")")
+                continue
+            }
+            guard live else { print("✓ \(c)\n  -> would run: \(line)"); continue }
+            let r = ShellRunner.run(line, timeout: ShellGuard.timeoutSeconds)
+            let state = r.timedOut ? "timed out" : (r.launchError.map { "didn't start: \($0)" } ?? "exit \(r.exitCode)")
+            print("✓ \(c)\n  -> \(state) in \(Int(r.millis)) ms")
+            let out = ShellGuard.clipOutput(r.output)
+            if !out.isEmpty { print(out.split(separator: "\n", omittingEmptySubsequences: false).map { "     " + $0 }.joined(separator: "\n")) }
+        }
+        exit(refused == lines.count ? 1 : 0)
     }
 
     static func ack(_ raw: [String]) {

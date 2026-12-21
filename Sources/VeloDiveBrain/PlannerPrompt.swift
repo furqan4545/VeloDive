@@ -44,6 +44,11 @@ enum PlannerPrompt {
     mousedown <x> <y> / mousemove <x> <y> / mouseup <x> <y>   (a stroke by hand, foreground only: all in ONE reply, \
     the button stays down until mouseup)
     watch [seconds]        (1-8, default 5: next turn you also see those seconds, two pictures a second)
+    run <command line>     (a command line on this Mac, in the home folder, at most 20 s; next turn you read its exact \
+    output under Command output. Programs: ls, find, mdfind, mdls, file, du, cat, head, grep, sort, wc, mkdir, mv, cp, \
+    rm, rmdir, trash, touch, zip, unzip, tar, sips, textutil, open, echo (and > to write a file), defaults read. Quote \
+    paths with spaces and write $HOME, not ~, inside quotes: mv "$HOME/Desktop/a b.png" "$HOME/Desktop/Memes/". mv and \
+    cp never overwrite (add -f to replace). No sudo, $(…), variables other than $HOME, or other programs)
     wait <seconds>         (at most 30; for "after 15 seconds" write wait 15)
     waitfor <words> [secs] (wait until a NEW button or text with those words appears, at most 90 s: waitfor Skip 30; \
     it may also be the line right after an action: press #5 then waitfor Saved)
@@ -56,6 +61,14 @@ enum PlannerPrompt {
     note <fact>            (remember something for the rest of the task; shown back to you every turn)
 
     Rules:
+    - The fastest sure way first. Look at the picture, then pick: a command line (run) for files, \
+    folders, text files and opening things; a keyboard shortcut (key) for what an app does; press #N; \
+    clicking or dragging on the picture last. Files and folders are always run commands, never Finder \
+    clicks or drags: list them (run ls -1 "$HOME/Desktop"), then make folders and move files by their \
+    full names. Several run lines may go in one reply when none needs another's output (use && inside \
+    one line when it does); then look: the output and the next picture show what happened. Delete what \
+    the person asked to delete: run trash <files> (to the Trash), or rm (rm -r for a folder) when they say \
+    for good or permanently.
     - When a plan is given, work on the step marked Now, one action per reply. When the picture \
     shows that step is done, write next (done after the last step).
     - Look at the picture to understand the screen. To click something, FIRST look for it in \
@@ -82,7 +95,7 @@ enum PlannerPrompt {
     else say what it asks.
     - ONE action per reply, then stop: never two actions, never done or next in the same reply \
     as an action. Only exceptions: type then key enter (VeloDive checks the text is in the field \
-    before pressing Enter), waitfor or watch right after an action, and the strokes of a drawing. After every action you get a \
+    before pressing Enter), waitfor or watch right after an action, the strokes of a drawing, and several run lines. After every action you get a \
     fresh picture: start the next reply with check ok or check wrong <why>, judged from that \
     picture against the WHOLE request. Wrong person, wrong page, wrong file, wrong button: \
     say check wrong, undo it (close, cancel, go back, cmd+z), then do it right. Example: asked to \
@@ -210,6 +223,8 @@ enum PlannerPrompt {
         /// What a request this one joined had already done before the person added to or
         /// corrected it (CutOff.swift), oldest first.
         var earlier: [String] = []
+        /// The run lines since the last turn: "$ command", "(exit N)", then their output.
+        var commandOutputs: [String] = []
     }
 
     /// "Friday, December 18, 2026, 11:42 PM" in this Mac's language and format.
@@ -319,11 +334,29 @@ enum PlannerPrompt {
         }
         if !t.history.isEmpty {
             l.append("Done so far (oldest first; the last line is your LAST action):")
-            l += t.history.suffix(maxHistory).map(oneLine)
+            l += t.history.suffix(maxHistory).map { h -> String in
+                let one = oneLine(h)
+                return one.count > 400 ? String(one.prefix(260)) + " … " + String(one.suffix(120)) : one
+            }
         }
         if !t.feedback.isEmpty {
             l.append("Feedback:")
             l += t.feedback.map { "- " + oneLine($0) }
+        }
+        if !t.commandOutputs.isEmpty {
+            // Exact text from this Mac: file names, folders, errors. Trust it over the picture.
+            // At most commandOutputBudget characters in all, the newest first to keep.
+            l.append("Command output (from your run lines; exact, trust it over the picture):")
+            var kept: [String] = []
+            var left = commandOutputBudget
+            for o in t.commandOutputs.reversed() {
+                guard left > 200 else { break }
+                let c = ShellGuard.clipOutput(o, limit: min(ShellGuard.maxOutputChars + 200, left))
+                kept.insert(c, at: 0)
+                left -= c.count
+            }
+            if kept.count < t.commandOutputs.count { l.append("(\(t.commandOutputs.count - kept.count) older outputs left out)") }
+            l += kept
         }
         // Think on every turn, the way a person does (the user's words, 20 Dec 2026): can I find
         // what I'm looking for on this screen? If not, what is the one next step? Act, then ask
@@ -331,21 +364,22 @@ enum PlannerPrompt {
         let think = "Think before you act. Is what the person wants already done on this screen (the song is playing, "
             + "the message is sent, the page is open)? Then reply done, with no action. If not: can you find what you "
             + "are looking for on this screen (the video, the button, the field, the result)? Then act on it. If you "
-            + "can't, decide the ONE next step that gets closer and do only that. "
+            + "can't, decide the ONE next step that gets closer and do only that. Pick the fastest sure way: a run command line "
+            + "for files and folders, a keyboard shortcut, then a button; clicking on the picture last. "
         if t.plan != nil {
             l.append("Turn \(t.turn). " + (t.history.isEmpty
                 ? "Look at the picture. Reply with ONE action, then stop."
                 : "Look at the picture and VeloDive's check. First line: check ok, or check wrong <what is wrong> (did your LAST action do what the goal needs?). "
-                  + "Then ONE action (if wrong, the action that fixes it: close, go back, undo, reopen). "
+                  + "Then ONE action, or several run lines (if wrong, the action that fixes it: close, go back, undo, reopen). "
                   + "Only if the picture shows the step or the whole request is done: check ok, then next or done, with no action. Add note <fact> to remember things."))
         } else {
             // The goal first, then the last action: asked the other way round, the model judged its
             // last click ("did not change the video") and clicked again while the song played.
             l.append("Turn \(t.turn). " + (t.history.isEmpty
-                ? "Look at the picture. " + think + "Reply with that ONE action (or done), then stop."
+                ? "Look at the picture. " + think + "Reply with that ONE action, or several run lines (or done), then stop."
                 : "Look at the new picture and the facts, and think again. " + think
                   + "Write it as: first line check ok, or check wrong <what is wrong> (did your LAST action do what you wanted?), "
-                  + "then done, or the ONE action. If your last action went wrong and the request isn't done, the next step "
+                  + "then done, or the ONE action (or several run lines). If your last action went wrong and the request isn't done, the next step "
                   + "is the one that fixes it (close, go back, undo). Add note <fact> to remember things."))
         }
         return l.joined(separator: "\n")
@@ -360,11 +394,18 @@ enum PlannerPrompt {
     static let longReplyTokens = 400
     /// A drawing: up to 12 stroke lines of ~30 tokens each come in one reply.
     static let drawReplyTokens = 1000
+    /// The Command output block, all outputs together (characters).
+    static let commandOutputBudget = 6000
 
     static func replyTokens(for request: String) -> Int {
         let drawing: Set<String> = ["draw", "drawing", "sketch", "paint", "painting", "doodle", "trace", "signature",
                                     "sign", "scribble", "whiteboard", "canvas"]
         if !Set(words(request)).isDisjoint(with: drawing) { return drawReplyTokens }
+        // File work: several run lines with long quoted paths.
+        let files: Set<String> = ["file", "files", "folder", "folders", "organize", "organise", "arrange", "sort", "tidy",
+                                  "clean", "move", "rename", "delete", "remove", "copy", "zip", "unzip", "desktop",
+                                  "downloads", "documents", "screenshots", "photos", "pictures", "pdf", "pdfs"]
+        if !Set(words(request)).isDisjoint(with: files) { return drawReplyTokens }
         if request.count > 120 || asksAboutScreen(request) { return longReplyTokens }
         let long: Set<String> = [
             "write", "compose", "draft", "reply", "respond", "answer", "email", "mail", "message", "letter", "essay",

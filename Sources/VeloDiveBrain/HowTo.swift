@@ -32,6 +32,7 @@ enum HowTo {
     - Type: type #N text (replaces what that field holds), or type text into the focused field. Enter: key enter.
     - Keys: key cmd+t, key esc, key cmd+shift+4. Volume: key volumeup, key volumedown, key mute.
     - Scroll: scroll down 5 (15 is about a screen), scroll up 5; one list or panel only: scroll down 10 #N.
+    - Command line: run <command> (files, folders, settings, opening things; you read its output next turn). The fastest way for anything with files.
     - Apps: open Safari, switch Finder, quit TextEdit. Wait: wait 2, or waitfor Skip 30 (until a button with those words shows).
 
     ## Scroll
@@ -67,7 +68,21 @@ enum HowTo {
     - Views: key cmd+1 icons, key cmd+2 list, key cmd+3 columns, key cmd+4 gallery (each file large; key right for the next one). To judge pictures by how they look use gallery, never Quick Look.
     - Go to: key cmd+shift+d Desktop, key cmd+option+l Downloads, key cmd+shift+h your home folder.
     - Rename: select the file (press #N), key enter, type the new name, key enter. New folder: key cmd+shift+n.
-    - Move to the Trash: select the file, key cmd+delete (VeloDive asks first). One file at a time, each by its full name: after one goes, the others shift.
+    - Files and folders are fastest with run: run ls -1 "$HOME/Desktop" lists them exactly; run mkdir -p "$HOME/Desktop/Memes" makes a folder; run mv "$HOME/Desktop/a b.png" "$HOME/Desktop/Memes/" moves one (several: one mv with many names, or a pattern like "$HOME/Desktop/Screen Recording "*.mov; a pattern must not also match the folder you move into).
+    - Delete: run trash "$HOME/Desktop/old.png" (to the Trash), or run rm (rm -r for a folder) when the person says permanently.
+
+    ## Command line
+    Words: terminal, command, shell, script, organize, organise, arrange, sort, tidy, clean up, rename, move, copy, find, zip, unzip, compress, convert, resize, folders, files, pdf, images, photos, downloads, desktop
+    - run lists, makes, moves and finds things in one step, and its output is exact: names, sizes, errors. Use it before Finder clicks.
+    - Look: ls -1 "$HOME/Desktop" (names), ls -lh (sizes, dates), find "$HOME/Downloads" -iname "*.pdf", mdfind -name report (Spotlight), file x.png (what it is).
+    - Change: mkdir -p, mv and cp (they never overwrite; -f replaces), rename with mv old new, write a text file with echo "text" > file. Quote names with spaces; inside quotes write $HOME, not ~.
+    - Pictures: sips -g pixelWidth -g pixelHeight x.png; resize: sips -Z 1200 in.png --out out.png; to JPEG: sips -s format jpeg in.heic --out out.jpg.
+    - Zip: zip -r out.zip folder; unzip x.zip -d folder. Open: open x.pdf, open -a Preview x.png, open "$HOME/Desktop/Memes".
+    - Text files: cat, head -20, wc -l, grep -n words file. Settings: defaults read.
+    - Delete: trash <files> (to the Trash), rm / rm -r (for good). Your home folder and its main folders (Desktop, Documents, Downloads …) can't be deleted themselves, only what is in them.
+    - Only these programs work: ls, find, mdfind, mdls, file, du, cat, head, tail, grep, sort, wc, mkdir, mv, cp, rm, rmdir, trash, touch, zip, unzip, tar, sips, textutil, open, echo, defaults read. No sudo, $(…) or variables except $HOME.
+    - Several run lines in one reply run one after another; when one needs the one before, join them with && in one line.
+    - What a picture shows (a meme or a screenshot) needs your eyes: look at the thumbnails in the picture, or Finder's gallery view (key cmd+4), then move each by its full name.
 
     ## Dragging
     Words: drag, drop, move it to, slide, slider, resize, rearrange

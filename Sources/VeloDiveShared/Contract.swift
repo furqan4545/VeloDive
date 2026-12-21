@@ -632,6 +632,9 @@ public enum Action: Equatable {
     /// Watch the screen for this many seconds (at most 8): the next turn gets a picture of
     /// frames from those seconds, two a second, in one grid.
     case watch(Double)
+    /// A zsh command line, run in the home folder (ShellGuard says what never runs; at most
+    /// ShellGuard.timeoutSeconds). Its output comes back in the next turn. 21 Dec 2026.
+    case shell(String)
 
     /// The actions that make one continuous job (a drawing): several may run in one turn.
     public var isContinuous: Bool {
@@ -662,6 +665,9 @@ public enum Action: Equatable {
         case .draw(let shape): return "Drawing \(shape.name == "ellipse" ? "an" : "a") \(shape.name)"
         case .mouse(let p, _): return p == .down ? "Pressing the mouse" : (p == .up ? "Letting go of the mouse" : "Moving the mouse")
         case .watch(let s): return "Watching the screen for \(Int(s)) s"
+        case .shell(let c):
+            let one = c.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
+            return "Running “\(one.count > 48 ? String(one.prefix(47)) + "…" : one)”"
         }
     }
 }
@@ -694,11 +700,16 @@ public struct ActionResult {
     /// A pointer-free click (BackgroundClick) went to this app; whether it landed is judged on the
     /// next screen (an app that ignores those gets real clicks from then on).
     public var pointerFreePID: pid_t?
+    /// A command line's output (stdout and stderr together, ShellGuard.clipOutput) and exit code.
+    public var output: String?
+    public var exitCode: Int32?
     public init(ok: Bool, message: String, verified: Bool? = nil, fallback: String? = nil,
-                newTargetPID: pid_t? = nil, millis: Double = 0, pointerFreePID: pid_t? = nil) {
+                newTargetPID: pid_t? = nil, millis: Double = 0, pointerFreePID: pid_t? = nil,
+                output: String? = nil, exitCode: Int32? = nil) {
         self.ok = ok; self.message = message; self.verified = verified
         self.fallback = fallback; self.newTargetPID = newTargetPID; self.millis = millis
         self.pointerFreePID = pointerFreePID
+        self.output = output; self.exitCode = exitCode
     }
 }
 

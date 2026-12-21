@@ -142,6 +142,7 @@ final class Executor: ActionExecuting {
         case .draw(let shape): return draw(shape, s)
         case .mouse(let phase, let point): return mouse(phase, point, s)
         case .watch(let seconds): return watch(seconds, s)
+        case .shell(let command): return shell(command, s)
         }
     }
 
