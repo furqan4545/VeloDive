@@ -52,6 +52,12 @@ enum CheckCommand {
         exit(0)
     }
 
+    /// velodive-cli typed "<request>": the text the done check looks for in the focused field.
+    static func typed(_ raw: [String]) {
+        for r in raw { print("\(r)\n  -> checks for: \(BrainModule.lastTypedText(r).map { "“\($0)”" } ?? "nothing")") }
+        exit(0)
+    }
+
     static func shell(_ raw: [String]) {
         let live = raw.contains("--run")
         let lines = raw.filter { $0 != "--run" }

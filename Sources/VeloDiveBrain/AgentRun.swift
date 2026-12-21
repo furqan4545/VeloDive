@@ -259,6 +259,40 @@ final class AgentRun {
 
     /// A `done` the app's own facts contradict ("make it bold" but the font isn't bold; "write
     /// X" but X isn't in the text). Live: Qwen claimed "text is bold" while the app said bold: no.
+    /// The text the request's last "write …" / "type …" asks for: the quoted text after it when
+    /// there is one (`type in the body: "…"`), else the words up to "and", "in the" or a comma.
+    static func lastTypedText(_ lowRequest: String) -> String? {
+        let r = lowRequest
+        var starts: [String.Index] = []
+        for verb in ["write ", "type "] {
+            var from = r.startIndex
+            while let g = r.range(of: verb, range: from..<r.endIndex) {
+                if g.lowerBound == r.startIndex || !r[r.index(before: g.lowerBound)].isLetter { starts.append(g.upperBound) }
+                from = g.upperBound
+            }
+        }
+        guard let start = starts.max() else { return nil }
+        var want = String(r[start...])
+        let quotes = CharacterSet(charactersIn: "\"“”")
+        if let q = want.unicodeScalars.firstIndex(where: { quotes.contains($0) }) {
+            // The quoted text, when the quote opens before any other sentence ("type in the body: "…"").
+            let before = String(want.unicodeScalars[..<q])
+            if !before.contains(".") {
+                let inner = want.unicodeScalars[want.unicodeScalars.index(after: q)...]
+                want = String(String.UnicodeScalarView(inner.prefix { !quotes.contains($0) }))
+                want = want.trimmingCharacters(in: CharacterSet(charactersIn: " '‘’"))
+                // A long text: its start is enough (the focused fact shows only its first ~80 characters).
+                return want.count > 60 ? String(want.prefix(40)) : (want.count >= 2 ? want : nil)
+            }
+        }
+        for stop in [", then", " then ", ", and ", " and then", " and ", " into ", " in the ", " in a ", " in my ",
+                     " on the ", " in safari", " in textedit", " in notes", ",", "."] {
+            if let s = want.range(of: stop) { want = String(want[..<s.lowerBound]) }
+        }
+        want = want.trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”‘’"))
+        return want.count >= 2 && want.count <= 80 ? want : nil
+    }
+
     static func factsContradict(_ request: String, _ facts: [String], shown: [String] = []) -> String? {
         guard !facts.isEmpty else { return nil }
         let r = request.lowercased()
@@ -270,28 +304,14 @@ final class AgentRun {
                 return "Not done: the app says the text is NOT italic (\(f))."
             }
         }
-        // "write I am Ali", "type hello world": that text must be in the focused text.
-        for verb in ["write ", "type "] {
-            guard let range = r.range(of: verb) else { continue }
-            var want = String(r[range.upperBound...])
-            // The understood form quotes the text: `Write "buy milk and eggs" in Notes` wants
-            // what is inside the quotes, " and " included (review finding).
-            let quotes = CharacterSet(charactersIn: "\"“”")
-            if let first = want.unicodeScalars.first, quotes.contains(first) {
-                let inner = want.dropFirst()
-                want = String(inner.prefix { !"\"“”".contains($0) })
-            } else {
-                for stop in [", then", " then ", ", and ", " and then", " and ", " into ", " in the ", " in a ", " in my ",
-                             " on the ", " in safari", " in textedit", " in notes", ",", "."] {
-                    if let s = want.range(of: stop) { want = String(want[..<s.lowerBound]) }
-                }
-            }
-            want = want.trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”‘’"))
-            guard want.count >= 2, want.count <= 80 else { continue }
-            // Normalized: TextEdit's smart quotes and dashes ("I’m", "—") are the same text.
-            // Text anywhere on screen counts too: a request that types into several fields (To,
-            // Subject, body) is past the first one, and Gmail turns a typed address into a chip
-            // (live 22 Dec: done refused 4 times for "team@example.com" while the chip showed it).
+        // "write I am Ali", "type hello world": that text must be in the focused text. Only the
+        // LAST text to type is checked: at done the cursor is in the last field typed into, and an
+        // earlier one may not read back as text (live 22 Dec: `type "team@example.com" in the To
+        // field, … type in the body: "…"` was refused because Gmail shows the address as a chip,
+        // and the model then spent 7 minutes "fixing" a To field that was fine).
+        if let want = lastTypedText(r) {
+            // Normalized: TextEdit's smart quotes and dashes ("I’m", "—") are the same text; text
+            // anywhere on screen counts too.
             if let focused = facts.first(where: { $0.hasPrefix("Focused:") }), focused.contains("character"),
                !TextMatch.contains(focused, want), !shown.contains(where: { TextMatch.contains($0, want) }) {
                 return "Not done: the app's text doesn't contain “\(want)” (\(focused))."

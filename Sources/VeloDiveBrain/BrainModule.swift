@@ -144,6 +144,8 @@ public enum BrainModule {
     /// One planner line. nil = blank, a fence, or not a valid command.
     /// How one reply line is split into lines ("check ok | run ls | grep x" → 2), for velodive-cli parse.
     public static func replyParts(_ line: String) -> [String] { AgentRun.joinedParts(line) }
+    /// The text a request's last "type …" / "write …" asks for (what the done check looks for).
+    public static func lastTypedText(_ request: String) -> String? { AgentRun.lastTypedText(request.lowercased()) }
 
     public static func parseLine(_ line: String) -> Action? {
         return CommandParser.parseAction(line)
