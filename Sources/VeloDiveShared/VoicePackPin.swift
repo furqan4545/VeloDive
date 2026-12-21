@@ -10,9 +10,9 @@
 enum VoicePackPin {
     static let version = 1
     static let url = "https://github.com/furqan4545/VeloDive/releases/download/voicepack-1/VeloDive-VoicePack-1.zip"
-    static let length = 0
-    static let sha256 = ""
-    static let signature = ""
-    static let modelSHA256 = ""
+    static let length = 48387994
+    static let sha256 = "0bf34071cd9cb7a25edcd5129e11473d297becdf3ffb1305b515eecf62ff35b3"
+    static let signature = "mZ5J2I9uaYjH7lCXdXEUAkHO7yDtLzeghjUrqkAhHAnrCSdR1h6gRC08lGvMOUyytqRTdy3YD3+IgKP1GS8ODA=="
+    static let modelSHA256 = "98daf9bcf1c8abf3db374fec4c27a5eda7c58705bb3f180d057b085a72a88bb5"
     static let team = "37P86CG9SS"
 }
