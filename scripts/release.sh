@@ -264,8 +264,15 @@ if (( DRY_RUN )); then
 else
   UPDATE_PUBLIC_KEY="$PINNED_KEYS"
   if [[ "$(head -1 "$UPDATE_PRIVATE_KEY")" == "velodive-update-key 2" && -z "${UPDATE_KEY_PASSPHRASE:-}" ]]; then
-    read -rs "UPDATE_KEY_PASSPHRASE?Passphrase for $UPDATE_PRIVATE_KEY: " < /dev/tty || die "no passphrase for the encrypted private key"
-    print
+    # The login keychain first (service velodive-update-key, account release; save it once with
+    # security add-generic-password -s velodive-update-key -a release -w), else ask on the terminal.
+    UPDATE_KEY_PASSPHRASE=$(security find-generic-password -s velodive-update-key -a release -w 2>/dev/null) || UPDATE_KEY_PASSPHRASE=""
+    if [[ -n "$UPDATE_KEY_PASSPHRASE" ]]; then
+      print "Passphrase for $UPDATE_PRIVATE_KEY: from the login keychain (velodive-update-key)"
+    else
+      read -rs "UPDATE_KEY_PASSPHRASE?Passphrase for $UPDATE_PRIVATE_KEY: " < /dev/tty || die "no passphrase for the encrypted private key"
+      print
+    fi
   fi
   export UPDATE_KEY_PASSPHRASE="${UPDATE_KEY_PASSPHRASE:-}"
   # What the copies out there trust: the published release's keys, or (for the first release) the pinned ones.
