@@ -75,6 +75,22 @@ public final class CaramelSpeaker: NSObject, ReplySpeaking, URLSessionDataDelega
     /// and Bluetooth headphones busy).
     var idleTimer: Timer?
 
+    /// When sound last came out (or the output was started): a line after a quiet spell gets a
+    /// lead-in of silence, because an output waking up swallows its first fraction of a second
+    /// (22 Dec 2026, the user: "half a word is cut off at the beginning of every sentence";
+    /// several ready-made lines start with the voice right at their first sample).
+    var lastSoundAt: Double = 0
+    /// The first buffer of the streamed line being started still needs its lead-in.
+    var leadInPending = false
+    /// A request is running: the output stays on (holdOutput), so its replies start warm.
+    var outputHeld = false
+    /// The silence a line gets after a quiet spell, and how long "quiet" is.
+    static let leadInSeconds: Double = 0.3
+    static let coldAfterMillis: Double = 1500
+    /// The output stops this long after the last line (a running output keeps the Mac awake and
+    /// Bluetooth headphones busy); 4 s made nearly every reply start on a sleeping output.
+    static let idleStopSeconds: Double = 20
+
     /// Lines made ahead of time: "voice␟text" -> 48 kHz mono samples (prepare).
     var clips: [String: [Float]] = [:]
     /// Lines still to make, in order, and failed tries per line.
@@ -132,6 +148,7 @@ public final class CaramelSpeaker: NSObject, ReplySpeaking, URLSessionDataDelega
         waiting = nil
         current = nil
         leftover = Data()
+        leadInPending = false
         queuedBuffers = 0
         streamDone = false
         if wired, audio.isRunning { player.stop() }
@@ -229,7 +246,9 @@ public final class CaramelSpeaker: NSObject, ReplySpeaking, URLSessionDataDelega
     private func send(_ text: String, voice: String) {
         idleTimer?.invalidate(); idleTimer = nil
         cancelMaking()      // a real line goes first; the ready-made one is made again later
+        let cold = isCold()
         guard startAudio() else { return }
+        leadInPending = cold
         current = (text, voice)
         audioEndsAt = nowMillis()
         var req = URLRequest(url: CaramelSpeaker.base.appendingPathComponent("speak"))
@@ -307,10 +326,51 @@ public final class CaramelSpeaker: NSObject, ReplySpeaking, URLSessionDataDelega
         // play() on a stopped engine (it raises); end the line.
         guard audio.isRunning else { stop(); return }
         if !player.isPlaying { player.play() }
+        if leadInPending {
+            leadInPending = false
+            scheduleLeadIn()
+        }
         player.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async { self?.bufferPlayed(gen) }
         }
         setSpeaking(true)
+    }
+
+    /// The output has been quiet (or off) long enough to have gone to sleep.
+    func isCold() -> Bool {
+        return !audio.isRunning || (!isSpeaking && nowMillis() - lastSoundAt > CaramelSpeaker.coldAfterMillis)
+    }
+
+    /// Silence ahead of a line, so the output is awake when the first word comes.
+    func scheduleLeadIn() {
+        let frames = AVAudioFrameCount(48_000 * CaramelSpeaker.leadInSeconds)
+        guard let silence = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: frames) else { return }
+        silence.frameLength = frames
+        if let d = silence.floatChannelData?[0] { memset(d, 0, Int(frames) * 4) }
+        player.scheduleBuffer(silence, completionHandler: nil)
+        audioEndsAt = max(audioEndsAt, nowMillis()) + CaramelSpeaker.leadInSeconds * 1000
+    }
+
+    /// While a request runs, keep the output on so its replies don't start on a sleeping output;
+    /// let go, and it stops idleStopSeconds after the last line.
+    public func holdOutput(_ hold: Bool) {
+        guard hold != outputHeld else { return }
+        outputHeld = hold
+        if hold {
+            idleTimer?.invalidate(); idleTimer = nil
+            if startAudio() { lastSoundAt = nowMillis() }
+        } else if !isSpeaking {
+            scheduleIdleStop()
+        }
+    }
+
+    func scheduleIdleStop() {
+        idleTimer?.invalidate()
+        idleTimer = Timer.scheduledTimer(withTimeInterval: CaramelSpeaker.idleStopSeconds, repeats: false) { [weak self] _ in
+            guard let self = self, !self.isSpeaking, !self.outputHeld, self.task == nil, self.audio.isRunning else { return }
+            self.player.stop()
+            self.audio.stop()
+        }
     }
 
     public func urlSession(_ session: URLSession, task t: URLSessionTask, didCompleteWithError error: Error?) {
@@ -337,6 +397,7 @@ public final class CaramelSpeaker: NSObject, ReplySpeaking, URLSessionDataDelega
     }
 
     func bufferPlayed(_ gen: Int) {
+        lastSoundAt = nowMillis()
         guard gen == generation else { return }
         queuedBuffers = max(0, queuedBuffers - 1)
         if streamDone && queuedBuffers == 0 { setSpeaking(false) }
@@ -345,12 +406,8 @@ public final class CaramelSpeaker: NSObject, ReplySpeaking, URLSessionDataDelega
     func setSpeaking(_ on: Bool) {
         if !on, !toMake.isEmpty, !preparingHeld { scheduleMake(after: 2) }
         if !on {
-            idleTimer?.invalidate()
-            idleTimer = Timer.scheduledTimer(withTimeInterval: 4, repeats: false) { [weak self] _ in
-                guard let self = self, !self.isSpeaking, self.task == nil, self.audio.isRunning else { return }
-                self.player.stop()
-                self.audio.stop()
-            }
+            lastSoundAt = nowMillis()
+            if !outputHeld { scheduleIdleStop() } else { idleTimer?.invalidate(); idleTimer = nil }
         }
         if !on { outputLevel = 0 }
         guard on != isSpeaking else { return }
@@ -417,6 +474,7 @@ extension CaramelSpeaker {
     /// Plays a ready-made line at once (after stop()).
     func play(_ samples: [Float], line: String, voice: String) -> Bool {
         idleTimer?.invalidate(); idleTimer = nil
+        let cold = isCold()
         guard !samples.isEmpty, startAudio(),
               let buf = AVAudioPCMBuffer(pcmFormat: format, frameCapacity: AVAudioFrameCount(samples.count)) else { return false }
         buf.frameLength = AVAudioFrameCount(samples.count)
@@ -427,8 +485,10 @@ extension CaramelSpeaker {
         let gen = generation
         queuedBuffers = 1
         streamDone = true
-        let seconds = Double(samples.count) / 48_000
-        audioEndsAt = nowMillis() + seconds * 1000
+        audioEndsAt = nowMillis()
+        if cold { scheduleLeadIn() }
+        let seconds = Double(samples.count) / 48_000 + (cold ? CaramelSpeaker.leadInSeconds : 0)
+        audioEndsAt += Double(samples.count) / 48.0
         player.scheduleBuffer(buf, completionCallbackType: .dataPlayedBack) { [weak self] _ in
             DispatchQueue.main.async { self?.bufferPlayed(gen) }
         }

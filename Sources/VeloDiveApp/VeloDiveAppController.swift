@@ -293,8 +293,11 @@ public final class VeloDiveAppController: NSObject {
             roles.start()
             self.roleFeed = roles
         }
-        // 5. Windows people asked for.
-        let wantsOnboarding = !settings.onboardingDone || arguments.contains("--onboarding")
+        // 5. Windows people asked for. Without Microphone, Accessibility and Screen Recording
+        // VeloDive can't work: the setup window asks for them first, and nothing else opens
+        // (the user, 22 Dec 2026, after a new signature dropped Accessibility).
+        let needsPermissions = settings.onboardingDone && missingRequiredPermission
+        let wantsOnboarding = !settings.onboardingDone || arguments.contains("--onboarding") || needsPermissions
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
             if arguments.contains("--allow-cli") {
@@ -302,7 +305,7 @@ public final class VeloDiveAppController: NSObject {
                 channel.start()
                 self.cli = channel
             }
-            if wantsOnboarding { self.showOnboarding() }
+            if wantsOnboarding { self.showOnboarding(permissionsOnly: needsPermissions && !arguments.contains("--onboarding")) }
         }
         // 6. At idle: build the HUD and the Command panel so the first press is instant.
         DispatchQueue.main.asyncAfter(deadline: .now() + 0.5) { [weak self] in
@@ -418,7 +421,9 @@ public final class VeloDiveAppController: NSObject {
     }
 
     @objc private func handleReopen(_ event: NSAppleEventDescriptor, withReply reply: NSAppleEventDescriptor) {
-        if settings.onboardingDone { showSettings(nil) } else { showOnboarding() }
+        if !settings.onboardingDone { showOnboarding() }
+        else if missingRequiredPermission { showOnboarding(permissionsOnly: true) }
+        else { showSettings(nil) }
     }
 
     private func shutdown() {
@@ -471,15 +476,29 @@ public final class VeloDiveAppController: NSObject {
     @objc func showSettings(_ sender: Any?) { showSettings(pane: nil) }
 
     func showSettings(pane: SettingsPane?) {
+        if missingRequiredPermission {
+            showOnboarding(permissionsOnly: settings.onboardingDone)
+            return
+        }
         if settingsWindow == nil { settingsWindow = SettingsWindowController(model: self) }
         settingsWindow?.show(pane: pane)
     }
 
     @objc func showSetupGuide(_ sender: Any?) { showOnboarding() }
 
-    func showOnboarding() {
+    /// Microphone, Accessibility and Screen Recording: VeloDive can't work without any of them.
+    var missingRequiredPermission: Bool {
+        [Permission.microphone, .accessibility, .screenRecording].contains { deps.permissions.state($0) != .granted }
+    }
+
+    func showOnboarding() { showOnboarding(permissionsOnly: false) }
+
+    /// The setup window; `permissionsOnly`: just its permissions step (setup is done, but a
+    /// permission is missing), with Done instead of the other steps.
+    func showOnboarding(permissionsOnly: Bool) {
+        if let o = onboarding, o.permissionsOnly && !permissionsOnly { o.close(); onboarding = nil }
         if onboarding == nil {
-            let w = OnboardingWindowController(model: self)
+            let w = OnboardingWindowController(model: self, permissionsOnly: permissionsOnly)
             w.onClose = { [weak self] in self?.onboarding = nil }
             onboarding = w
         }

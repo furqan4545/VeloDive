@@ -799,6 +799,8 @@ public protocol ReplySpeaking: AnyObject {
     func holdPreparing(_ hold: Bool)
     /// Forgets the lines still to make (talk-back or "On it" turned off).
     func cancelPreparing()
+    /// true while a request runs: the speaker output stays on so replies start whole.
+    func holdOutput(_ hold: Bool)
 }
 
 extension ReplySpeaking {
@@ -812,6 +814,7 @@ extension ReplySpeaking {
     public func isPrepared(_ text: String, voice: String) -> Bool { true }
     public func holdPreparing(_ hold: Bool) {}
     public func cancelPreparing() {}
+    public func holdOutput(_ hold: Bool) {}
 }
 
 /// The two voices of Caramel-2 that VeloDive talks back with (Settings.talkBackVoice); one

@@ -43,13 +43,28 @@ final class Permissions: PermissionChecking {
         let done: (PermissionState) -> Void = { s in DispatchQueue.main.async { completion(s) } }
         switch p {
         case .microphone:
-            // Needs NSMicrophoneUsageDescription in the app's Info.plist.
-            AVCaptureDevice.requestAccess(for: .audio) { _ in done(self.state(.microphone)) }
+            // Needs NSMicrophoneUsageDescription in the app's Info.plist. Refused before: macOS never
+            // asks again, so VeloDive's own answer is cleared first and the prompt comes back.
+            let refused = AVCaptureDevice.authorizationStatus(for: .audio) == .denied
+            DispatchQueue.global(qos: .userInitiated).async {
+                if refused { Permissions.resetOwn("Microphone") }
+                AVCaptureDevice.requestAccess(for: .audio) { _ in done(self.state(.microphone)) }
+            }
         case .accessibility:
             asked.set(true, forKey: Permissions.askedKey(p))
-            let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
-            let trusted = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
-            done(trusted ? .granted : .denied)
+            if AXIsProcessTrusted() { done(.granted); return }
+            // Not trusted, even when System Settings shows VeloDive switched on: that switch can
+            // belong to an earlier copy signed another way (a development build before the
+            // Developer ID release, 22 Dec 2026: "on" in the list, refused in the app). Clearing
+            // VeloDive's own entry first (tccutil, only this app's) lets macOS add this copy fresh.
+            DispatchQueue.global(qos: .userInitiated).async {
+                Permissions.resetOwn("Accessibility")
+                DispatchQueue.main.async {
+                    let key = kAXTrustedCheckOptionPrompt.takeUnretainedValue() as String
+                    let trusted = AXIsProcessTrustedWithOptions([key: true] as CFDictionary)
+                    done(trusted ? .granted : .denied)
+                }
+            }
         case .screenRecording:
             let askedBefore = asked.bool(forKey: Permissions.askedKey(p))
             asked.set(true, forKey: Permissions.askedKey(p))
@@ -77,14 +92,19 @@ final class Permissions: PermissionChecking {
 
     /// `tccutil reset ScreenCapture <this app>`: forgets VeloDive's Screen Recording answer (and
     /// any stale name macOS kept for it), so the next request shows the prompt again.
-    static func resetScreenCapture() {
-        guard let id = Bundle.main.bundleIdentifier else { return }
+    static func resetScreenCapture() { resetOwn("ScreenCapture") }
+
+    /// `tccutil reset <service> <this app>`: forgets VeloDive's own answer for one permission (never
+    /// another app's), so macOS asks again and lists this copy. Only VeloDive.app (not velodive-cli).
+    static func resetOwn(_ service: String) {
+        guard Bundle.main.bundlePath.hasSuffix(".app"), let id = Bundle.main.bundleIdentifier else { return }
         let t = Process()
         t.executableURL = URL(fileURLWithPath: "/usr/bin/tccutil")
-        t.arguments = ["reset", "ScreenCapture", id]
+        t.arguments = ["reset", service, id]
         t.standardOutput = FileHandle.nullDevice
         t.standardError = FileHandle.nullDevice
         do { try t.run(); t.waitUntilExit() } catch { return }
+        Log.info("permissions: cleared VeloDive's own \(service) entry (tccutil, exit \(t.terminationStatus)) before asking again", "control")
     }
 
     /// The asker started by an earlier press, still waiting on its prompt.

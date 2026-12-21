@@ -49,11 +49,15 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     /// the next page's main button, which sits in the same place and means something else.
     private var shownAt: CFTimeInterval = 0
 
-    init(model: AppModel) {
+    /// Only the permissions step (setup was finished, a permission went missing): Done closes it.
+    let permissionsOnly: Bool
+
+    init(model: AppModel, permissionsOnly: Bool = false) {
         self.model = model
+        self.permissionsOnly = permissionsOnly
         // Every page has a stop on the track; the voice page is flown past when a voice model is
         // ready by then (the launch scan may still be running when this window opens).
-        pages = Page.allCases
+        pages = permissionsOnly ? [.permissions] : Page.allCases
 
         // The saved choice only while the guide is unfinished (like the saved page).
         let saved = model.settings.onboardingDone ? nil
@@ -77,7 +81,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
         buildChrome()
 
         var start = 0
-        if !model.settings.onboardingDone,
+        if !permissionsOnly, !model.settings.onboardingDone,
            let raw = model.settings.defaults.string(forKey: OnboardingWindowController.pageKey),
            let page = Page(rawValue: raw), let i = pages.firstIndex(of: page) {
             start = i
@@ -343,7 +347,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
 
     private func updateButtons() {
         guard let page = current?.page else { return }
-        nextButton.title = page.primaryTitle
+        nextButton.title = permissionsOnly ? "Done" : page.primaryTitle
         nextButton.isEnabled = page.primaryEnabled
         nextButton.style = page.primaryProminent ? .primary : .secondary
         backButton.isHidden = index == 0

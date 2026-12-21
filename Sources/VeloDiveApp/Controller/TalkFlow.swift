@@ -557,6 +557,7 @@ extension VeloDiveAppController {
         if forNewWords { deps.agent.cancelForNewWords() } else { deps.agent.cancel() }
         ackWaiting = nil
         deps.speaker?.holdPreparing(false)
+        deps.speaker?.holdOutput(false)
         currentStep = nil
         hud.passesClicksThrough = false
         aiViewFeed?.reset()

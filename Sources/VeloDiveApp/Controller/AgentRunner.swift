@@ -44,6 +44,7 @@ extension VeloDiveAppController {
         showHUD(.acting(step: "Working on it", heard: text))
         Log.info("run #\(id) (\(origin == .voice ? "voice" : origin == .typed ? "typed" : "cli"), \(currentRunMode.rawValue)\(dryRun ? ", dry run" : ""))", "run")
         deps.speaker?.holdPreparing(true)   // no "On it" line is made while a request runs
+        if mayTalkBack { deps.speaker?.holdOutput(true) }   // replies start on a warm output
         acknowledgeRequest(text)      // "On it" out loud (Acknowledge.swift)
 
         // "Your runs" per model (Settings › Brain): every run that asked a model, even one a
@@ -163,6 +164,7 @@ extension VeloDiveAppController {
         roleFeed?.reset()
         // Out loud too, when Speak replies is on (TalkBack.swift).
         speakRunResult(success: success, summary: summary)
+        deps.speaker?.holdOutput(false)
 
         if success, let q = lastAsked {
             // The next request is the answer: talking replaces this, else it stays 30 s.

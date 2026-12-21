@@ -186,6 +186,11 @@ extension VeloDiveAppController {
     }
 
     func showCommandPanel() {
+        // Without the permissions VeloDive can't act: the setup window asks for them instead.
+        if missingRequiredPermission {
+            showOnboarding(permissionsOnly: settings.onboardingDone)
+            return
+        }
         if commandPanel == nil { makeCommandPanel() }
         guard let p = commandPanel else { return }
         if p.isVisible { p.close() } else { p.show() }
