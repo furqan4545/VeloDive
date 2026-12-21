@@ -47,7 +47,7 @@ final class PermissionsSection: SectionView {
             accessory = Rows.status("Allowed")
         } else {
             let title: String
-            if state == .denied && (p == .microphone || p == .speechRecognition) {
+            if state == .denied && p == .speechRecognition {
                 title = "Open \(UI.systemSettingsName)"
             } else {
                 title = "Allow \(PermissionsSection.name(p))"

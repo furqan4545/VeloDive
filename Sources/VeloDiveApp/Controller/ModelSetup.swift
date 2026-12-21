@@ -668,9 +668,12 @@ extension VeloDiveAppController: AppModel {
 
     func requestPermission(_ p: Permission) {
         let state = deps.permissions.state(p)
-        // Screen Recording always asks again: the request brings macOS's prompt back (and puts
-        // VeloDive in System Settings' list). The others, once refused, are switched on in Settings.
-        if state == .denied, p != .screenRecording {
+        // Microphone, Accessibility and Screen Recording always ask again: the request clears
+        // VeloDive's own refused or stale entry first (Permissions.request), so macOS's prompt
+        // comes back and this copy is listed fresh. 1.0.1 still opened System Settings for an
+        // Accessibility it had asked about before, so a switch left on for the old dev build
+        // stayed on and nothing changed (22 Dec 2026). Speech Recognition can't be reset that way.
+        if state == .denied, p == .speechRecognition {
             deps.permissions.openSettings(for: p)
             return
         }

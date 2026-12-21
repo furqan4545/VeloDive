@@ -912,7 +912,7 @@ final class OnboardingPermissionsPage: OnboardingPage {
         if state == .granted {
             accessory = Glass.done("Allowed")
         } else {
-            let denied = state == .denied && (p == .microphone || p == .speechRecognition)
+            let denied = state == .denied && p == .speechRecognition
             let title = denied ? "Open Settings…" : "Turn On…"
             let b = GlassButton(title, style: .secondary, small: true) { [weak self] in self?.model.requestPermission(p) }
             b.setAccessibilityLabel("\(title.replacingOccurrences(of: "…", with: "")) \(PermissionsSection.name(p))")
