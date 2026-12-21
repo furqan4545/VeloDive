@@ -60,6 +60,14 @@ public enum ShellGuard {
                               "Applications", "Library", "Sites", "Developer", "Creative Cloud Files", "iCloud Drive",
                               "Dropbox", "Google Drive", "OneDrive"]
 
+    /// The command only looks (ls, find, cat, grep, echo, defaults read …): it changes no file.
+    public static func onlyReads(_ command: String) -> Bool {
+        guard case .allow(_, let used) = check(command), !used.isEmpty else { return false }
+        return used.allSatisfy { p in
+            switch programs[p] { case .read?, .print?, .defaults?: return p != "say"; default: return false }
+        }
+    }
+
     /// The program names, for the prompt.
     public static var allowedPrograms: [String] { programs.keys.sorted() }
 

@@ -83,7 +83,8 @@ enum HowTo {
     - Delete: trash <files> (to the Trash), rm / rm -r (for good). Your home folder and its main folders (Desktop, Documents, Downloads …) can't be deleted themselves, only what is in them.
     - Only these programs work: ls, find, mdfind, mdls, file, du, cat, head, tail, grep, sort, wc, mkdir, mv, cp, rm, rmdir, trash, touch, zip, unzip, tar, sips, textutil, open, echo, defaults read. No sudo, $(…) or variables except $HOME.
     - Several run lines in one reply run one after another; when one needs the one before, join them with && in one line.
-    - What a picture shows (a meme or a screenshot) needs your eyes: look at the thumbnails in the picture, or Finder's gallery view (key cmd+4), then move each by its full name.
+    - What picture files show (memes, faces …), only when the request asks for that: look "$HOME/Desktop/Screenshots" shows 26 at a time, lettered, with their names; move the ones that fit by full name in one mv, then look at the next 26 (look "$HOME/Desktop/Screenshots" 27).
+    - Clean up / tidy a folder: sort the files by name and kind (Screenshots, Screen Recordings, Images, Videos, Documents …) in one or two run lines: mkdir -p the folders && mv by name patterns. Then list it once and write done. Don't look at pictures unless the request names what they show.
     - Don't list the same folder again when its output is still above and nothing moved since: act on it. If you can't tell some pictures apart, move the ones you can (the rest by name pattern into one folder), say which you couldn't sort, and write done.
 
     ## Dragging

@@ -87,6 +87,15 @@ enum Understand {
     nothing else ("remove the blurry ones from this album" -> Means: Remove the 2nd and 5th photos \
     from the album "Trip" in Photos).
 
+    Cleaning up, tidying or organizing files means sorting them by their names and kinds into \
+    folders (Screenshots, Screen Recordings, Images, Videos, Documents, Archives …), reusing folders \
+    that are already there when they fit; files only, the folders already there stay as they are. \
+    Never sort by what pictures show (memes, faces, blurry ones) unless these very words ask for \
+    it: an earlier request that did is not carried over to a new clean-up. Example: "there's a mess \
+    on my desktop, put the files into their folders" -> Means: Clean up the Desktop: move the \
+    screenshots into a "Screenshots" folder, the screen recordings into "Screen Recordings", and \
+    the other files into folders by kind.
+
     Requests often build on the ones before, over several turns. When the new words point back \
     ("it", "that", "there", "the first one", "the same", "instead", "again", "now do …", "on \
     YouTube" with no search words) or leave out what to act on, carry over everything they didn't \

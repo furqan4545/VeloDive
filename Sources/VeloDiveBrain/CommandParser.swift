@@ -97,8 +97,19 @@ enum CommandParser {
             return .command(.action(.shell(c)))
         case "look":
             let r = trimTrailingPunct(rest).lowercased()
-            guard r.isEmpty || r == "at the screen" || r == "at screen" else { return .reject("look takes nothing after it") }
-            return .command(.action(.look))
+            if r.isEmpty || r == "at the screen" || r == "at screen" { return .command(.action(.look)) }
+            // look "$HOME/Desktop/Screenshots" [27]: that folder's pictures, 26 at a time.
+            var spec = rest.trimmingCharacters(in: .whitespaces)
+            var from = 1
+            if let sp = spec.lastIndex(of: " "), let n = Int(spec[spec.index(after: sp)...]), n >= 1 {
+                from = n
+                spec = String(spec[..<sp]).trimmingCharacters(in: .whitespaces)
+            }
+            spec = unquote(spec)
+            guard spec.contains("/") || spec.contains("*") || spec.hasPrefix("~") || spec.hasPrefix("$") else {
+                return .reject("look takes nothing, or a folder of pictures: look \"$HOME/Desktop/Screenshots\"")
+            }
+            return .command(.action(.lookFiles(spec, from)))
         case "say", "tell", "answer", "reply":
             let text = unquote(rest.trimmingCharacters(in: .whitespaces))
             guard !text.isEmpty else { return .reject("say needs a message") }

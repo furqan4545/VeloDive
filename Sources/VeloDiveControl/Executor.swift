@@ -135,6 +135,11 @@ final class Executor: ActionExecuting {
         case .scroll(let dir, let amount, let n): return scroll(dir, amount, n, s)
         case .wait(let seconds): return wait(seconds, s)
         case .look: return ActionResult(ok: true, message: "I'll look at the screen next.")
+        case .lookFiles(let spec, let from):
+            let (sheet, problem) = ContactSheet.make(spec, from: from)
+            guard let s = sheet else { return ActionResult(ok: false, message: "Couldn't show the pictures: \(problem ?? "unknown reason")") }
+            return ActionResult(ok: true, message: "Showing \(s.shown) of \(s.total) pictures, lettered A-\(Array("ABCDEFGHIJKLMNOPQRSTUVWXYZ")[s.shown - 1])",
+                                verified: true, output: s.legend, image: s.jpeg)
         case .say(let text): return ActionResult(ok: true, message: text)
         case .done(let summary): return ActionResult(ok: true, message: summary ?? "Done.")
         case .system(let a): return system(a, s)

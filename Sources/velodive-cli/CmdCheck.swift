@@ -36,6 +36,22 @@ enum CheckCommand {
         exit(0)
     }
 
+    /// velodive-cli sheet <folder or pattern> [from] [--out file.jpg]: the picture `look <folder>`
+    /// sends the model (26 lettered thumbnails) and its list of names, without the app.
+    static func sheet(_ raw: [String]) {
+        var args = raw
+        var out = NSTemporaryDirectory() + "velodive-sheet.jpg"
+        if let i = args.firstIndex(of: "--out"), i + 1 < args.count { out = args[i + 1]; args.removeSubrange(i...(i + 1)) }
+        guard let spec = args.first else { CLI.usageError("sheet needs a folder, e.g. velodive-cli sheet \"$HOME/Desktop/Screenshots\" [27]") }
+        let from = args.count > 1 ? Int(args[1]) ?? 1 : 1
+        let t0 = Date()
+        let (s, problem) = ContactSheet.make(spec, from: from)
+        guard let sheet = s else { print("not shown: \(problem ?? "?")"); exit(1) }
+        try? sheet.jpeg.write(to: URL(fileURLWithPath: out))
+        print("\(sheet.legend)\n\n\(sheet.jpeg.count / 1024) KB in \(Int(Date().timeIntervalSince(t0) * 1000)) ms -> \(out)")
+        exit(0)
+    }
+
     static func shell(_ raw: [String]) {
         let live = raw.contains("--run")
         let lines = raw.filter { $0 != "--run" }

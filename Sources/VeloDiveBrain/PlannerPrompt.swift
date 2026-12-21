@@ -54,6 +54,9 @@ enum PlannerPrompt {
     waitfor <words> [secs] (wait until a NEW button or text with those words appears, at most 90 s: waitfor Skip 30; \
     it may also be the line right after an action: press #5 then waitfor Saved)
     look                   (only when there is no picture)
+    look <folder> [from]   (what picture FILES show: next turn you see up to 26 of them at once, lettered A-Z, \
+    with their names: look "$HOME/Desktop/Screenshots", then look "$HOME/Desktop/Screenshots" 27 for the next 26. \
+    Only when the request is about what pictures show; never for sorting by name)
     say <text>
     next [short summary]   (the plan's current step is done: you get the next step)
     done [short summary]

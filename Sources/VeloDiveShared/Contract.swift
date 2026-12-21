@@ -618,6 +618,9 @@ public enum Action: Equatable {
     case scroll(ScrollDirection, Int, Int?) // direction, amount (lines*), optional element #N
     case wait(Double)                      // seconds, capped at 5
     case look                              // ask for a screenshot next turn
+    /// Up to 26 pictures from a folder or pattern (from the Nth), as one lettered picture the
+    /// model sees next turn (VeloDiveControl/ContactSheet.swift). 22 Dec 2026.
+    case lookFiles(String, Int)
     case say(String)                       // tell the user something (HUD)
     case system(SystemAction)
     case done(String?)
@@ -658,6 +661,7 @@ public enum Action: Equatable {
         case .scroll(let d, _, _): return "Scrolling \(d.rawValue)"
         case .wait: return "Waiting"
         case .look: return "Looking at the screen"
+        case .lookFiles(let s, _): return "Looking at the pictures in \((s as NSString).lastPathComponent)"
         case .say(let s): return s
         case .system(let a): return a.rawValue
         case .done(let s): return s ?? "Done"
@@ -703,13 +707,15 @@ public struct ActionResult {
     /// A command line's output (stdout and stderr together, ShellGuard.clipOutput) and exit code.
     public var output: String?
     public var exitCode: Int32?
+    /// A picture for the model's next turn (look <folder>: the lettered thumbnails), JPEG.
+    public var image: Data?
     public init(ok: Bool, message: String, verified: Bool? = nil, fallback: String? = nil,
                 newTargetPID: pid_t? = nil, millis: Double = 0, pointerFreePID: pid_t? = nil,
-                output: String? = nil, exitCode: Int32? = nil) {
+                output: String? = nil, exitCode: Int32? = nil, image: Data? = nil) {
         self.ok = ok; self.message = message; self.verified = verified
         self.fallback = fallback; self.newTargetPID = newTargetPID; self.millis = millis
         self.pointerFreePID = pointerFreePID
-        self.output = output; self.exitCode = exitCode
+        self.output = output; self.exitCode = exitCode; self.image = image
     }
 }
 

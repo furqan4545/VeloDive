@@ -202,6 +202,13 @@ final class AgentRun {
     var shellSeen: [String: String] = [:]
     /// The last run line repeated an earlier one exactly (same command, same output).
     var lastShellRepeated = false
+    /// Turns in a row whose actions only listed or read files. Two get a push to act; at
+    /// lookingStop the run ends (live 22 Dec: 9 turns of ls variations, nothing moved).
+    var lookingTurns = 0
+    var lookingCountedTurn = -1
+    static let lookingStop = 5
+    /// look <folder>: the lettered thumbnails, shown as a second picture next turn.
+    var pendingSheet: Data?
     /// When the last action's answer came back (its strokes, presses or keys were done).
     var lastActionEndedAt: Double = 0
     /// The visual settle after the last action: true = the window went quiet before its limit,
@@ -1149,6 +1156,12 @@ final class AgentRun {
                 : result.ok ? Outcome.status(result)
                 : "failed: \(result.message)"
             self.history.append("\(line) -> \(status)")
+            self.countLooking(action, result)
+            if case .lookFiles(let spec, let from) = action, !timedOut {
+                if let legend = result.output { self.commandOutputs.append("$ look \(spec)\(from > 1 ? " \(from)" : "")\n" + legend) }
+                else if !result.ok { self.commandOutputs.append("$ look \(spec)\n" + result.message) }
+                self.pendingSheet = result.image
+            }
             if case .shell(let command) = action, !timedOut {
                 let head = "$ \(command)\n(" + (result.exitCode.map { "exit \($0)" } ?? (result.ok ? "done" : "not run")) + ")"
                 let out = result.output ?? (result.ok ? "" : result.message)
@@ -1166,6 +1179,26 @@ final class AgentRun {
                 if self.recentCommandOutputs.count > 3 { self.recentCommandOutputs.removeFirst() }
             }
             done(result)
+        }
+    }
+
+    /// Counts turns that only looked at files; any action that does something starts over.
+    func countLooking(_ action: Action, _ result: ActionResult) {
+        switch action {
+        case .shell(let c) where result.ok && ShellGuard.onlyReads(c):
+            guard lookingCountedTurn != turnNumber else { return }
+            lookingCountedTurn = turnNumber
+            lookingTurns += 1
+            if lookingTurns >= 2 {
+                feedback.append("You have only listed or read files for \(lookingTurns) turns in a row; that changes nothing. "
+                    + "Act now on the output above: make the folders and move the files (mkdir -p … && mv …). "
+                    + "If everything is already where it belongs, write done with a short summary."
+                    + (lookingTurns >= AgentRun.lookingStop - 1 ? " One more turn of only listing ends the task." : ""))
+            }
+        case .look, .lookFiles, .wait, .watch, .say:
+            return
+        default:
+            lookingTurns = 0
         }
     }
 
@@ -1472,6 +1505,7 @@ final class AgentRun {
         case .scroll: return "scroll"
         case .wait: return "wait"
         case .look: return "look"
+        case .lookFiles: return "look"
         case .say: return "say"
         case .system(let s): return s.rawValue
         case .done: return "done"
@@ -1502,6 +1536,7 @@ final class AgentRun {
         case .scroll(let d, let amount, let n): return "scroll \(d.rawValue) \(amount)" + (n.map { " #\($0)" } ?? "")
         case .wait(let s): return "wait \(s)"
         case .look: return "look"
+        case .lookFiles(let s, let from): return "look \(s)" + (from > 1 ? " \(from)" : "")
         case .say(let s): return "say \(s)"
         case .system(let s): return s.rawValue
         case .done(let s): return "done" + (s.map { " \($0)" } ?? "")

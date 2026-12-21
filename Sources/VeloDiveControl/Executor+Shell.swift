@@ -66,7 +66,8 @@ extension Executor {
                                 newTargetPID: opened, millis: r.millis, output: out, exitCode: r.exitCode)
         }
         if r.exitCode != 0 {
-            let first = out.split(separator: "\n").first.map(String.init) ?? ""
+            let outLines = out.split(separator: "\n").map(String.init)
+            let first = outLines.first { l in programs.contains { l.hasPrefix($0 + ":") } } ?? outLines.first ?? ""
             return ActionResult(ok: false, message: "It failed (exit \(r.exitCode))\(first.isEmpty ? "" : ": \(first)")",
                                 verified: false, millis: r.millis, output: out, exitCode: r.exitCode)
         }

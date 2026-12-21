@@ -73,6 +73,7 @@ enum Fmt {
             return "scroll \(d.rawValue) \(amount)" + (element.map { " #\($0)" } ?? "")
         case .wait(let s): return "wait \(num(s))"
         case .look: return "look"
+        case .lookFiles(let s, let from): return "look \(s)" + (from > 1 ? " \(from)" : "")
         case .say(let t): return "say \(t)"
         case .system(let a): return "system \(a.rawValue)"
         case .done(let s): return s.map { "done \($0)" } ?? "done"
@@ -120,6 +121,7 @@ enum Fmt {
             if let e = element { d["element"] = e }
         case .wait(let s): d["kind"] = "wait"; d["seconds"] = s
         case .look: d["kind"] = "look"
+        case .lookFiles(let s, let from): d["kind"] = "lookFiles"; d["path"] = s; d["from"] = from
         case .say(let t): d["kind"] = "say"; d["text"] = t
         case .system(let a): d["kind"] = "system"; d["system"] = a.rawValue
         case .done(let s): d["kind"] = "done"; if let s = s { d["summary"] = s }

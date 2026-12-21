@@ -211,6 +211,11 @@ extension AgentRun {
         // No turn limit (21 Dec 2026, the user: "there should be no limit"): a run goes on until
         // it's done or the person stops it (Stop, "stop", Esc twice). It stops by itself only when
         // it's stuck: six turns in a row whose actions changed nothing on screen.
+        if lookingTurns >= AgentRun.lookingStop {
+            Log.info("turn \(turnNumber): only listed files for \(lookingTurns) turns; stopping", "brain")
+            finish(false, "Stopped: I only listed files for \(lookingTurns) steps in a row and moved nothing more.")
+            return
+        }
         if turnNumber - lastProgressTurn > AgentRun.stuckTurns {
             Log.info("turn \(turnNumber): nothing changed for \(AgentRun.stuckTurns) turns; stopping", "brain")
             finish(false, "Stopped: nothing changed for \(AgentRun.stuckTurns) steps"
@@ -692,6 +697,14 @@ extension AgentRun {
                      + "\(g.changes) changed (\(w.why))", "brain")
         }
         pendingWatch = nil
+        // look <folder>: the lettered thumbnails go with this turn (their names are under Command output).
+        if let sheet = pendingSheet {
+            images.append(sheet)
+            userText += "\n\nThe second picture shows the pictures you asked to look at, each with a letter under it; "
+                + "the letters and file names are under Command output. Move each one by its full name."
+            Log.info("turn \(t.number): pictures sheet (\(sheet.count / 1024) KB) sent as a second picture", "brain")
+        }
+        pendingSheet = nil
         let messages = [ChatMessage(role: .system, text: PlannerPrompt.system),
                         ChatMessage(role: .user, text: userText, imagesJPEG: images)]
         emit(.thinking("Asking \(client.model.name)"))
