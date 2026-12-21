@@ -39,8 +39,15 @@ extension Executor {
                  + "\(r.output.count) chars of output): \(line.count > 200 ? String(line.prefix(200)) + "…" : line)", "control")
         if r.stopped { return ActionResult(ok: false, message: "Stopped.", millis: r.millis, output: out, exitCode: r.exitCode) }
         if let e = r.launchError { return ActionResult(ok: false, message: "The command couldn't start: \(e)", millis: r.millis) }
-        let lines = out.isEmpty ? 0 : out.split(separator: "\n", omittingEmptySubsequences: false).count
-        let what = out.isEmpty ? "no output" : "\(lines) line\(lines == 1 ? "" : "s") of output"
+        let full = r.output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lines = full.isEmpty ? 0 : full.split(separator: "\n", omittingEmptySubsequences: false).count
+        let what = full.isEmpty ? "no output"
+            : "\(lines) line\(lines == 1 ? "" : "s") of output" + (out.count < full.count ? ", its middle left out" : "")
+        if r.timedOut && r.waitedOnPrompt {
+            return ActionResult(ok: false, message: "macOS asked whether VeloDive may open this folder, and nobody answered. "
+                                + "Ask the person to click Allow on that prompt (VeloDive doesn't answer privacy prompts), then run it again.",
+                                verified: false, millis: r.millis, output: out, exitCode: r.exitCode)
+        }
         if r.timedOut {
             return ActionResult(ok: false, message: "It ran longer than \(Int(ShellGuard.timeoutSeconds)) s and was stopped (\(what)).",
                                 verified: false, millis: r.millis, output: out, exitCode: r.exitCode)
@@ -78,6 +85,17 @@ public enum ShellRunner {
         public var timedOut: Bool
         public var stopped: Bool
         public var launchError: String?
+        /// A macOS privacy prompt was on screen while it ran (it waited for the person's answer).
+        public var waitedOnPrompt: Bool = false
+    }
+
+    /// A macOS privacy prompt ("VeloDive would like to access files in your Desktop folder") is on
+    /// screen. The first touch of Desktop, Documents or Downloads asks, and the command waits for
+    /// the answer: live 22 Dec, the first `ls -1 "$HOME/Desktop"` was killed after 20 s with no output.
+    public static func privacyPromptShowing() -> Bool {
+        guard let list = CGWindowListCopyWindowInfo([.optionOnScreenOnly, .excludeDesktopElements], kCGNullWindowID)
+                as? [[String: Any]] else { return false }
+        return list.contains { ($0[kCGWindowOwnerName as String] as? String) == "UserNotificationCenter" }
     }
 
     /// The folders a command finds programs in (Homebrew first, then the system's).
@@ -165,7 +183,7 @@ public enum ShellRunner {
 
         var status: Int32 = 0
         var reaped = false
-        let deadline = t0 + timeout * 1000
+        var deadline = t0 + timeout * 1000
         // Has the shell ended? (WNOWAIT: not reaped yet, so its group id can't be reused while the
         // group is stopped below.)
         func ended() -> Bool {
@@ -173,6 +191,12 @@ public enum ShellRunner {
             return waitid(P_PID, id_t(pid), &info, WEXITED | WNOHANG | WNOWAIT) == 0 && info.si_pid == pid
         }
         while !ended() {
+            // Waiting on a privacy prompt is not a hang: wait for the person's answer (up to a cap).
+            if !cancelled(), nowMillis() > deadline, nowMillis() - t0 < ShellGuard.promptWaitSeconds * 1000, privacyPromptShowing() {
+                if !result.waitedOnPrompt { Log.info("run: a macOS privacy prompt is on screen; waiting for the person's answer", "control") }
+                result.waitedOnPrompt = true
+                deadline = nowMillis() + 2000
+            }
             if cancelled() || nowMillis() > deadline {
                 if cancelled() { result.stopped = true } else { result.timedOut = true }
                 kill(-pid, SIGTERM)

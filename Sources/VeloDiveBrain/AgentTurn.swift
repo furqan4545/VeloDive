@@ -556,7 +556,8 @@ extension AgentRun {
         // went in, whatever the element list and the whole-screen picture say. Live 20 Dec: a
         // YouTube page in Edge, behind another window, scrolled 15 rows; the list (tabs only) and
         // the screen didn't show it, the model was told "Nothing changed" and scrolled twice more.
-        if rec.result.verified == true, !change.changed {
+        let repeatedRun: Bool = { if case .shell = rec.action { return lastShellRepeated }; return false }()
+        if rec.result.verified == true, !change.changed, !repeatedRun {
             change = ChangeSummary.Result(
                 text: "Your last action went in: VeloDive read its effect back (\(ChangeSummary.clip(rec.result.message, 140))). "
                     + "The element list may not show it (web page text often isn't listed); trust this over \"nothing changed\".",
@@ -928,11 +929,18 @@ extension AgentRun {
     private func accept(_ line: String, _ t: TurnState) {
         guard !t.closed else { return }
         // "check ok | type #41 I am Ali | done": small models often put several commands on one
-        // line joined by " | " (the history format). Each part is its own line.
+        // line joined by " | " (the history format). Each part is its own line, except a shell
+        // pipe inside a run line ("run ls -1 x | grep y"): cutting it there ran only `ls` and the
+        // model listed the Desktop 14 times (22 Dec).
         if line.contains(" | ") {
-            for part in line.components(separatedBy: " | ") { accept(part, t) }
+            for part in AgentRun.joinedParts(line) { acceptOne(part, t) }
             return
         }
+        acceptOne(line, t)
+    }
+
+    private func acceptOne(_ line: String, _ t: TurnState) {
+        guard !t.closed else { return }
         // ONE action per reply: after it, nothing more is read, except one follow-up line: key enter
         // right after typing, or waitfor right after any action. The model sees the result in a
         // fresh picture before anything else (including done/next) is accepted.
@@ -1130,6 +1138,11 @@ extension AgentRun {
             }
         }
         t.followUpSkipped += 1
+        // A second action is never run in the same reply; say so, or the model believes it ran
+        // (live, 22 Dec: `open … | key cmd+4` twice, and the gallery view never came up).
+        if case .command(let c) = CommandParser.parse(line), AgentRun.isActing(c) {
+            feedback.append("“\(PlannerPrompt.clip(line, 60))” did not run: one action per reply. Write it again now if it is still needed.")
+        }
         if !line.isEmpty { t.modelLines.append(line) }
         t.followUp = .none
         cutReply(t)
@@ -2247,6 +2260,35 @@ extension AgentRun {
               let last = text.last, last.hasSuffix("?") else { return nil }
         let q = text.joined(separator: " ")
         return q.count <= 300 ? q : nil
+    }
+
+    /// "check ok | run ls -1 x | grep -i y | done" → ["check ok", "run ls -1 x | grep -i y", "done"].
+    /// After a run or type line, a " | " whose next word is not one of VeloDive's own (grep, head,
+    /// wc, cat …) belongs to that line: a shell pipe, or text that holds one. Inside a run line's
+    /// open double quotes it always does (grep -E "a | b"). Everything else splits as before.
+    static func joinedParts(_ line: String) -> [String] {
+        var out: [String] = []
+        for part in line.components(separatedBy: " | ") {
+            guard let last = out.last else { out.append(part); continue }
+            let kind = lineKind(last)
+            let inQuotes = kind == .run && last.filter { $0 == "\"" }.count % 2 == 1
+            if kind != .other && (inQuotes || !CommandParser.startsCommand(part)) {
+                out[out.count - 1] = last + " | " + part
+            } else {
+                out.append(part)
+            }
+        }
+        return out
+    }
+
+    private enum LineKind { case run, text, other }
+    private static func lineKind(_ line: String) -> LineKind {
+        guard case .command(.action(let a)) = CommandParser.parse(line.trimmingCharacters(in: .whitespaces)) else { return .other }
+        switch a {
+        case .shell: return .run
+        case .type, .typeInto: return .text
+        default: return .other
+        }
     }
 
     /// "check ok", "Check: wrong …", "note …": a memory line (the text after the keyword).

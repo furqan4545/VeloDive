@@ -68,6 +68,9 @@ enum AppLauncher {
         var name = raw.trimmingCharacters(in: .whitespacesAndNewlines)
         name = name.trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’`.,!?"))
         guard !name.isEmpty, !name.contains("\0") else { return nil }
+        // "$HOME/Desktop" (the shell way, which the how-to teaches for run lines) is a path. Left
+        // as is, it loosely matched Apple's Home app and `open "$HOME/Desktop"` opened Home (22 Dec).
+        for v in ["${HOME}", "$HOME"] where name == v || name.hasPrefix(v + "/") { name = "~" + name.dropFirst(v.count) }
         let low = name.lowercased()
         let home = FileManager.default.homeDirectoryForCurrentUser.path
 
@@ -90,7 +93,8 @@ enum AppLauncher {
         // 5. A website: "youtube.com", "www.apple.com/mac".
         if let u = websiteURL(name) { return .url(u) }
         // 6. An app by a looser match ("visual studio", "safar").
-        if let app = AppIndex.shared.find(name, minScore: 50) { return .app(app) }
+        // (Never for something path-like: a folder that isn't there is not a reason to open an app.)
+        if !name.contains("/"), !name.contains("$"), let app = AppIndex.shared.find(name, minScore: 50) { return .app(app) }
         // 7. Known site names ("open youtube").
         if let host = sites[low], let u = URL(string: "https://" + host) { return .url(u) }
         // 8. A document by its file name in the usual folders.

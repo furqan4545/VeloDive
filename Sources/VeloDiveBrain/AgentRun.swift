@@ -197,6 +197,11 @@ final class AgentRun {
     var commandOutputs: [String] = []
     /// The last few, kept for the final done check (commandOutputs is emptied by each prompt).
     var recentCommandOutputs: [String] = []
+    /// Each command's last output, to notice the same command giving the same answer again
+    /// (live 22 Dec: `ls -1 "$HOME/Desktop"` 14 times in one run, each counted as progress).
+    var shellSeen: [String: String] = [:]
+    /// The last run line repeated an earlier one exactly (same command, same output).
+    var lastShellRepeated = false
     /// When the last action's answer came back (its strokes, presses or keys were done).
     var lastActionEndedAt: Double = 0
     /// The visual settle after the last action: true = the window went quiet before its limit,
@@ -1148,6 +1153,13 @@ final class AgentRun {
                 let head = "$ \(command)\n(" + (result.exitCode.map { "exit \($0)" } ?? (result.ok ? "done" : "not run")) + ")"
                 let out = result.output ?? (result.ok ? "" : result.message)
                 let entry = out.isEmpty ? head + " no output" : head + "\n" + out
+                self.lastShellRepeated = result.ok && self.shellSeen[command] == out
+                self.shellSeen[command] = out
+                if self.lastShellRepeated {
+                    self.feedback.append("You already ran “\(PlannerPrompt.clip(command, 60))” and got exactly the same output: running it again changes nothing. "
+                        + "Act on what it showed now (mv …), or narrow it with | grep or | head. If you can't tell some files apart, "
+                        + "move the ones you can, say which you couldn't sort, and write done.")
+                }
                 self.commandOutputs.append(entry)
                 if self.commandOutputs.count > 12 { self.commandOutputs.removeFirst(self.commandOutputs.count - 12) }
                 self.recentCommandOutputs.append(ShellGuard.clipOutput(entry, limit: 1000))
@@ -1349,14 +1361,20 @@ final class AgentRun {
 
     // MARK: - Watchdogs
 
-    /// Reads the target app's elements. If the reader never answers (it should within
-    /// ~400 ms), continues after 2 s with an empty table so the run can't hang.
+    /// Reads the target app's elements. If the reader never answers, continues after 5 s with an
+    /// empty table so the run can't hang. 5 s, not 2: the agent-desktop helper takes 2.0-2.6 s on
+    /// a Finder window (its own limit is 4 s), and at 2 s every Finder turn got an empty read,
+    /// "App in front: unknown", and a false "✗ Finder is not in front" (22 Dec).
     func readScreen(_ done: @escaping (ScreenSnapshot) -> Void) {
         let target = followsFront ? nil : targetPID
-        let empty = ScreenSnapshot(timestamp: nowMillis(), appName: "", bundleID: nil, pid: target ?? 0,
+        // Even the empty table names the app in front, so a check never says "in front: unknown".
+        let front = target == nil ? NSWorkspace.shared.frontmostApplication : nil
+        let known = front.flatMap { $0.processIdentifier == getpid() ? nil : $0 }
+        let empty = ScreenSnapshot(timestamp: nowMillis(), appName: known?.localizedName ?? "", bundleID: known?.bundleIdentifier,
+                                   pid: target ?? known?.processIdentifier ?? 0,
                                    windowTitle: nil, windowFrame: nil, elements: [], truncated: false,
-                                   axAvailable: false, screenFrame: .zero, readMillis: 2000, otherApps: [])
-        AgentRun.once(within: 2, fallback: empty, { finishOnce in
+                                   axAvailable: false, screenFrame: .zero, readMillis: 5000, otherApps: [])
+        AgentRun.once(within: 5, fallback: empty, { finishOnce in
             self.screen.snapshot(targetPID: target, completion: finishOnce)
         }, done)
     }
@@ -1369,7 +1387,7 @@ final class AgentRun {
         // A stroke: the glide, readying the app, ~3 s of moves (Control's budget), putting things back.
         case .drag, .draw: return 12
         case .mouse: return 8
-        case .shell: return ShellGuard.timeoutSeconds + 5
+        case .shell: return max(ShellGuard.timeoutSeconds, ShellGuard.promptWaitSeconds) + 5   // a privacy prompt may hold it
         default: return 6
         }
     }

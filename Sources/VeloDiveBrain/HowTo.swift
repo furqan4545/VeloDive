@@ -75,14 +75,16 @@ enum HowTo {
     Words: terminal, command, shell, script, organize, organise, arrange, sort, tidy, clean up, rename, move, copy, find, zip, unzip, compress, convert, resize, folders, files, pdf, images, photos, downloads, desktop
     - run lists, makes, moves and finds things in one step, and its output is exact: names, sizes, errors. Use it before Finder clicks.
     - Look: ls -1 "$HOME/Desktop" (names), ls -lh (sizes, dates), find "$HOME/Downloads" -iname "*.pdf", mdfind -name report (Spotlight), file x.png (what it is).
+    - Narrow a long list with a pipe: ls -1 "$HOME/Desktop" | grep -i '^Screenshot' | head -40, or | wc -l to count. Put a pattern in single quotes.
     - Change: mkdir -p, mv and cp (they never overwrite; -f replaces), rename with mv old new, write a text file with echo "text" > file. Quote names with spaces; inside quotes write $HOME, not ~.
     - Pictures: sips -g pixelWidth -g pixelHeight x.png; resize: sips -Z 1200 in.png --out out.png; to JPEG: sips -s format jpeg in.heic --out out.jpg.
-    - Zip: zip -r out.zip folder; unzip x.zip -d folder. Open: open x.pdf, open -a Preview x.png, open "$HOME/Desktop/Memes".
+    - Zip: zip -r out.zip folder; unzip x.zip -d folder. Open: run open x.pdf, run open -a Preview x.png, run open "$HOME/Desktop/Memes".
     - Text files: cat, head -20, wc -l, grep -n words file. Settings: defaults read.
     - Delete: trash <files> (to the Trash), rm / rm -r (for good). Your home folder and its main folders (Desktop, Documents, Downloads …) can't be deleted themselves, only what is in them.
     - Only these programs work: ls, find, mdfind, mdls, file, du, cat, head, tail, grep, sort, wc, mkdir, mv, cp, rm, rmdir, trash, touch, zip, unzip, tar, sips, textutil, open, echo, defaults read. No sudo, $(…) or variables except $HOME.
     - Several run lines in one reply run one after another; when one needs the one before, join them with && in one line.
     - What a picture shows (a meme or a screenshot) needs your eyes: look at the thumbnails in the picture, or Finder's gallery view (key cmd+4), then move each by its full name.
+    - Don't list the same folder again when its output is still above and nothing moved since: act on it. If you can't tell some pictures apart, move the ones you can (the rest by name pattern into one folder), say which you couldn't sort, and write done.
 
     ## Dragging
     Words: drag, drop, move it to, slide, slider, resize, rearrange

@@ -22,12 +22,16 @@ import ImageIO
 enum CheckCommand {
     static func parse(_ raw: [String]) {
         guard !raw.isEmpty else { CLI.usageError("parse needs one or more lines, e.g. velodive-cli parse \"draw circle 500 500 100\"") }
-        for line in raw {
+        for whole in raw {
+          let parts = BrainModule.replyParts(whole)
+          if parts.count > 1 { print("\(whole)\n  splits into \(parts.count) lines:") }
+          for line in parts {
             if let a = BrainModule.parseLine(line) {
                 print("\(line)\n  -> \(Fmt.command(a))   [\(a.humanDescription)]")
             } else {
                 print("\(line)\n  -> not a command")
             }
+          }
         }
         exit(0)
     }

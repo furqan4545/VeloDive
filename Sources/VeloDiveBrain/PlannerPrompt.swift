@@ -46,7 +46,8 @@ enum PlannerPrompt {
     watch [seconds]        (1-8, default 5: next turn you also see those seconds, two pictures a second)
     run <command line>     (a command line on this Mac, in the home folder, at most 20 s; next turn you read its exact \
     output under Command output. Programs: ls, find, mdfind, mdls, file, du, cat, head, grep, sort, wc, mkdir, mv, cp, \
-    rm, rmdir, trash, touch, zip, unzip, tar, sips, textutil, open, echo (and > to write a file), defaults read. Quote \
+    rm, rmdir, trash, touch, zip, unzip, tar, sips, textutil, open, echo (and > to write a file), defaults read; pipes work: \
+    ls -1 "$HOME/Desktop" | grep -i '^Screenshot' | head -40. Quote \
     paths with spaces and write $HOME, not ~, inside quotes: mv "$HOME/Desktop/a b.png" "$HOME/Desktop/Memes/". mv and \
     cp never overwrite (add -f to replace). No sudo, $(…), variables other than $HOME, or other programs)
     wait <seconds>         (at most 30; for "after 15 seconds" write wait 15)
@@ -395,7 +396,7 @@ enum PlannerPrompt {
     /// A drawing: up to 12 stroke lines of ~30 tokens each come in one reply.
     static let drawReplyTokens = 1000
     /// The Command output block, all outputs together (characters).
-    static let commandOutputBudget = 6000
+    static let commandOutputBudget = 9000   // above maxOutputChars, so one long list never pushes out the others
 
     static func replyTokens(for request: String) -> Int {
         let drawing: Set<String> = ["draw", "drawing", "sketch", "paint", "painting", "doodle", "trace", "signature",

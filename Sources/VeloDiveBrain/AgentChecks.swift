@@ -324,8 +324,10 @@ enum ResultCheck {
     }
 
     /// "Safari" -> ["safari"]; "https://www.youtube.com/results?…" -> ["youtube"]; "Microsoft Edge" -> ["edge"].
-    static func appWords(_ s: String) -> [String] {
-        let low = s.lowercased().trimmingCharacters(in: .whitespaces)
+    static func appWords(_ raw: String) -> [String] {
+        var s = raw.trimmingCharacters(in: .whitespaces)
+        for v in ["${HOME}", "$HOME"] where s == v || s.hasPrefix(v + "/") { s = "~" + s.dropFirst(v.count) }   // a path, not "home"
+        let low = s.lowercased()
         // A bare domain ("youtube.com") is a site, not two words: "com" would match any .com page.
         if !low.contains(" "), !low.hasPrefix("/"), !low.hasPrefix("~"), low.contains("."),
            let host = URL(string: "https://" + low.replacingOccurrences(of: "https://", with: "").replacingOccurrences(of: "http://", with: ""))?.host {

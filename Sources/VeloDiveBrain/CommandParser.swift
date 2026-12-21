@@ -122,6 +122,14 @@ enum CommandParser {
         "run", "shell", "terminal", "cmd", "exec", "bash", "zsh",
     ]
 
+    /// The line starts with one of VeloDive's own words (a command, or check / note / thought),
+    /// so after " | " it is a new line, not more of the one before it.
+    static func startsCommand(_ raw: String) -> Bool {
+        let line = stripDecoration(raw.trimmingCharacters(in: .whitespacesAndNewlines))
+        let word = splitVerb(line).0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,:;!?*\"'"))
+        return verbs.contains(word) || ["check", "note", "thought"].contains(word)
+    }
+
     /// A line of plain words, not a command: "Looking at the screenshot, I can see …",
     /// "**Step 1**", "Okay, let me press #4". The planner ignores these (with one line of
     /// feedback) instead of dropping the rest of the turn. A line that starts like a command,

@@ -28,8 +28,10 @@ public enum ShellGuard {
     public static let timeoutSeconds: Double = 20
     /// Longer lines are refused.
     public static let maxCommandChars = 2000
+    /// The longest a command waits while a macOS privacy prompt it raised is on screen.
+    public static let promptWaitSeconds: Double = 120
     /// The output the model gets back per command (its start and end when longer).
-    public static let maxOutputChars = 3000
+    public static let maxOutputChars = 5000   // an ~85-file Desktop list is ~4.3k; at 3000 its middle was always cut
 
     enum Kind { case read, print, write, open, defaults }
 
@@ -441,7 +443,7 @@ public enum ShellGuard {
         guard t.count > limit else { return t }
         let head = t.prefix(limit * 2 / 3)
         let tail = t.suffix(limit / 3)
-        return head + "\n… (\(t.count - head.count - tail.count) characters left out) …\n" + tail
+        return head + "\n… (\(t.count - head.count - tail.count) characters left out: narrow it with | grep, | head or | tail) …\n" + tail
     }
 
     /// Exit 1 is an answer, not a failure, for these (no match, files differ).
