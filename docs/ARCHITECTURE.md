@@ -310,3 +310,45 @@ macOS 14+ and runs CPU only (slow) — VeloDive still works there through access
 `scripts/build.sh` → `build/VeloDive.app` (universal), signed with the "Apple Development" identity
 found in the keychain (stable signature keeps macOS permissions across rebuilds; ad-hoc fallback).
 Dylibs in `Contents/Frameworks/transcribe/`. `scripts/build.sh --dev` = quick arm64 debug bundle.
+
+## Updates and releases
+
+Built-in updater, ported from YummyOrange's (`Sources/VeloDiveApp/Updates/`; no third-party code, GCD only).
+
+- **Feed**: `appcast.json` plus `appcast.json.sig` (Ed25519 over the exact bytes), attached to the latest
+  GitHub release; the app reads `VDUpdateFeedURL` (…/releases/latest/download/appcast.json) and trusts the
+  keys in `VDUpdatePublicKey`. The feed's `url` and `releaseNotesURL` must be on github.com (the release's
+  own tag URLs); downloads follow up to 5 HTTPS redirects to GitHub's file host.
+- **Install**: only a higher build; ZIP length, SHA-256 and Ed25519 checked; unpacked with ditto; Info.plist
+  (bundle id, version, build, minimum macOS) and code signature (same team, hardened runtime; Developer ID,
+  stapled ticket and Gatekeeper when the running copy is Developer ID) checked; swapped in with a backup,
+  checked again, then a `/bin/sh` helper relaunches it once VeloDive isn't listening or acting.
+- **When**: 10 s after launch, then every 15 min if the last answered check is an hour old, and after
+  wake; Settings › General › Check for Updates Automatically (on by default) turns that off. A find is
+  announced once (notification, or the update alert at an idle moment, never within 2 min of launch);
+  the menu shows "Update to VeloDive X…". Check for Updates… (menu bar menu, app menu, Settings' Check
+  Now) shows a progress window, then the answer.
+
+Release (needs Xcode signed in to the team's account, gh signed in, a clean pushed commit, the update key):
+
+```
+VERSION=1.0.0 BUILD_NUMBER=2 scripts/release.sh --dry-run     # local rehearsal, throwaway keys, ~1 min
+VERSION=1.0.0 BUILD_NUMBER=2 scripts/release.sh --no-publish  # signed + notarized, files left in a folder
+VERSION=1.0.0 BUILD_NUMBER=2 scripts/release.sh               # publishes GitHub release v1.0.0
+```
+
+It builds with `VELODIVE_SIGN_IDENTITY=- VELODIVE_HARDENED=1` into a temporary folder (build/VeloDive.app
+is left alone), has Xcode sign it with Developer ID and notarize it (`xcodebuild -exportArchive` /
+`-exportNotarizedApp`), checks every piece of code, the entitlements, the ticket and Gatekeeper, makes
+`VeloDive-<version>-<build>.zip` and `VeloDive.dmg`, signs the ZIP and the feed, runs the debug-only
+`VeloDive --check-update-release <folder>` on the result, then creates a draft release, publishes it as
+latest and checks the live feed matches byte for byte. One-time setup: `swift
+scripts/updates/make-update-keys.swift ~/.velodive/update-signing-key` (outside the repo, Desktop,
+Documents and iCloud), then put the printed public key (and a backup key's) in
+`scripts/updates/release-identity`.
+
+**Fixed forever once a copy ships**: the bundle id `com.velodive.mac`, the Info.plist keys
+`VDUpdateFeedURL` / `VDUpdatePublicKey`, the feed address (`FEED_URL`), the team (`TEAM_ID`) and the
+update keys. Changing any of them strands every installed copy (they keep asking the old address and
+trust only the old team and keys); add a new key next to the old one for a release or two instead of
+swapping it.

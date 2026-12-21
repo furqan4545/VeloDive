@@ -539,6 +539,8 @@ final class HUDTile: NSView {
     override func draw(_ dirtyRect: NSRect) {
         let circle = NSBezierPath(ovalIn: bounds.insetBy(dx: 0.5, dy: 0.5))
         NSGradient(colors: [Brand.sky, Brand.skyDeep])?.draw(in: circle, angle: -90)
+        // SF Symbols exist from macOS 11; on 10.15 the sky circle shows alone.
+        guard #available(macOS 11.0, *) else { return }
         let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
         guard let img = NSImage(systemSymbolName: symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config),
               let tinted = img.copy() as? NSImage else { return }

@@ -1,0 +1,17 @@
+# Who makes VeloDive's releases, pinned so a release can't go out signed by another team, with another update key or
+# with another feed address. Installed copies would refuse such a release (or never see it), and only a manual
+# reinstall would fix them. scripts/build.sh and scripts/release.sh read this file (KEY=value lines; nothing in it is
+# run) and refuse anything else. Public values only: no secret ever goes in here.
+#
+# TEAM_ID            The team of the Developer ID Application certificate that signs releases (Xcode's cloud-managed
+#                    one). 37P86CG9SS is the team of this Mac's Apple Development certificate; a Developer ID
+#                    certificate of the same Apple account carries the same team.
+# UPDATE_PUBLIC_KEY  The update key's public half, base64, as make-update-keys.swift prints it. Before the first
+#                    release, add the public half of a backup key kept off this Mac, after a space, so the key can be
+#                    replaced later without stranding installed copies (they trust every key listed here). Empty until
+#                    the key is made: release.sh refuses a real release without it, and builds without it can't update.
+# FEED_URL           The update feed's address, built into every copy for good (Info.plist VDUpdateFeedURL): the
+#                    appcast.json attached to the latest GitHub release of the repository.
+TEAM_ID=37P86CG9SS
+UPDATE_PUBLIC_KEY=50mWAQ+QQITKALcHCF37py62+GqP3418BZuqn0y0WkY= N+8Z40Wp7wlhE0wedopM0Q/h1RNtPJxUznyt/1ciprs=
+FEED_URL=https://github.com/furqan4545/VeloDive/releases/latest/download/appcast.json

@@ -238,8 +238,13 @@ private final class SidebarItem: NSButton {
     init(pane: SettingsPane, onPick: @escaping () -> Void) {
         self.pane = pane
         self.onPick = onPick
-        let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
-        symbol = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        // SF Symbols exist from macOS 11; on 10.15 the sidebar shows the page names alone.
+        if #available(macOS 11.0, *) {
+            let config = NSImage.SymbolConfiguration(pointSize: 13, weight: .semibold)
+            symbol = NSImage(systemSymbolName: pane.symbol, accessibilityDescription: nil)?.withSymbolConfiguration(config)
+        } else {
+            symbol = nil
+        }
         super.init(frame: .zero)
         translatesAutoresizingMaskIntoConstraints = false
         isBordered = false

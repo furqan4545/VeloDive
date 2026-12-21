@@ -17,6 +17,26 @@
 #                           so Microphone / Accessibility / Screen Recording grants survive
 #                           rebuilds). A "Developer ID Application" identity also turns on
 #                           the hardened runtime and a secure timestamp (for notarization).
+#   VELODIVE_HARDENED=1     Sign with the hardened runtime and Resources/VeloDive.entitlements whatever
+#                           the identity (no timestamp unless it is Developer ID). With
+#                           VELODIVE_SIGN_IDENTITY=- this is the ad-hoc app scripts/release.sh hands to
+#                           Xcode, whose Developer ID signing keeps the runtime flag and entitlements.
+#   VELODIVE_VERSION        CFBundleShortVersionString, up to three numbers joined by dots
+#                           (default: Resources/Info.plist's).
+#   VELODIVE_BUILD          CFBundleVersion, the build number updates compare (default: Info.plist's).
+#   VELODIVE_FEED_URL       Where the built-in updater looks (Info.plist VDUpdateFeedURL): https, or
+#                           http://localhost for a test feed. Default: FEED_URL in
+#                           scripts/updates/release-identity.
+#   VELODIVE_UPDATE_PUBLIC_KEY  The update keys the app trusts (Info.plist VDUpdatePublicKey), base64,
+#                           separated by spaces. Default: UPDATE_PUBLIC_KEY in release-identity, and any
+#                           other value is refused (VELODIVE_ALLOW_UNPINNED_KEY=1 lets release.sh --dry-run
+#                           use throwaway keys). Without a key the app can't check for updates.
+#   VELODIVE_OUT_DIR        Where VeloDive.app, velodive-cli and symbols/ go (an absolute path; default
+#                           build/). release.sh builds into a temporary folder, so build/VeloDive.app
+#                           (and the permissions macOS gave it) stays as it is.
+#
+# scripts/updates/release-identity holds KEY=value lines (TEAM_ID, UPDATE_PUBLIC_KEY, FEED_URL); it is
+# read, never run. A Developer ID identity must be of its TEAM_ID.
 #
 # Everything is quoted: the project path has spaces and a curly apostrophe.
 
@@ -28,8 +48,9 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BUILD="$ROOT/build"
 LOGS="$BUILD/logs"
 STAGE="$BUILD/stage"
-APP="$BUILD/VeloDive.app"
-CLI_OUT="$BUILD/velodive-cli"
+OUT_DIR="${VELODIVE_OUT_DIR:-$BUILD}"
+APP="$OUT_DIR/VeloDive.app"
+CLI_OUT="$OUT_DIR/velodive-cli"
 # The bundle is assembled and signed in a private folder outside the project. When the
 # project sits in an iCloud Drive folder (Desktop/Documents sync), the file provider puts a
 # Finder "bundle" flag (com.apple.FinderInfo) back on every .app folder within a second of
@@ -41,6 +62,7 @@ APP_TMP=""
 PLIST="$ROOT/Resources/Info.plist"
 ICON="$ROOT/Resources/AppIcon.icns"
 ENTITLEMENTS="$ROOT/Resources/VeloDive.entitlements"
+IDENTITY_FILE="$ROOT/scripts/updates/release-identity"
 VENDOR_LIB="$ROOT/Vendor/transcribe/lib"
 VENDOR_LICENSES="$ROOT/Vendor/transcribe/licenses"
 
@@ -144,6 +166,10 @@ banned_links() { # file arch
 }
 
 file_size() { stat -f %z "$1"; }
+# A path for messages: relative to the project when inside it.
+shown() { case "$1" in "$ROOT"/*) printf '%s' "${1#"$ROOT/"}" ;; *) printf '%s' "$1" ;; esac; }
+# Keys separated by single spaces, so two spellings of the same list compare equal.
+normalize_keys() { printf '%s' "$1" | tr ',\t\r\n' '    ' | tr -s ' ' | sed -e 's/^ //' -e 's/ $//'; }
 mb() { awk -v b="$1" 'BEGIN { printf "%.1f MB", b / 1048576 }'; }
 
 # Size of each architecture slice of a Mach-O file, one "arch size" line per slice.
@@ -235,6 +261,7 @@ need_file() { [ -e "$1" ] || die "$2"; }
 SIGN_ID=""
 SIGN_LABEL=""
 HARDENED=0
+DEVID=0
 pick_identity() {
     local identities line count
     identities="$(security find-identity -v -p codesigning 2>/dev/null || true)"
@@ -260,7 +287,15 @@ pick_identity() {
         fi
     fi
     if [ "$SIGN_ID" = "-" ]; then SIGN_LABEL="ad hoc"; fi
-    case "$SIGN_LABEL" in *"Developer ID Application"*) HARDENED=1 ;; esac
+    case "$SIGN_LABEL" in *"Developer ID Application"*) HARDENED=1; DEVID=1 ;; esac
+    if [ "${VELODIVE_HARDENED:-0}" = 1 ]; then HARDENED=1; fi
+    # Installed copies take updates only from the pinned team (scripts/updates/release-identity).
+    if [ "$DEVID" = 1 ] && [ -n "$PINNED_TEAM" ]; then
+        case "$SIGN_LABEL" in
+            *"($PINNED_TEAM)") ;;
+            *) die "\"$SIGN_LABEL\" isn't of the team $PINNED_TEAM pinned in scripts/updates/release-identity: installed copies would refuse its updates." ;;
+        esac
+    fi
 }
 
 # Signs one item quietly; on failure shows codesign's own message and stops.
@@ -268,11 +303,9 @@ sign() { # path [extra codesign flags...]
     local target="$1" out
     shift
     local flags=(--force --sign "$SIGN_ID")
-    if [ "$HARDENED" = 1 ]; then
-        flags+=(--options runtime --timestamp)
-    else
-        flags+=(--timestamp=none)
-    fi
+    if [ "$HARDENED" = 1 ]; then flags+=(--options runtime); fi
+    # A secure timestamp needs Apple's server and a Developer ID signature; anything else goes without.
+    if [ "$DEVID" = 1 ]; then flags+=(--timestamp); else flags+=(--timestamp=none); fi
     if ! out="$(codesign "${flags[@]}" "$@" "$target" 2>&1)"; then
         printf '%s\n' "$out" >&2
         die "codesign could not sign ${target#"$BUILD/"} with \"$SIGN_LABEL\" (message above). If macOS asked for keychain access, allow codesign and run the build again."
@@ -294,15 +327,69 @@ plutil -lint "$PLIST" > /dev/null || die "Resources/Info.plist is not a valid pr
 PLIST_EXE="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleExecutable' "$PLIST")"
 PLIST_ID="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleIdentifier' "$PLIST")"
 PLIST_VERSION="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$PLIST")"
+PLIST_BUILD="$(/usr/libexec/PlistBuddy -c 'Print :CFBundleVersion' "$PLIST")"
 [ "$PLIST_EXE" = "VeloDive" ] || die "Info.plist CFBundleExecutable is \"$PLIST_EXE\"; it must be \"VeloDive\"."
+
+# Version, build and the updater's settings, written into the built app's Info.plist (the source
+# Info.plist keeps its own version as the fallback).
+PINNED_TEAM="" PINNED_KEYS="" PINNED_FEED=""
+if [ -f "$IDENTITY_FILE" ]; then
+    while IFS= read -r line || [ -n "$line" ]; do
+        line="${line%$'\r'}"
+        case "$line" in
+            TEAM_ID=*) PINNED_TEAM="${line#TEAM_ID=}" ;;
+            UPDATE_PUBLIC_KEY=*) PINNED_KEYS="${line#UPDATE_PUBLIC_KEY=}" ;;
+            FEED_URL=*) PINNED_FEED="${line#FEED_URL=}" ;;
+        esac
+    done < "$IDENTITY_FILE"
+fi
+PINNED_KEYS="$(normalize_keys "$PINNED_KEYS")"
+APP_VERSION="${VELODIVE_VERSION:-$PLIST_VERSION}"
+APP_BUILD="${VELODIVE_BUILD:-$PLIST_BUILD}"
+version_re='^[0-9]{1,9}(\.[0-9]{1,9}){0,2}$'
+[[ "$APP_VERSION" =~ $version_re ]] || die "VELODIVE_VERSION must be up to three numbers joined by dots (got \"$APP_VERSION\")."
+[[ "$APP_BUILD" =~ $version_re ]] || die "VELODIVE_BUILD must be up to three numbers joined by dots (got \"$APP_BUILD\")."
+case "${VELODIVE_HARDENED:-0}" in 0|1) ;; *) die "VELODIVE_HARDENED must be 1 or 0 (got \"$VELODIVE_HARDENED\")." ;; esac
+UPDATE_FEED="${VELODIVE_FEED_URL:-$PINNED_FEED}"
+feed_re='^(https://[A-Za-z0-9.-]+|http://(localhost|127\.0\.0\.1))(:[0-9]+)?/[A-Za-z0-9._~/%-]*$'
+if [ -n "$UPDATE_FEED" ] && ! [[ "$UPDATE_FEED" =~ $feed_re ]]; then
+    die "VELODIVE_FEED_URL must be an https:// address (or http://localhost for a test feed), got \"$UPDATE_FEED\"."
+fi
+UPDATE_KEYS="$(normalize_keys "${VELODIVE_UPDATE_PUBLIC_KEY:-$PINNED_KEYS}")"
+if [ -n "$UPDATE_KEYS" ]; then
+    key_count=0
+    key_re='^[A-Za-z0-9+/]{43}=$'
+    for k in $UPDATE_KEYS; do
+        key_count=$((key_count + 1))
+        if ! [[ "$k" =~ $key_re ]] || [ "$(printf '%s' "$k" | base64 -D 2> /dev/null | wc -c | tr -d ' ')" != 32 ]; then
+            die "VELODIVE_UPDATE_PUBLIC_KEY must be base64 public keys as make-update-keys.swift prints them (32 bytes each), separated by spaces."
+        fi
+    done
+    [ "$key_count" -le 4 ] || die "VELODIVE_UPDATE_PUBLIC_KEY lists more than four keys."
+    # Installed copies trust only the keys they were built with: a build with any other key would strand them.
+    if [ "$UPDATE_KEYS" != "$PINNED_KEYS" ] && [ "${VELODIVE_ALLOW_UNPINNED_KEY:-}" != 1 ]; then
+        die "VELODIVE_UPDATE_PUBLIC_KEY isn't the update key pinned in scripts/updates/release-identity (${PINNED_KEYS:-none yet}); pin the key there first."
+    fi
+fi
+case "$OUT_DIR" in
+    /*) ;;
+    *) die "VELODIVE_OUT_DIR must be an absolute path (got \"$OUT_DIR\")." ;;
+esac
 say "    $(swift --version 2>&1 | head -n 1)"
-say "    VeloDive $PLIST_VERSION ($PLIST_ID), $MODE build"
+say "    VeloDive $APP_VERSION (build $APP_BUILD, $PLIST_ID), $MODE build"
+if [ -z "$UPDATE_FEED" ]; then
+    say "    updates: off in this build (no feed address; see scripts/updates/release-identity)"
+elif [ -z "$UPDATE_KEYS" ]; then
+    say "    updates: off in this build (no update key yet; see scripts/updates/release-identity)"
+else
+    say "    updates: $UPDATE_FEED, $(printf '%s\n' $UPDATE_KEYS | wc -l | tr -d ' ') trusted key(s)"
+fi
 
 if [ "$CLEAN" = 1 ]; then
     say "    --clean: deleting build/"
     case "$BUILD" in */build) rm -rf "$BUILD" ;; *) die "refusing to delete unexpected path $BUILD" ;; esac
 fi
-mkdir -p "$LOGS" "$STAGE"
+mkdir -p "$LOGS" "$STAGE" "$OUT_DIR"
 
 if [ ! -f "$ICON" ]; then
     step "Drawing the app icon (Resources/AppIcon.icns is missing)"
@@ -409,13 +496,13 @@ say "    transcribe.cpp libraries need macOS $DYLIB_MINOS (older Macs use Apple'
 if [ "$MODE" = "release" ]; then
     # Strip local symbols and debug info (keeps exported symbols; dlopen/dlsym unaffected).
     # Unstripped copies stay in build/symbols for symbolicating crash reports with atos.
-    mkdir -p "$BUILD/symbols"
-    cp "$STAGE/VeloDive" "$BUILD/symbols/VeloDive"
-    cp "$STAGE/velodive-cli" "$BUILD/symbols/velodive-cli"
+    mkdir -p "$OUT_DIR/symbols"
+    cp "$STAGE/VeloDive" "$OUT_DIR/symbols/VeloDive"
+    cp "$STAGE/velodive-cli" "$OUT_DIR/symbols/velodive-cli"
     before="$(file_size "$STAGE/VeloDive")"
     strip -S -x "$STAGE/VeloDive"
     strip -S -x "$STAGE/velodive-cli"
-    say "    stripped VeloDive: $(mb "$before") -> $(mb "$(file_size "$STAGE/VeloDive")") (unstripped copy in build/symbols)"
+    say "    stripped VeloDive: $(mb "$before") -> $(mb "$(file_size "$STAGE/VeloDive")") (unstripped copy in $(shown "$OUT_DIR/symbols"))"
 fi
 
 # MARK: - 4. Assemble VeloDive.app
@@ -427,6 +514,14 @@ mkdir -p "$APP_TMP/Contents/MacOS" "$APP_TMP/Contents/Resources/Licenses" \
          "$APP_TMP/Contents/Frameworks/transcribe"
 cp "$STAGE/VeloDive" "$APP_TMP/Contents/MacOS/VeloDive"
 cp "$PLIST" "$APP_TMP/Contents/Info.plist"
+# The version, the build and the updater's feed and keys (validated above: no quotes or backslashes).
+APP_INFO="$APP_TMP/Contents/Info.plist"
+/usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $APP_VERSION" -c "Set :CFBundleVersion $APP_BUILD" "$APP_INFO"
+/usr/libexec/PlistBuddy -c "Delete :VDUpdateFeedURL" "$APP_INFO" > /dev/null 2>&1 || true
+/usr/libexec/PlistBuddy -c "Delete :VDUpdatePublicKey" "$APP_INFO" > /dev/null 2>&1 || true
+if [ -n "$UPDATE_FEED" ]; then /usr/libexec/PlistBuddy -c "Add :VDUpdateFeedURL string \"$UPDATE_FEED\"" "$APP_INFO"; fi
+if [ -n "$UPDATE_KEYS" ]; then /usr/libexec/PlistBuddy -c "Add :VDUpdatePublicKey string \"$UPDATE_KEYS\"" "$APP_INFO"; fi
+plutil -lint "$APP_INFO" > /dev/null || die "the built app's Info.plist isn't valid after writing the version and update settings."
 printf 'APPL????' > "$APP_TMP/Contents/PkgInfo"
 cp "$ICON" "$APP_TMP/Contents/Resources/AppIcon.icns"
 # The engine is dlopen'ed from Contents/Frameworks/transcribe (Paths.transcribeLibDir); its
@@ -466,7 +561,9 @@ fi
 # MARK: - 5. Sign
 
 step "Signing ($SIGN_LABEL)"
-if [ "$SIGN_ID" = "-" ]; then
+if [ "$SIGN_ID" = "-" ] && [ "$HARDENED" = 1 ]; then
+    say "    ad hoc with the hardened runtime: the app scripts/release.sh hands to Xcode for Developer ID signing"
+elif [ "$SIGN_ID" = "-" ]; then
     if [ -n "${VELODIVE_SIGN_IDENTITY:-}" ]; then
         why="VELODIVE_SIGN_IDENTITY is \"-\", so VeloDive is signed ad hoc."
     else
@@ -487,7 +584,11 @@ if [ "$VOICE_BUNDLED" = 1 ]; then
     done
 fi
 if [ "$HARDENED" = 1 ]; then
-    say "    Developer ID: hardened runtime + secure timestamp + Resources/VeloDive.entitlements"
+    if [ "$DEVID" = 1 ]; then
+        say "    Developer ID: hardened runtime + secure timestamp + Resources/VeloDive.entitlements"
+    else
+        say "    hardened runtime + Resources/VeloDive.entitlements (no timestamp)"
+    fi
     sign "$APP_TMP" --entitlements "$ENTITLEMENTS"
 else
     sign "$APP_TMP"
@@ -509,7 +610,7 @@ say "    velodive-cli signed as $PLIST_ID.cli"
 
 # Swap the finished app into place only now, so a failed build never leaves half an app.
 if pgrep -f "$APP/Contents/MacOS/VeloDive" > /dev/null 2>&1; then
-    warn "VeloDive is running from build/VeloDive.app. Quit and reopen it to use this build."
+    warn "VeloDive is running from $(shown "$APP"). Quit and reopen it to use this build."
 fi
 rm -rf "$APP"
 mv "$APP_TMP" "$APP"
@@ -522,11 +623,11 @@ in_place="$(codesign --verify --deep --strict "$APP" 2>&1 || printf '\n__VERIFY_
 if printf '%s\n' "$in_place" | grep -q '__VERIFY_FAILED__'; then
     if printf '%s\n' "$in_place" | grep -qE 'FinderInfo|Finder information' &&
         codesign --verify --deep "$APP" 2> /dev/null; then
-        say "    note: build/ is in an iCloud Drive folder, which adds a Finder flag to VeloDive.app."
+        say "    note: $(shown "$OUT_DIR")/ is in an iCloud Drive folder, which adds a Finder flag to VeloDive.app."
         say "    The signature is valid (codesign --verify --deep); only --strict objects to that flag."
     else
         printf '%s\n' "$in_place" | grep -v '__VERIFY_FAILED__' >&2
-        die "codesign --verify rejected build/VeloDive.app after it was moved into place (details above)."
+        die "codesign --verify rejected $(shown "$APP") after it was moved into place (details above)."
     fi
 fi
 SIGNED_AS="$(codesign -dv --verbose=2 "$APP" 2>&1 | awk -F= '
@@ -536,12 +637,12 @@ SIGNED_AS="$(codesign -dv --verbose=2 "$APP" 2>&1 | awk -F= '
 # MARK: - 6. Report
 
 step "Done in $((SECONDS - START_SECONDS))s (compile ${COMPILE_SECONDS}s)"
-say "    App:        build/VeloDive.app  ($(du -sh "$APP" | awk '{ print $1 }') on disk)"
+say "    App:        $(shown "$APP")  ($(du -sh "$APP" | awk '{ print $1 }') on disk), version $APP_VERSION (build $APP_BUILD)"
 while read -r arch bytes; do
     say "      VeloDive $arch slice: $(mb "$bytes")"
 done < <(slice_sizes "$APP/Contents/MacOS/VeloDive")
 say "      speech engine libraries: $(du -sh "$APP/Contents/Frameworks/transcribe" | awk '{ print $1 }')"
-say "    CLI:        build/velodive-cli  ($(lipo -archs "$CLI_OUT"), $(mb "$(file_size "$CLI_OUT")"))"
+say "    CLI:        $(shown "$CLI_OUT")  ($(lipo -archs "$CLI_OUT"), $(mb "$(file_size "$CLI_OUT")"))"
 say "    Signed:     $SIGNED_AS$([ "$HARDENED" = 1 ] && printf ', hardened runtime' || true)"
-say "    Run it:     open build/VeloDive.app"
-say "    Test it:    build/velodive-cli status   (start the app with: open build/VeloDive.app --args --allow-cli)"
+say "    Run it:     open \"$(shown "$APP")\""
+say "    Test it:    \"$(shown "$CLI_OUT")\" status   (start the app with: open \"$(shown "$APP")\" --args --allow-cli)"

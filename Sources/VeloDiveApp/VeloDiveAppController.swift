@@ -313,7 +313,42 @@ public final class VeloDiveAppController: NSObject {
             guard let self = self, self.commandPanel == nil else { return }
             self.makeCommandPanel()
         }
+        // 7. Updates (Updates/Updater.swift): the first check 10 s from now, then hourly and after wake.
+        DispatchQueue.main.async { [weak self] in self?.startUpdater() }
         Log.info("start() returned in \(Int(nowMillis() - t0)) ms", "app")
+    }
+
+    // MARK: - Updates
+
+    /// Busy for the updater: listening, transcribing, acting on a request or asking about one, or learning the
+    /// person's voice. The update alert doesn't appear by itself then, and the restart after an update waits.
+    var isWorkingForUpdater: Bool {
+        if recording || handsFreeBusy || store.voiceTeaching { return true }
+        switch phase {
+        case .listening, .transcribing, .acting, .confirming: return true
+        case .idle, .finished: return false
+        }
+    }
+
+    /// What a restart would stop, one sentence each, for the updater's question before it restarts VeloDive.
+    var workARestartWouldStop: [String] {
+        var lines: [String] = []
+        if store.download != nil { lines.append("A listening model is downloading.") }
+        if let pull = store.pull, pull.active { lines.append("\(pull.name) is downloading.") }
+        if store.voiceInstall?.active == true { lines.append("The natural voice is being installed.") }
+        if store.voiceTrainProgress != nil { lines.append("VeloDive is learning your voice.") }
+        return lines
+    }
+
+    private func startUpdater() {
+        let updater = Updater.shared
+        updater.isWorking = { [weak self] in self?.isWorkingForUpdater ?? false }
+        updater.unsavedWork = { [weak self] in self?.workARestartWouldStop ?? [] }
+        observers.append(NotificationCenter.default.addObserver(forName: Updater.didChange, object: updater, queue: .main) { [weak self] _ in
+            self?.statusMenu?.refresh()
+        })
+        updater.start()
+        statusMenu?.refresh()
     }
 
     // MARK: - Setup
@@ -410,8 +445,8 @@ public final class VeloDiveAppController: NSObject {
         Log.info("VeloDive quit", "app")
     }
 
-    /// Adds Settings… (⌘,) and the setup guide to the app menu that main.swift installed,
-    /// so ⌘, works whenever a VeloDive window is in front.
+    /// Adds Check for Updates…, Settings… (⌘,) and the setup guide to the app menu that main.swift
+    /// installed, so ⌘, works whenever a VeloDive window is in front.
     private func installAppMenuItems() {
         guard let appMenu = NSApp.mainMenu?.items.first?.submenu else { return }
         if appMenu.items.contains(where: { $0.action == #selector(showSettings(_:)) }) { return }
@@ -419,10 +454,12 @@ public final class VeloDiveAppController: NSObject {
         settingsItem.target = self
         let guide = NSMenuItem(title: "Setup Guide…", action: #selector(showSetupGuide(_:)), keyEquivalent: "")
         guide.target = self
-        // About VeloDive / — / Settings… / Setup Guide… / — / Hide / — / Quit
+        // About VeloDive / Check for Updates… / — / Settings… / Setup Guide… / — / Hide / — / Quit
+        // (the app menu enables its items itself: UpdateMenuTarget dims Check for Updates… while one runs)
         var at = 0
         if appMenu.items.first?.title.hasPrefix("About") == true {
-            at = appMenu.items.count > 1 && appMenu.items[1].isSeparatorItem ? 2 : 1
+            appMenu.insertItem(UpdateMenu.checkItem(), at: 1)
+            at = appMenu.items.count > 2 && appMenu.items[2].isSeparatorItem ? 3 : 2
         }
         appMenu.insertItem(NSMenuItem.separator(), at: at)
         appMenu.insertItem(guide, at: at)

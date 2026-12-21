@@ -1,12 +1,22 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!--
-  Used by scripts/build.sh only when signing with a "Developer ID Application" identity,
-  which turns on the hardened runtime (needed for notarization). Everyday builds signed
-  with "Apple Development" or ad hoc run without the hardened runtime and ignore this file.
+  Used by scripts/build.sh whenever it signs with the hardened runtime (needed for
+  notarization): with a "Developer ID Application" identity, or with VELODIVE_HARDENED=1
+  (scripts/release.sh's ad-hoc build, which Xcode then signs with Developer ID, keeping
+  these entitlements). Everyday builds signed with "Apple Development" or ad hoc run without
+  the hardened runtime and ignore this file.
 
   Not sandboxed: VeloDive drives other apps through Accessibility and posts keyboard and
   mouse events, which the App Sandbox does not allow.
+
+  Deliberately absent (checked 22 Dec 2026):
+    com.apple.security.automation.apple-events  VeloDive sends no Apple events of its own
+        (no NSAppleScript, osascript or AESend; quitting apps uses NSRunningApplication).
+    com.apple.security.cs.disable-library-validation  every library it loads is inside its
+        own bundle (Contents/Frameworks/transcribe and /voice) and signed with it.
+    allow-jit / allow-unsigned-executable-memory  nothing in-process compiles code; the
+        natural voice's Python runs as its own process.
 -->
 <plist version="1.0">
 <dict>

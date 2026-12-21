@@ -1,7 +1,8 @@
 // VeloDive.app entry point: a regular app with a Dock icon plus a menu bar item. Builds AppDependencies from the
 // module factories and hands everything to VeloDiveAppController.
 //
-// Flags (see VeloDiveAppController.start): --render-ui <dir>, --allow-cli, --onboarding.
+// Flags (see VeloDiveAppController.start): --render-ui <dir>, --allow-cli, --onboarding; and, below,
+// --ask-screen-recording and (debug builds) --check-update-release <folder>.
 
 import AppKit
 import VeloDiveShared
@@ -174,6 +175,18 @@ func installMainMenu() {
 
     NSApp.mainMenu = main
 }
+
+// --check-update-release <folder> (debug builds only): scripts/release.sh's check of the release it made, read with
+// the updater's own code as an installed copy would (Updates/UpdateReleaseCheck.swift). Prints PASS or FAIL and
+// exits; the app itself never starts.
+#if DEBUG
+if let i = CommandLine.arguments.firstIndex(of: "--check-update-release") {
+    let folder = i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : ""
+    let result = UpdateReleaseCheck.run(folder: folder)
+    print(result.report)
+    exit(result.passed ? 0 : 1)
+}
+#endif
 
 // --ask-screen-recording: a short-lived copy that only asks for Screen Recording. macOS shows its
 // prompt once per running process, so after a closed or refused prompt the app starts this fresh

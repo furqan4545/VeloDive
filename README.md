@@ -8,6 +8,9 @@
 One native Swift app for macOS. Free, open source (MIT), and private by default: your voice
 and screen stay on your Mac unless you choose an online model.
 
+**[⬇ Download VeloDive for Mac](https://github.com/furqan4545/VeloDive/releases/latest/download/VeloDive.dmg)**
+(macOS 10.15 or later, Apple silicon and Intel; signed and notarized by Apple). It updates itself.
+
 <p align="center">
   <img src="docs/media/onboarding.gif" width="560" alt="VeloDive's setup window, step by step">
 </p>
@@ -29,6 +32,7 @@ and screen stay on your Mac unless you choose an online model.
 | **Asks when unsure** | Unclear words get a question ("Did you mean Stronger by Kanye West?"), never a guess. **Ask Before Risky Actions** confirms sends, deletes, buys and Terminal commands; switch it off to let it work alone. |
 | **Your choice of brain** | Default: **Muse Glimmer 1.5** (30B, sees pictures) in llama.cpp on your Mac. Also Ollama, LM Studio and Jan models, or online: your ChatGPT plan, or an OpenAI, Claude, OpenRouter or DeepSeek key. |
 | **Remembers** | Recent requests word for word, plus a summary that keeps people, names and facts. All on your Mac. |
+| **Updates itself** | Checks GitHub for a new version after launch and every hour, tells you once, and installs it with one click. Every update is signed and checked before it replaces the app. |
 | **Always stoppable** | **Esc twice**, say "stop", or press Stop on the bar. A held mouse button is always let go. |
 
 <table>

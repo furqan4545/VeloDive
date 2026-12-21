@@ -3,6 +3,9 @@
 // unusable right now is disabled, never hidden ("Always show the same set of menu items").
 // No status line, Stop or model choice (the user, 21 Dec 2026): the HUD pill shows what VeloDive
 // is doing and stops it, and Settings › Brain picks the model.
+// Updates (Updates/Updater.swift): "Update to VeloDive 1.0.1…" heads the menu while one is known
+// (like the problem line, it only exists while there is something to say), and "Check for
+// Updates…" sits just above Settings…. Rows never come or go while the menu is open.
 
 import AppKit
 import VeloDiveShared
@@ -61,6 +64,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         backgroundItem.toolTip = "Uses accessibility actions; your pointer never moves."
         foregroundItem.toolTip = "Uses the real mouse and keyboard; apps come to the front."
 
+        UpdateMenu.topItems().forEach(menu.addItem)
         menu.addItem(hintItem)
         menu.addItem(problemItem)
         menu.addItem(downloadItem)
@@ -73,12 +77,19 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         menu.addItem(confirmItem)
         menu.addItem(.separator())
         menu.addItem(guideItem)
+        menu.addItem(UpdateMenu.checkItem())
         menu.addItem(settingsItem)
         menu.addItem(.separator())
         menu.addItem(quitItem)
     }
 
-    func menuWillOpen(_ menu: NSMenu) { refresh() }
+    func menuWillOpen(_ menu: NSMenu) {
+        UpdateMenu.willOpen(menu)   // first: no update row comes or goes from here until it closes
+        refresh()
+    }
+
+    /// An update found while the menu was open gets its row now.
+    func menuDidClose(_ menu: NSMenu) { UpdateMenu.didClose(menu) }
 
     /// Re-reads state into the fixed items.
     func refresh() {
@@ -106,7 +117,9 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         item.button?.setAccessibilityValue(value)
         var tip = store.handsFreeListening ? "VeloDive — hands-free listening is on (\(KeyCombo.handsFree.display) turns it off)" : "VeloDive"
         if let d = download { tip += " — \(d)" }
+        if let update = UpdateMenuTarget.shared.updater.menuUpdate { tip += " — VeloDive \(update.version) is available" }
         item.button?.toolTip = tip
+        UpdateMenu.follow(menu)
     }
 
     /// "Downloading Qwen3.5-4B — 45%", "Switching to Qwen3.5-4B…", "Qwen3.5-4B didn't download".

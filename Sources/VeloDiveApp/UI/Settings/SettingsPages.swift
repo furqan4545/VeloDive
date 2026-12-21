@@ -9,10 +9,25 @@ import VeloDiveShared
 
 final class GeneralSettingsPage: OnboardingPage {
     private var refusal: String?
+    private var updateObserver: NSObjectProtocol?
+
+    override init(model: AppModel, width: CGFloat) {
+        super.init(model: model, width: width)
+        // The Updates rows follow the updater (checking, an update found, the last check's time).
+        updateObserver = NotificationCenter.default.addObserver(forName: Updater.didChange, object: nil, queue: .main) { [weak self] _ in
+            self?.refresh()
+        }
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    deinit {
+        if let o = updateObserver { NotificationCenter.default.removeObserver(o) }
+    }
 
     override func signature() -> String {
         let st = model.settings
         return "\(st.hotKeyCode)#\(st.hotKeyModifiers)#\(st.showHUD)#\(st.defaults.array(forKey: HUDController.positionKey) != nil)#\(model.store.hotKeyProblems.joined())#\(model.store.hotKeyNotes.joined())#\(refusal ?? "")"
+            + "#\(st.checkForUpdatesAutomatically)#\(Updater.shared.signature)"
     }
 
     override func build() -> [NSView] {
@@ -71,9 +86,27 @@ final class GeneralSettingsPage: OnboardingPage {
                                   self?.refresh(force: true)
                               }, width: width)
 
+        // Updates: the automatic checks, and a check now (the same as Check for Updates… in the menus).
+        let updater = Updater.shared
+        let auto = SettingsUI.switchRow(symbol: "arrow.triangle.2.circlepath", title: "Check for Updates Automatically",
+                                        subtitle: updater.isAvailable
+                                            ? "VeloDive looks for a new version every hour and asks before installing it."
+                                            : updater.environment.unavailableReason,
+                                        isOn: st.checkForUpdatesAutomatically, enabled: updater.isAvailable,
+                                        width: width) { [weak self] on in self?.model.settings.checkForUpdatesAutomatically = on }
+        let checkNow = SettingsUI.button("Check Now", enabled: updater.isAvailable && updater.phase == .idle) {
+            UpdateMenuTarget.shared.updater.check(manual: true)
+        }
+        checkNow.setAccessibilityLabel("Check for updates now")
+        let installed = updater.environment.version
+        let version = Glass.row(symbol: "arrow.down.circle", title: installed == "?" ? "VeloDive" : "VeloDive \(installed)",
+                                subtitle: updater.isAvailable ? updater.statusLine() : nil,
+                                accessory: checkNow, width: width)
+
         return SettingsUI.group("Talk", [shortcut], width: width)
             + SettingsUI.group("Keyboard Shortcuts", keyRows, width: width)
             + SettingsUI.group("Listening Window", [hud, place], width: width)
+            + SettingsUI.group("Updates", [auto, version], width: width)
     }
 }
 

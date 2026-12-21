@@ -241,6 +241,7 @@ public final class Settings {
             Key.talkBackAcknowledge: true,
             Key.voiceStrictness: VoiceStrictness.normal.rawValue,
             Key.onboardingDone: false,
+            Key.checkForUpdatesAutomatically: true,
         ])
     }
 
@@ -276,6 +277,8 @@ public final class Settings {
         public static let voicePrintCount = "voicePrintCount"
         public static let voicePrintDate = "voicePrintDate"
         public static let onboardingDone = "onboardingDone"
+        /// Look for a new version at launch, hourly and after wake (Settings › General › Updates).
+        public static let checkForUpdatesAutomatically = "checkForUpdatesAutomatically"
     }
 
     /// How much the AI sees. .always = a fresh picture of the target window goes to the vision
@@ -442,6 +445,11 @@ public final class Settings {
     public var onboardingDone: Bool {
         get { defaults.bool(forKey: Key.onboardingDone) }
         set { set(newValue, Key.onboardingDone) }
+    }
+    /// The updater looks for a new version by itself (Check for Updates… in the menus always works).
+    public var checkForUpdatesAutomatically: Bool {
+        get { defaults.bool(forKey: Key.checkForUpdatesAutomatically) }
+        set { set(newValue, Key.checkForUpdatesAutomatically) }
     }
 }
 
