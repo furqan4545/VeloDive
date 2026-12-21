@@ -128,7 +128,7 @@ The setup window walks you through the rest, one step per screen:
 1. **Brain:** this Mac, your ChatGPT plan, or an API key.
 2. **Permissions:** Microphone, Accessibility and Screen Recording (all three are needed).
 3. **Hearing:** it finds a speech model you already have, or downloads one (Parakeet Small, 90 MB).
-4. **Only my voice** (optional): read three sentences to make your voiceprint.
+4. **Only my voice** (optional): read three sentences to make your voiceprint. Its voice engine is a one-time download (about 48 MB), fetched when you turn it on.
 5. **Speaking:** installs the Caramel-2 voice (2.4 GB, into `~/models/caramel-2`).
 6. **Try it:** hold fn + ⌃ and say "open Safari".
 
@@ -140,6 +140,8 @@ The setup window walks you through the rest, one step per screen:
 |---|---|
 | `scripts/build.sh` | Release build: Apple silicon and Intel in one signed app |
 | `scripts/build.sh --dev` | Quick build for this Mac only |
+| `VELODIVE_VOICE_PACK=1 scripts/build.sh --dev` | The same with the Only-my-voice engine inside (from `~/models/velodive-voiceprint`), so it needs no download |
+| `scripts/make-voice-pack.sh --dry-run` | Makes and checks the voice pack locally (`--publish` makes the real one and puts it on GitHub) |
 | `open build/VeloDive.app --args --allow-cli` | Lets `velodive-cli` drive the running app |
 | `build/velodive-cli status` | Talk key, permissions, models, live stream |
 | `build/velodive-cli send "scroll down"` | Runs a request as a dry run (`--run` to act, `--speak` to hear it) |

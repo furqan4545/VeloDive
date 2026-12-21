@@ -943,6 +943,13 @@ public protocol VoiceMatching: AnyObject {
     /// The voiceprint of 16 kHz mono samples, unit length; nil when the audio is too short to
     /// tell or nothing loaded. Takes ~10-30 ms: call it off the main thread. Thread-safe.
     func voiceprint(_ samples: [Float]) -> [Float]?
+    /// Forgets a failed load, so the next call looks for the engine again (after the voice pack is
+    /// installed). Added 22 Dec 2026.
+    func reload()
+}
+
+extension VoiceMatching {
+    public func reload() {}
 }
 
 public enum VoiceGateRule {

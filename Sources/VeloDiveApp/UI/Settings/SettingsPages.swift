@@ -142,6 +142,7 @@ final class HandsFreeSettingsPage: OnboardingPage, NSTextFieldDelegate {
         let st = model.settings, s = model.store
         return "\(st.handsFree)#\(s.handsFreeAvailable)#\(s.handsFreeListening)#\(st.voiceOnlyMine)#\(st.voiceStrictness.rawValue)#\(editingWake ? "editing" : st.wakeWord)"
             + "#\(st.voicePrintCount)#\(st.voicePrint != nil)#\(s.voiceTeaching)#\(s.voiceNote ?? "")#\(model.permissions.state(.microphone).rawValue)"
+            + "#\(s.voicePack.key)"
     }
 
     override func build() -> [NSView] {
@@ -188,7 +189,7 @@ final class HandsFreeSettingsPage: OnboardingPage, NSTextFieldDelegate {
         myVoice.removeFromSuperview()
         var out = SettingsUI.group("Listening", [listen, wakeRow], width: width)
             + [SettingsUI.heading("Only My Voice"), myVoice, gap(Space.m)]
-        if st.voiceOnlyMine && st.voicePrint != nil && !s.voiceTeaching {
+        if st.voiceOnlyMine && st.voicePrint != nil && !s.voiceTeaching && s.voicePack.isReady {
             let detail: String
             switch st.voiceStrictness {
             case .loose: detail = "Lets your short or noisy phrases through more often; a similar voice may get through too."

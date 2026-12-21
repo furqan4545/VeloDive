@@ -82,6 +82,9 @@ public final class VeloDiveAppController: NSObject {
     var voiceInstallTimer: Timer?
     var voiceInstallCancelled = false
     var voiceInstallLog: [String] = []
+    /// Downloading the voice pack (VoicePackSetup.swift); bumped by each download and by Cancel.
+    var voicePackCancellation: TransferCancellation?
+    var voicePackToken = 0
     var llmScanGeneration = 0
     var switchNoteTimer: Timer?
     var ollamaPollTimer: Timer?
@@ -258,6 +261,16 @@ public final class VeloDiveAppController: NSObject {
         // 5. The voice for spoken replies, loaded in the background (TalkBack.swift).
         DispatchQueue.main.async { [weak self] in self?.setUpTalkBack() }
         DispatchQueue.main.async { [weak self] in self?.setUpCloud() }
+        // The voice engine for Only Listen to My Voice: where it stands, and (feature on, engine missing: a copy
+        // updated from one that had it inside) its download a little after launch (VoicePackSetup.swift).
+        DispatchQueue.main.async { [weak self] in
+            self?.refreshVoicePack()
+            guard self?.settings.voiceOnlyMine == true else { return }
+            DispatchQueue.main.asyncAfter(deadline: .now() + 5) { [weak self] in
+                guard let self = self, self.settings.voiceOnlyMine else { return }
+                self.ensureVoicePack()
+            }
+        }
         // The ring that shows where VeloDive acts (click-through, never takes focus).
         DispatchQueue.main.async { [weak self] in
             guard let self = self else { return }
@@ -340,6 +353,7 @@ public final class VeloDiveAppController: NSObject {
         if let pull = store.pull, pull.active { lines.append("\(pull.name) is downloading.") }
         if store.voiceInstall?.active == true { lines.append("The natural voice is being installed.") }
         if store.voiceTrainProgress != nil { lines.append("VeloDive is learning your voice.") }
+        if store.voicePack.isBusy { lines.append("The voice engine for Only Listen to My Voice is downloading.") }
         return lines
     }
 
@@ -396,6 +410,9 @@ public final class VeloDiveAppController: NSObject {
                 DispatchQueue.main.async { self.applyHandsFree() }
             case Settings.Key.talkBack:
                 self.talkBackSettingChanged()
+            case Settings.Key.voiceOnlyMine:
+                // Turned on anywhere (Settings, the setup window, the CLI): the voice engine comes first.
+                if self.settings.voiceOnlyMine { self.ensureVoicePack() }
             case Settings.Key.talkBackVoice, Settings.Key.talkBackAcknowledge:
                 // Only the "On it" lines (useReplyVoice writes the voice before turning talk-back
                 // on: the full change would stop the voice sample it is about to play).

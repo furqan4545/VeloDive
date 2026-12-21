@@ -34,6 +34,13 @@
 #   VELODIVE_OUT_DIR        Where VeloDive.app, velodive-cli and symbols/ go (an absolute path; default
 #                           build/). release.sh builds into a temporary folder, so build/VeloDive.app
 #                           (and the permissions macOS gave it) stays as it is.
+#   VELODIVE_VOICE_PACK     0 (default): the slim app. The engine behind "Only Listen to My Voice"
+#                           (sherpa-onnx, onnxruntime and the CAM++ model, ~98 MB) isn't inside: it is the
+#                           voice pack, downloaded once when the feature is turned on
+#                           (Sources/VeloDiveShared/VoicePack.swift). 1: the full app, with the engine in
+#                           Contents/Frameworks/voice and Contents/Resources/Voice, from $VELODIVE_VOICE_SRC
+#                           (default ~/models/velodive-voiceprint); scripts/make-voice-pack.sh builds it to
+#                           make the pack, and a dev build with it needs no download.
 #
 # scripts/updates/release-identity holds KEY=value lines (TEAM_ID, UPDATE_PUBLIC_KEY, FEED_URL); it is
 # read, never run. A Developer ID identity must be of its TEAM_ID.
@@ -350,6 +357,8 @@ version_re='^[0-9]{1,9}(\.[0-9]{1,9}){0,2}$'
 [[ "$APP_VERSION" =~ $version_re ]] || die "VELODIVE_VERSION must be up to three numbers joined by dots (got \"$APP_VERSION\")."
 [[ "$APP_BUILD" =~ $version_re ]] || die "VELODIVE_BUILD must be up to three numbers joined by dots (got \"$APP_BUILD\")."
 case "${VELODIVE_HARDENED:-0}" in 0|1) ;; *) die "VELODIVE_HARDENED must be 1 or 0 (got \"$VELODIVE_HARDENED\")." ;; esac
+VOICE_PACK="${VELODIVE_VOICE_PACK:-0}"
+case "$VOICE_PACK" in 0|1) ;; *) die "VELODIVE_VOICE_PACK must be 0 (the slim app) or 1 (the full app with the voice engine inside), got \"$VOICE_PACK\"." ;; esac
 UPDATE_FEED="${VELODIVE_FEED_URL:-$PINNED_FEED}"
 feed_re='^(https://[A-Za-z0-9.-]+|http://(localhost|127\.0\.0\.1))(:[0-9]+)?/[A-Za-z0-9._~/%-]*$'
 if [ -n "$UPDATE_FEED" ] && ! [[ "$UPDATE_FEED" =~ $feed_re ]]; then
@@ -377,6 +386,19 @@ case "$OUT_DIR" in
 esac
 say "    $(swift --version 2>&1 | head -n 1)"
 say "    VeloDive $APP_VERSION (build $APP_BUILD, $PLIST_ID), $MODE build"
+# The voice pack the app is pinned to (Sources/VeloDiveShared/VoicePackPin.swift, written by make-voice-pack.sh).
+PIN_FILE="$ROOT/Sources/VeloDiveShared/VoicePackPin.swift"
+pin_value() { sed -nE "s/^[[:space:]]*static let $1 = \"?([^\"]*)\"?[[:space:]]*\$/\\1/p" "$PIN_FILE" 2> /dev/null | head -n 1; }
+PIN_VERSION="$(pin_value version)"
+PIN_LENGTH="$(pin_value length)"
+PIN_SHA="$(pin_value sha256)"
+if [ "$VOICE_PACK" = 1 ]; then
+    say "    voice engine: inside the app (VELODIVE_VOICE_PACK=1, the full app)"
+elif [ -n "$PIN_SHA" ] && [ "${PIN_LENGTH:-0}" != 0 ]; then
+    say "    voice engine: not inside; downloaded on demand as voice pack ${PIN_VERSION:-?} ($(mb "$PIN_LENGTH"))"
+else
+    say "    voice engine: not inside, and VoicePackPin.swift pins no pack yet (make one with scripts/make-voice-pack.sh)"
+fi
 if [ -z "$UPDATE_FEED" ]; then
     say "    updates: off in this build (no feed address; see scripts/updates/release-identity)"
 elif [ -z "$UPDATE_KEYS" ]; then
@@ -535,27 +557,36 @@ fi
 if [ -f "$ROOT/NOTICE" ]; then cp "$ROOT/NOTICE" "$APP_TMP/Contents/Resources/NOTICE"; fi
 # The natural voice's installer and server (NaturalVoiceSetup.swift copies them to ~/models/caramel-tools).
 ditto "$ROOT/Resources/NaturalVoice" "$APP_TMP/Contents/Resources/NaturalVoice"
-# Only listen to my voice: sherpa-onnx's C API and its onnxruntime (dlopen'ed from
-# Contents/Frameworks/voice; they find each other through @loader_path) and the CAM++ speaker
-# model (Contents/Resources/Voice). From $VELODIVE_VOICE_SRC, else ~/models/velodive-voiceprint, which
-# is outside the iCloud-synced Desktop. Missing: VeloDive builds without it (Settings says so).
-VOICE_SRC="${VELODIVE_VOICE_SRC:-$HOME/models/velodive-voiceprint}"
-VOICE_LIB="$(ls -d "$VOICE_SRC"/sherpa-onnx-*/lib 2> /dev/null | sort | tail -1 || true)"
+# Only listen to my voice, in the full app only (VELODIVE_VOICE_PACK=1): sherpa-onnx's C API and its
+# onnxruntime (dlopen'ed from Contents/Frameworks/voice; they find each other through @loader_path)
+# and the CAM++ speaker model (Contents/Resources/Voice). From $VELODIVE_VOICE_SRC, else
+# ~/models/velodive-voiceprint, which is outside the iCloud-synced Desktop. The slim app (the
+# default, and every release) has none of it: the voice pack brings it.
 VOICE_BUNDLED=0
-if [ -n "$VOICE_LIB" ] && [ -f "$VOICE_LIB/libsherpa-onnx-c-api.dylib" ] && [ -f "$VOICE_LIB/libonnxruntime.dylib" ] \
-   && [ -f "$VOICE_SRC/campplus_en_voxceleb_16k.onnx" ]; then
+if [ "$VOICE_PACK" = 1 ]; then
+    VOICE_SRC="${VELODIVE_VOICE_SRC:-$HOME/models/velodive-voiceprint}"
+    VOICE_LIB="$(ls -d "$VOICE_SRC"/sherpa-onnx-*/lib 2> /dev/null | sort | tail -1 || true)"
+    if [ -z "$VOICE_LIB" ] || [ ! -f "$VOICE_LIB/libsherpa-onnx-c-api.dylib" ] || [ ! -f "$VOICE_LIB/libonnxruntime.dylib" ] \
+       || [ ! -f "$VOICE_SRC/campplus_en_voxceleb_16k.onnx" ]; then
+        die "VELODIVE_VOICE_PACK=1 needs the voice engine: sherpa-onnx's lib/ (libsherpa-onnx-c-api.dylib, libonnxruntime.dylib) in $VOICE_SRC/sherpa-onnx-*/ and campplus_en_voxceleb_16k.onnx in $VOICE_SRC (or set VELODIVE_VOICE_SRC)."
+    fi
     mkdir -p "$APP_TMP/Contents/Frameworks/voice" "$APP_TMP/Contents/Resources/Voice"
     cp "$VOICE_LIB/libsherpa-onnx-c-api.dylib" "$VOICE_LIB/libonnxruntime.dylib" "$APP_TMP/Contents/Frameworks/voice/"
     cp "$VOICE_SRC/campplus_en_voxceleb_16k.onnx" "$APP_TMP/Contents/Resources/Voice/"
+    for lib in "$APP_TMP/Contents/Frameworks/voice/"*.dylib; do
+        for spec in "${ARCHS[@]}"; do
+            lipo "$lib" -verify_arch "${spec%%:*}" || die "$(basename "$lib") has no ${spec%%:*} slice, so the voice engine wouldn't load there."
+        done
+    done
     VOICE_BUNDLED=1
 fi
 # Finder info / resource forks make codesign --strict fail; quarantine flags don't belong here.
 xattr -cr "$APP_TMP" 2> /dev/null || true
 say "    $(find "$APP_TMP/Contents/Frameworks/transcribe" -name '*.dylib' | wc -l | tr -d ' ') speech engine libraries, icon, Info.plist, licences"
 if [ "$VOICE_BUNDLED" = 1 ]; then
-    say "    voice check (Only listen to my voice): sherpa-onnx + CAM++ model"
+    say "    voice engine (Only listen to my voice): sherpa-onnx + CAM++ model, $(du -sh "$APP_TMP/Contents/Frameworks/voice" | awk '{ print $1 }') + $(du -sh "$APP_TMP/Contents/Resources/Voice" | awk '{ print $1 }')"
 else
-    say "    voice check not bundled: put sherpa-onnx (lib/) and campplus_en_voxceleb_16k.onnx in $VOICE_SRC"
+    say "    voice engine not inside (the slim app: it comes as the voice pack)"
 fi
 
 # MARK: - 5. Sign
@@ -600,6 +631,20 @@ fi
 VERIFIED_LIBS="$(printf '%s\n' "$verify_out" | grep -c '^--validated:' || true)"
 say "    codesign --verify --deep --strict: valid on disk, satisfies its Designated Requirement,"
 say "    $VERIFIED_LIBS nested libraries validated"
+# The slim app has no voice engine anywhere in it; the full app has all of it, signed with the app.
+if [ "$VOICE_BUNDLED" = 1 ]; then
+    for f in Frameworks/voice/libsherpa-onnx-c-api.dylib Frameworks/voice/libonnxruntime.dylib Resources/Voice/campplus_en_voxceleb_16k.onnx; do
+        [ -f "$APP_TMP/Contents/$f" ] || die "the full app is missing Contents/$f."
+    done
+    for f in "$APP_TMP/Contents/Frameworks/voice/"*.dylib; do
+        codesign --verify --strict "$f" 2> /dev/null || die "$(basename "$f") in the full app isn't validly signed."
+    done
+    say "    voice engine inside and signed with the app"
+else
+    leftover="$(find "$APP_TMP/Contents" \( -path '*/Frameworks/voice' -o -path '*/Resources/Voice' -o -name 'libsherpa-onnx*' -o -name 'libonnxruntime*' -o -name '*.onnx' \) -print | head -n 3)"
+    [ -z "$leftover" ] || die "the slim app holds voice engine files it shouldn't: $leftover"
+    say "    slim: no voice engine inside"
+fi
 
 cp "$STAGE/velodive-cli" "$SIGN_DIR/velodive-cli.signed"
 xattr -c "$SIGN_DIR/velodive-cli.signed" 2> /dev/null || true
@@ -642,6 +687,11 @@ while read -r arch bytes; do
     say "      VeloDive $arch slice: $(mb "$bytes")"
 done < <(slice_sizes "$APP/Contents/MacOS/VeloDive")
 say "      speech engine libraries: $(du -sh "$APP/Contents/Frameworks/transcribe" | awk '{ print $1 }')"
+if [ "$VOICE_BUNDLED" = 1 ]; then
+    say "      voice engine (full app): $(du -sh "$APP/Contents/Frameworks/voice" | awk '{ print $1 }') libraries + $(du -sh "$APP/Contents/Resources/Voice" | awk '{ print $1 }') model"
+else
+    say "      voice engine: not inside (voice pack ${PIN_VERSION:-?}, downloaded when Only Listen to My Voice is turned on)"
+fi
 say "    CLI:        $(shown "$CLI_OUT")  ($(lipo -archs "$CLI_OUT"), $(mb "$(file_size "$CLI_OUT")"))"
 say "    Signed:     $SIGNED_AS$([ "$HARDENED" = 1 ] && printf ', hardened runtime' || true)"
 say "    Run it:     open \"$(shown "$APP")\""

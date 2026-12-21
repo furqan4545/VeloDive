@@ -186,6 +186,38 @@ if let i = CommandLine.arguments.firstIndex(of: "--check-update-release") {
     print(result.report)
     exit(result.passed ? 0 : 1)
 }
+
+// --check-voice-pack <zip> (scripts/make-voice-pack.sh's check of the pack it made) and --install-voice-pack (download,
+// verify and install this build's pinned pack, as the My Voice card does, then load it as the app does). Debug builds
+// only (Updates/VoicePackInstaller.swift); they print PASS or FAIL and exit.
+/// 1.5 s of a voiced sound (a 140 Hz buzz with harmonics and a little noise) at 16 kHz: enough for a voiceprint.
+func voicePackProbeAudio() -> [Float] {
+    var seed: UInt32 = 7
+    return (0..<24_000).map { i -> Float in
+        let t = Float(i) / 16_000
+        seed = seed &* 1_664_525 &+ 1_013_904_223
+        let noise = Float(seed >> 8) / Float(1 << 24) - 0.5
+        return 0.3 * sin(2 * .pi * 140 * t) + 0.15 * sin(2 * .pi * 280 * t) + 0.08 * sin(2 * .pi * 420 * t) + 0.02 * noise
+    }
+}
+if let i = CommandLine.arguments.firstIndex(of: "--check-voice-pack") {
+    let zip = i + 1 < CommandLine.arguments.count ? CommandLine.arguments[i + 1] : ""
+    let result = VoicePackCheck.check(zip: zip) { folder, pack, policy in
+        VoiceMatcher.check(folder: folder, pack: pack, policy: policy, samples: voicePackProbeAudio())
+    }
+    print(result.report)
+    exit(result.passed ? 0 : 1)
+}
+if CommandLine.arguments.contains("--install-voice-pack") {
+    let result = VoicePackCheck.installNow {
+        let matcher = VoiceMatcher.shared
+        matcher.reload()
+        guard matcher.available, let v = matcher.voiceprint(voicePackProbeAudio()) else { return (0, matcher.problem ?? "no voiceprint") }
+        return (v.count, nil)
+    }
+    print(result.report)
+    exit(result.passed ? 0 : 1)
+}
 #endif
 
 // --ask-screen-recording: a short-lived copy that only asks for Screen Recording. macOS shows its

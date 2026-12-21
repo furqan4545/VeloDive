@@ -109,6 +109,36 @@ final class ModelStore {
     var customSpeechBusy = false { didSet { if customSpeechBusy != oldValue { notify() } } }
     /// Learning the voiceprint after Teach VeloDive My Voice: 0...1, nil when not learning.
     var voiceTrainProgress: Double? { didSet { if voiceTrainProgress != oldValue { notify() } } }
+    /// The voice engine behind Only Listen to My Voice, a one-time download (VoicePackSetup.swift).
+    struct VoicePackState: Equatable {
+        enum Phase: Equatable {
+            /// This copy can't download it (no pack pinned yet, no update key): why.
+            case unavailable(String)
+            case needed, downloading, installing
+            case failed(String)
+            case ready
+        }
+        var phase: Phase = .needed
+        var received: Int64 = 0
+        /// The download's size in bytes (the pinned length).
+        var total: Int64 = 0
+        var fraction: Double { total > 0 ? max(0, min(1, Double(received) / Double(total))) : 0 }
+        var isReady: Bool { phase == .ready }
+        var isBusy: Bool { phase == .downloading || phase == .installing }
+        /// The phase without the byte counts, for the views' rebuild signatures.
+        var key: String {
+            switch phase {
+            case .unavailable(let why): return "unavailable:\(why)"
+            case .needed: return "needed:\(total)"
+            case .downloading: return "downloading"
+            case .installing: return "installing"
+            case .failed(let why): return "failed:\(why)"
+            case .ready: return "ready"
+            }
+        }
+    }
+    /// Filled from disk at start (VoicePackSetup.swift).
+    var voicePack = VoicePackState() { didSet { if voicePack != oldValue { notify() } } }
     /// The models offered in Settings › Brain (from main.swift, else ModelChoice.builtIn).
     var modelCatalog: [ModelChoice] = ModelChoice.builtIn { didSet { notify() } }
     /// "Your runs" per model name (see ModelStats.swift).
@@ -251,6 +281,9 @@ protocol AppModel: AnyObject {
     func startTeachingVoice()
     func finishTeachingVoice()
     func forgetVoice()
+    /// The voice engine for Only Listen to My Voice: download it once (progress in store.voicePack), or stop.
+    func downloadVoicePack()
+    func cancelVoicePackDownload()
 
     /// Online models (CloudSetup.swift). nil when this build has none.
     func cloudStatus(_ provider: CloudProvider) -> CloudStatus?

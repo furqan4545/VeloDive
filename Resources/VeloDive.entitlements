@@ -13,8 +13,11 @@
   Deliberately absent (checked 22 Dec 2026):
     com.apple.security.automation.apple-events  VeloDive sends no Apple events of its own
         (no NSAppleScript, osascript or AESend; quitting apps uses NSRunningApplication).
-    com.apple.security.cs.disable-library-validation  every library it loads is inside its
-        own bundle (Contents/Frameworks/transcribe and /voice) and signed with it.
+    com.apple.security.cs.disable-library-validation  every library it loads is signed by
+        VeloDive's own team: the speech engine inside its bundle (Contents/Frameworks/transcribe),
+        and the voice pack it downloads for Only Listen to My Voice (~/Library/Application
+        Support/VeloDive/VoicePack), whose libraries come out of a Developer ID-signed, notarized
+        VeloDive (scripts/make-voice-pack.sh) and are checked again before they are loaded.
     allow-jit / allow-unsigned-executable-memory  nothing in-process compiles code; the
         natural voice's Python runs as its own process.
 -->

@@ -11,6 +11,11 @@
 // the end (the last word, then a short quiet) it stops by itself; "Done Reading" stops it early.
 // Then a second bar shows the voiceprint being learned, piece by piece, then "Learned".
 // Reduce Motion: the words still change colour; nothing slides.
+//
+// The voice engine is a one-time download (VoicePackSetup.swift, 22 Dec 2026): until it is on this
+// Mac the switch says how big it is, and once it is turned on a Voice Engine card shows the
+// download (bar, "12 MB of 45 MB", Cancel), or why it stopped with Try Again. Teaching starts once
+// the engine is in; everything else keeps working meanwhile.
 
 import AppKit
 import QuartzCore
@@ -59,35 +64,62 @@ final class OnboardingMyVoicePage: OnboardingPage {
 
     override func signature() -> String {
         let st = model.settings, s = model.store
-        return "\(st.voiceOnlyMine)#\(st.voicePrint != nil)#\(st.voicePrintCount)#\(s.voiceTeaching)#\(s.voiceNote ?? "")#\(s.voiceTrainProgress != nil)"
+        return "\(st.voiceOnlyMine)#\(st.voicePrint != nil)#\(st.voicePrintCount)#\(s.voiceTeaching)#\(s.voiceNote ?? "")#\(s.voiceTrainProgress != nil)#\(s.voicePack.key)"
     }
 
     override func refresh(force: Bool = false) {
         super.refresh(force: force)
         if let p = model.store.voiceTrainProgress { trainBar?.doubleValue = p }
+        let pack = model.store.voicePack
+        if pack.phase == .downloading {
+            packBar?.doubleValue = pack.fraction
+            let cap = OnboardingMyVoicePage.packCaption(pack)
+            if packCaption?.stringValue != cap { packCaption?.stringValue = cap }
+            packBar?.setAccessibilityValueDescription(cap)
+        }
         if model.store.voiceTeaching, timer == nil { reader.setSpoken(0) }
         updateTimer()
     }
 
     private weak var trainBar: NSProgressIndicator?
+    private weak var packBar: NSProgressIndicator?
+    private weak var packCaption: NSTextField?
+
+    /// "12 MB of 45 MB" while the voice engine downloads.
+    static func packCaption(_ p: ModelStore.VoicePackState) -> String {
+        "\(formatBytes(p.received)) of \(formatBytes(p.total))"
+    }
 
     override func build() -> [NSView] {
         let st = model.settings, s = model.store
+        var subtitle = "Your voiceprint stays on this Mac."
+        // Off: the size of the download turning it on brings (on, the Voice Engine card says it).
+        switch s.voicePack.phase {
+        case .ready, .unavailable: break
+        default: if s.voicePack.total > 0 && !st.voiceOnlyMine { subtitle += " Needs a \(formatBytes(s.voicePack.total)) download." }
+        }
+        if !showsPrimaryInline { subtitle += " You can change this anytime in Settings › Hands-Free." }
+        var unavailable = false
+        if case .unavailable = s.voicePack.phase { unavailable = true }
         let toggle = SettingsUI.switchRow(
-            symbol: "person.wave.2.fill", title: "Only Listen to My Voice",
-            subtitle: showsPrimaryInline ? "Your voiceprint stays on this Mac."
-                : "Your voiceprint stays on this Mac. You can change this anytime in Settings › Hands-Free.",
-            isOn: st.voiceOnlyMine, width: width) { [weak self] on in
+            symbol: "person.wave.2.fill", title: "Only Listen to My Voice", subtitle: subtitle,
+            isOn: st.voiceOnlyMine, enabled: !(unavailable && !st.voiceOnlyMine), width: width) { [weak self] on in
                 guard let self = self else { return }
-                self.model.settings.voiceOnlyMine = on
+                self.model.settings.voiceOnlyMine = on   // on: the controller fetches the voice engine if needed
                 if !on, self.model.store.voiceTeaching { self.model.finishTeachingVoice() }
                 self.refresh(force: true)
             }
         var views: [NSView] = [GlassPanel.with([toggle])]
+        if unavailable && !st.voiceOnlyMine, case .unavailable(let why) = s.voicePack.phase {
+            views.append(gap(Space.s))
+            views.append(Glass.note(why, width: width))
+        }
         guard st.voiceOnlyMine else { return views }
         views.append(gap(Space.m))
 
-        if s.voiceTeaching {
+        if !s.voicePack.isReady {
+            views.append(engineCard())
+        } else if s.voiceTeaching {
             views.append(SettingsUI.heading("Read This Out Loud"))
             views.append(readingCard())
         } else if let p = s.voiceTrainProgress {
@@ -104,6 +136,43 @@ final class OnboardingMyVoicePage: OnboardingPage {
     }
 
     // MARK: - Cards
+
+    /// The one-time download of the voice engine: Download, the bar and Cancel, or Try Again.
+    private func engineCard() -> NSView {
+        let p = model.store.voicePack
+        let textWidth = width - Space.l * 2 - 34 - Space.m - 150 - Space.m
+        let size = formatBytes(p.total)
+        var subtitle = "A one-time \(size) download that lets VeloDive tell your voice from others. VeloDive keeps working while it downloads."
+        var lines: [NSView] = []
+        var accessory: NSView?
+        switch p.phase {
+        case .downloading, .installing:
+            let installing = p.phase == .installing
+            let caption = installing ? "Checking the download…" : OnboardingMyVoicePage.packCaption(p)
+            let (v, bar, cap) = Glass.progress(fraction: installing ? 1 : p.fraction, caption: caption,
+                                               name: "the voice engine", width: min(textWidth, 260))
+            packBar = bar
+            packCaption = cap
+            lines.append(v)
+            let cancel = GlassButton("Cancel", style: .secondary, small: true) { [weak self] in self?.model.cancelVoicePackDownload() }
+            cancel.isEnabled = !installing
+            cancel.setAccessibilityLabel("Cancel downloading the voice engine")
+            accessory = cancel
+        case .failed(let why):
+            lines.append(Glass.note("Didn't finish: \(why)", warning: true, width: textWidth))
+            let again = GlassButton("Try Again", style: .primary, small: true) { [weak self] in self?.model.downloadVoicePack() }
+            again.setAccessibilityLabel("Try downloading the voice engine again, \(size)")
+            accessory = again
+        case .unavailable(let why):
+            subtitle = why
+        case .needed, .ready:
+            let download = GlassButton("Download", style: .primary, small: true) { [weak self] in self?.model.downloadVoicePack() }
+            download.setAccessibilityLabel("Download the voice engine, \(size)")
+            accessory = download
+        }
+        return GlassPanel.with([Glass.row(symbol: "arrow.down.circle", title: "Voice Engine", subtitle: subtitle,
+                                          lines: lines, accessory: accessory, width: width)])
+    }
 
     private func startCard() -> NSView {
         reader.reset()

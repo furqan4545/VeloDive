@@ -67,6 +67,18 @@ enum UIRenderer {
             ("onboarding-4-voice-downloading", .voice, .local, { m in m.fillSpeechNothingDownloading() }),
             ("onboarding-4-voice-found", .voice, .local, { m in m.fillSpeechFound() }),
             ("onboarding-5-myvoice-off", .myVoice, .local, { m in m.settings.voiceOnlyMine = false }),
+            ("onboarding-5-myvoice-engine-needed", .myVoice, .local, { m in
+                m.settings.voiceOnlyMine = false; m.store.voicePack = .init(phase: .needed, total: FakeModel.voicePackBytes)
+            }),
+            ("onboarding-5-myvoice-engine-downloading", .myVoice, .local, { m in
+                m.settings.voiceOnlyMine = true; m.settings.voicePrint = nil
+                m.store.voicePack = .init(phase: .downloading, received: 12_300_000, total: FakeModel.voicePackBytes)
+            }),
+            ("onboarding-5-myvoice-engine-failed", .myVoice, .local, { m in
+                m.settings.voiceOnlyMine = true; m.settings.voicePrint = nil
+                m.store.voicePack = .init(phase: .failed("VeloDive couldn't reach GitHub. Check your internet connection or VPN."),
+                                          total: FakeModel.voicePackBytes)
+            }),
             ("onboarding-5-myvoice-start", .myVoice, .local, { m in m.settings.voiceOnlyMine = true; m.settings.voicePrint = nil }),
             ("onboarding-5-myvoice-reading", .myVoice, .local, { m in
                 m.settings.voiceOnlyMine = true; m.settings.voicePrint = nil; m.store.voiceTeaching = true
@@ -154,6 +166,11 @@ enum UIRenderer {
         wc.select(.general); wc.select(.handsFree)
         shot("settings-handsFree-teaching")
         model.store.voiceTeaching = false
+        // The voice engine still downloading (a copy updated from one that had it inside).
+        model.store.voicePack = .init(phase: .downloading, received: 31_000_000, total: FakeModel.voicePackBytes)
+        wc.select(.general); wc.select(.handsFree)
+        shot("settings-handsFree-engine-downloading")
+        model.store.voicePack = .init(phase: .ready, total: FakeModel.voicePackBytes)
         model.settings.voiceOnlyMine = false
         model.settings.voicePrint = nil
         model.settings.handsFree = false
@@ -440,7 +457,11 @@ final class FakeModel: AppModel {
         store.talkKeyName = "fn + ⌃"
         store.talkHint = "Hold fn + ⌃ to talk"
         store.handsFreeAvailable = true
+        store.voicePack = .init(phase: .ready, total: FakeModel.voicePackBytes)
     }
+
+    /// What the voice engine's download is in the renders (the real size comes from VoicePackPin).
+    static let voicePackBytes: Int64 = 45_200_000
 
     static let catalog: [SpeechDownloadOption] = [
         SpeechDownloadOption(id: "parakeet-110m-q4", name: "Parakeet Small", family: "parakeet",
@@ -624,6 +645,8 @@ final class FakeModel: AppModel {
     func startTeachingVoice() { store.voiceTeaching = true }
     func finishTeachingVoice() { store.voiceTeaching = false }
     func forgetVoice() {}
+    func downloadVoicePack() {}
+    func cancelVoicePackDownload() {}
     var cloud: [CloudProvider: CloudStatus] = [:]
     func cloudStatus(_ provider: CloudProvider) -> CloudStatus? {
         return cloud[provider] ?? CloudStatus(provider: provider, connected: false, account: nil, models: [])

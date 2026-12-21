@@ -30,6 +30,13 @@
 # A dry run instead signs the ad-hoc app again with this Mac's own Apple Development identity (when it has one),
 # standing in for Xcode, so the same checks run against a team signature.
 #
+# The release is the slim app (build.sh with VELODIVE_VOICE_PACK=0): the engine behind "Only Listen to My Voice" is the
+# voice pack, which installed copies download once from the GitHub release voicepack-<n> that
+# Sources/VeloDiveShared/VoicePackPin.swift pins (made and published with scripts/make-voice-pack.sh --publish). A real
+# release refuses to start unless that pin is complete and the pack's file is on GitHub at its pinned length (a HEAD
+# request); --no-publish and --dry-run only say how it stands. The signing, notarizing and checking steps live in
+# scripts/updates/release-common.zsh, which make-voice-pack.sh uses too.
+#
 # Needs for a real release: Xcode at /Applications/Xcode.app (or XCODE_DEVELOPER_DIR) signed in to the team's account,
 # this Mac unlocked while it runs, gh signed in (gh auth login) with access to the repository, a clean working tree
 # whose commit is pushed, and the private update key (UPDATE_PRIVATE_KEY, default ~/.velodive/update-signing-key) with
@@ -41,9 +48,9 @@ set -euo pipefail
 ROOT="${0:A:h:h}"
 cd "$ROOT"
 
+source "$ROOT/scripts/updates/release-common.zsh"
 die() { print -u2 -- "release.sh: $*"; exit 1 }
 step() { print -- "\n==> $*" }
-minutes() { print -- "$(( $1 / 60 )) min $(( $1 % 60 )) s" }
 
 DRY_RUN=0
 NO_PUBLISH=0
@@ -63,38 +70,6 @@ MODE_NAME=release
 (( NO_PUBLISH )) && MODE_NAME=no-publish
 BUNDLE_ID=com.velodive.mac
 
-is_version() { [[ "$1" =~ '^[0-9]{1,9}(\.[0-9]{1,9}){0,2}$' ]] }
-# True when version $1 is higher than $2 (number by number; missing parts are 0).
-version_gt() {
-  local -a a b
-  a=(${(s:.:)1}) b=(${(s:.:)2})
-  local i x y
-  for i in 1 2 3; do
-    x=${a[i]:-0} y=${b[i]:-0}
-    (( x > y )) && return 0
-    (( x < y )) && return 1
-  done
-  return 1
-}
-# Keys separated by single spaces, so two spellings of the same list compare equal.
-normalize_keys() { local -a k; k=(${=${1//,/ }}); print -r -- "${(j: :)k}" }
-# True when key $1 is in the list $2; when lists $1 and $2 share a key.
-key_in() { local k; for k in ${=2}; do [[ "$k" == "$1" ]] && return 0; done; return 1 }
-lists_share() { local k; for k in ${=1}; do key_in "$k" "$2" && return 0; done; return 1 }
-# True when path $1 (which need not exist) is inside folder $2: some existing folder above it is $2 itself, compared by
-# device and inode, so letter case and Unicode spelling can't hide it.
-is_inside() {
-  local p="${1:A}" target
-  [[ -d "$2" ]] || return 1
-  target=$(stat -f '%d:%i' "$2") || return 1
-  while true; do
-    if [[ -e "$p" && "$(stat -f '%d:%i' "$p")" == "$target" ]]; then return 0; fi
-    [[ "$p" == / ]] && return 1
-    p="${p:h}"
-  done
-}
-plist_value() { /usr/libexec/PlistBuddy -c "Print :$2" "$1" 2>/dev/null || true }
-
 VERSION="${VERSION:-}"
 BUILD_NUMBER="${BUILD_NUMBER:-}"
 is_version "$VERSION" || die "set VERSION, up to three numbers joined by dots (got '$VERSION')"
@@ -109,23 +84,8 @@ NOTARY_TIMEOUT_MINUTES="${NOTARY_TIMEOUT_MINUTES:-120}"
   && die "--dry-run signs with throwaway update keys only: unset UPDATE_PRIVATE_KEY"
 UPDATE_PRIVATE_KEY="${UPDATE_PRIVATE_KEY:-$HOME/.velodive/update-signing-key}"
 
-# scripts/updates/release-identity: KEY=value lines, read here (nothing in it is run).
-PINNED_TEAM="" PINNED_KEYS="" PINNED_FEED=""
-IDENTITY_FILE="$ROOT/scripts/updates/release-identity"
-[[ -f "$IDENTITY_FILE" ]] || die "scripts/updates/release-identity is missing"
-while IFS= read -r line || [[ -n "$line" ]]; do
-  line="${line%$'\r'}"
-  case "$line" in
-    TEAM_ID=*) PINNED_TEAM="${line#TEAM_ID=}" ;;
-    UPDATE_PUBLIC_KEY=*) PINNED_KEYS="${line#UPDATE_PUBLIC_KEY=}" ;;
-    FEED_URL=*) PINNED_FEED="${line#FEED_URL=}" ;;
-  esac
-done < "$IDENTITY_FILE"
-PINNED_KEYS=$(normalize_keys "$PINNED_KEYS")
-# The feed's address is built into every copy for good: the latest GitHub release's appcast.json.
-[[ "$PINNED_FEED" =~ '^https://github\.com/([A-Za-z0-9-]+)/([A-Za-z0-9._-]+)/releases/latest/download/appcast\.json$' ]] \
-  || die "FEED_URL in scripts/updates/release-identity must be https://github.com/<owner>/<repo>/releases/latest/download/appcast.json (got '$PINNED_FEED')"
-REPO="${match[1]}/${match[2]}"
+# scripts/updates/release-identity (release-common.zsh): PINNED_TEAM, PINNED_KEYS, PINNED_FEED and REPO.
+read_release_identity
 FEED_URL="$PINNED_FEED"
 TAG="v$VERSION"
 ZIP_NAME="VeloDive-$VERSION-$BUILD_NUMBER.zip"
@@ -146,10 +106,7 @@ XCODE_USER_TMP="${XCODE_USER_TMP%/}"
 : > "$WORK/.started"
 cleanup() {
   [[ -n "$MOUNTED" ]] && hdiutil detach -quiet -force "$MOUNTED" 2>/dev/null
-  if [[ -n "$XCODE_USER_TMP" && -d "$XCODE_USER_TMP" && -f "$WORK/.started" ]]; then
-    find "$XCODE_USER_TMP" -maxdepth 1 \( -name 'VeloDive_*.xcdistributionlogs' -o -name 'XcodeDistPipeline.~~~*' \) \
-      -newer "$WORK/.started" -exec rm -rf {} + 2>/dev/null
-  fi
+  sweep_xcode_logs
   rm -rf "$WORK"
   (( FINISHED )) || rm -rf "$OUT"
 }
@@ -164,13 +121,7 @@ if (( ! DRY_RUN )); then
   [[ "$PINNED_TEAM" =~ '^[A-Z0-9]{10}$' ]] || die "scripts/updates/release-identity must pin TEAM_ID, the Developer ID team (10 letters and digits)"
   [[ -n "$PINNED_KEYS" ]] \
     || die "scripts/updates/release-identity pins no UPDATE_PUBLIC_KEY yet: make the key with swift scripts/updates/make-update-keys.swift ~/.velodive/update-signing-key and put its public half there (with a backup key's after a space)"
-  UPDATE_PRIVATE_KEY="${UPDATE_PRIVATE_KEY/#\~/$HOME}"
-  # Never where it would be committed, published or synced sooner or later.
-  for place in "$ROOT" "$HOME/Desktop" "$HOME/Documents" "$HOME/Library/Mobile Documents"; do
-    is_inside "$UPDATE_PRIVATE_KEY" "$place" \
-      && die "the private key must not be inside $place (committed, published or synced sooner or later): keep it in ~/.velodive, or off this Mac"
-  done
-  [[ -f "$UPDATE_PRIVATE_KEY" ]] || die "no private key at $UPDATE_PRIVATE_KEY (set UPDATE_PRIVATE_KEY)"
+  check_private_key_location
   command -v gh >/dev/null 2>&1 || die "gh (GitHub's command line tool) is missing"
   gh auth status >/dev/null 2>&1 || die "gh isn't signed in: run gh auth login"
 fi
@@ -188,6 +139,29 @@ fi
 if (( ! DRY_RUN )); then
   out=$(gh release view "$TAG" --repo "$REPO" 2>&1) && die "a release $TAG already exists on $REPO"
   [[ "$out" == *"release not found"* ]] || die "couldn't ask GitHub whether $TAG exists: $out"
+fi
+
+# The voice pack this release is pinned to (release-common.zsh reads VoicePackPin.swift): installed copies download it
+# when Only Listen to My Voice is turned on, so a release goes out only once it is on GitHub.
+read_voice_pack_pin
+PACK_NAME="VeloDive-VoicePack-$PIN_VERSION.zip"
+PACK_URL="https://github.com/$REPO/releases/download/voicepack-$PIN_VERSION/$PACK_NAME"
+step "Voice pack $PIN_VERSION (Only Listen to My Voice)"
+PACK_PINNED=0
+[[ "$PIN_VERSION" =~ '^[1-9][0-9]{0,5}$' && "$PIN_URL" == "$PACK_URL" && "$PIN_LENGTH" =~ '^[1-9][0-9]{0,9}$' \
+   && "$PIN_SHA256" =~ '^[0-9a-f]{64}$' && "$PIN_SIGNATURE" =~ '^[A-Za-z0-9+/]{86}==$' && "$PIN_MODEL_SHA256" =~ '^[0-9a-f]{64}$' \
+   && "$PIN_TEAM" == "$PINNED_TEAM" ]] && PACK_PINNED=1
+if (( PUBLISH )); then
+  (( PACK_PINNED )) || die "Sources/VeloDiveShared/VoicePackPin.swift pins no complete voice pack of $REPO and team $PINNED_TEAM: make and publish one with PACK_VERSION=$PIN_VERSION scripts/make-voice-pack.sh --publish, commit the pin it writes, then release"
+  headers=$(curl --proto '=https' --proto-redir '=https' --tlsv1.2 -fsSIL --max-time 30 "$PACK_URL" 2>&1) \
+    || die "the pinned voice pack isn't on GitHub ($PACK_URL): publish it first (PACK_VERSION=$PIN_VERSION scripts/make-voice-pack.sh --publish), or installed copies couldn't download it"
+  pack_length=$(print -r -- "$headers" | tr -d '\r' | awk 'tolower($1) == "content-length:" { n = $2 } END { print n }')
+  [[ "$pack_length" == "$PIN_LENGTH" ]] || die "the voice pack on GitHub is ${pack_length:-of unknown length} bytes, not the pinned $PIN_LENGTH ($PACK_URL)"
+  print "  on GitHub: $PACK_URL ($pack_length bytes, as pinned)"
+elif (( PACK_PINNED )); then
+  print "  pinned: $PACK_URL ($PIN_LENGTH bytes); not looked up on GitHub ($MODE_NAME)"
+else
+  print "  VoicePackPin.swift pins no complete voice pack yet: a real release refuses until one is made and published"
 fi
 
 # The release already published: installed copies trust its team and its keys, so this one must be made with them, and
@@ -233,26 +207,8 @@ if (( DRY_RUN )); then
   step "Dry run: no Xcode, no notarization, no network, nothing published"
   [[ -z "$PINNED_KEYS" ]] && print "  (scripts/updates/release-identity pins no UPDATE_PUBLIC_KEY yet: a real release needs it)"
 else
-  # Xcode signs (cloud-managed Developer ID) and notarizes (its Apple Account). build.sh signs ad hoc with the hardened
-  # runtime, which Xcode keeps when it puts its Developer ID signature on. The active developer folder may be the
-  # Command Line Tools, so xcodebuild runs with DEVELOPER_DIR set to Xcode's.
-  XCODE_DEV="${XCODE_DEVELOPER_DIR:-}"
-  if [[ -z "$XCODE_DEV" ]]; then
-    XCODE_DEV=$(xcode-select -p 2>/dev/null || true)
-    [[ -x "$XCODE_DEV/usr/bin/xcodebuild" && "$XCODE_DEV" == */Contents/Developer ]] || XCODE_DEV=/Applications/Xcode.app/Contents/Developer
-  fi
-  [[ -x "$XCODE_DEV/usr/bin/xcodebuild" ]] \
-    || die "Xcode isn't at ${XCODE_DEV%/Contents/Developer}: install it, sign in to the team's account, or set XCODE_DEVELOPER_DIR (…/Xcode.app/Contents/Developer)"
-  xcrun --find stapler >/dev/null 2>&1 || die "stapler is missing (install Xcode or its command line tools)"
-  step "Checking Xcode"
-  print "  $(DEVELOPER_DIR="$XCODE_DEV" "$XCODE_DEV/usr/bin/xcodebuild" -version 2>/dev/null | tr '\n' ' ')(${XCODE_DEV%/Contents/Developer})"
-  # Xcode keeps its Apple Account where it can be read only while this Mac is unlocked: locked, it signs and uploads
-  # nothing ("No Accounts").
-  if ioreg -n Root -d1 -a 2>/dev/null | grep -A1 CGSSessionScreenIsLocked | grep -q '<true/>'; then
-    die "this Mac's screen is locked, and Xcode can reach its Apple Account only while it is unlocked: unlock it and run release.sh again (keep it unlocked until Apple has notarized the app)"
-  fi
-  # Keep the display awake while this runs, so an idle lock doesn't cut Xcode off from the account.
-  caffeinate -d -i -w $$ &!
+  # Xcode signs (cloud-managed Developer ID) and notarizes (its Apple Account): release-common.zsh's find_xcode.
+  find_xcode
 fi
 
 if (( DRY_RUN )); then
@@ -263,93 +219,26 @@ if (( DRY_RUN )); then
   TRUSTED_KEYS="$UPDATE_PUBLIC_KEY"
 else
   UPDATE_PUBLIC_KEY="$PINNED_KEYS"
-  if [[ "$(head -1 "$UPDATE_PRIVATE_KEY")" == "velodive-update-key 2" && -z "${UPDATE_KEY_PASSPHRASE:-}" ]]; then
-    # The login keychain first (service velodive-update-key, account release; save it once with
-    # security add-generic-password -s velodive-update-key -a release -w), else ask on the terminal.
-    UPDATE_KEY_PASSPHRASE=$(security find-generic-password -s velodive-update-key -a release -w 2>/dev/null) || UPDATE_KEY_PASSPHRASE=""
-    if [[ -n "$UPDATE_KEY_PASSPHRASE" ]]; then
-      print "Passphrase for $UPDATE_PRIVATE_KEY: from the login keychain (velodive-update-key)"
-    else
-      read -rs "UPDATE_KEY_PASSPHRASE?Passphrase for $UPDATE_PRIVATE_KEY: " < /dev/tty || die "no passphrase for the encrypted private key"
-      print
-    fi
-  fi
-  export UPDATE_KEY_PASSPHRASE="${UPDATE_KEY_PASSPHRASE:-}"
+  read_update_key_passphrase
   # What the copies out there trust: the published release's keys, or (for the first release) the pinned ones.
   TRUSTED_KEYS="${PUBLISHED_KEYS:-$PINNED_KEYS}"
 fi
 
-step "Checking that the private key is one of the update keys installed copies trust"
-print -n "VeloDive" > "$WORK/probe"
-swift scripts/updates/sign-update.swift --public-key "$UPDATE_PUBLIC_KEY" "$UPDATE_PRIVATE_KEY" "$WORK/probe" >/dev/null \
-  || die "the private key isn't one of UPDATE_PUBLIC_KEY's keys (or its passphrase is wrong)"
-swift scripts/updates/sign-update.swift --public-key "$TRUSTED_KEYS" "$UPDATE_PRIVATE_KEY" "$WORK/probe" >/dev/null \
-  || die "installed copies don't trust this private key (they trust $TRUSTED_KEYS)"
-print "  yes"
+check_private_key_trusted
 
 RELEASE_STARTED=$SECONDS
 step "Building VeloDive $VERSION ($BUILD_NUMBER): universal, ad hoc with the hardened runtime"
 VELODIVE_VERSION="$VERSION" VELODIVE_BUILD="$BUILD_NUMBER" VELODIVE_FEED_URL="$FEED_URL" \
   VELODIVE_UPDATE_PUBLIC_KEY="$UPDATE_PUBLIC_KEY" VELODIVE_ALLOW_UNPINNED_KEY="$DRY_RUN" \
-  VELODIVE_SIGN_IDENTITY=- VELODIVE_HARDENED=1 VELODIVE_OUT_DIR="$WORK/build" scripts/build.sh 2>&1 | sed 's/^/  | /'
+  VELODIVE_SIGN_IDENTITY=- VELODIVE_HARDENED=1 VELODIVE_VOICE_PACK=0 VELODIVE_OUT_DIR="$WORK/build" scripts/build.sh 2>&1 | sed 's/^/  | /'
 APP="$WORK/build/VeloDive.app"
 [[ -d "$APP" ]] || die "build.sh made no VeloDive.app"
+[[ ! -e "$APP/Contents/Frameworks/voice" && ! -e "$APP/Contents/Resources/Voice" ]] \
+  || die "the app has the voice engine inside: a release is the slim app, and the engine is the voice pack"
+print "  slim: no voice engine inside ($(du -sh "$APP" | awk '{ print $1 }'))"
 xattr -cr "$APP"
 
-# The Info.plist values this release must carry, in the app at $1.
-check_info() {
-  local p="$1/Contents/Info.plist" minimum
-  [[ "$(plist_value "$p" CFBundleIdentifier)" == "$BUNDLE_ID" ]] || die "${1:t} isn't $BUNDLE_ID"
-  [[ "$(plist_value "$p" CFBundleVersion)" == "$BUILD_NUMBER" ]] || die "${1:t} has the wrong build number"
-  [[ "$(plist_value "$p" CFBundleShortVersionString)" == "$VERSION" ]] || die "${1:t} has the wrong version"
-  [[ "$(plist_value "$p" VDUpdatePublicKey)" == "$UPDATE_PUBLIC_KEY" ]] || die "${1:t} doesn't carry the update keys"
-  [[ "$(plist_value "$p" VDUpdateFeedURL)" == "$FEED_URL" ]] || die "${1:t} doesn't carry the feed address"
-  minimum=$(plist_value "$p" LSMinimumSystemVersion)
-  version_gt "$minimum" "$MINIMUM_SYSTEM_VERSION" \
-    && die "MINIMUM_SYSTEM_VERSION $MINIMUM_SYSTEM_VERSION is below the app's own LSMinimumSystemVersion $minimum"
-  return 0
-}
-
-# The entitlements a hardened-runtime VeloDive needs, in the app at $1: the microphone, and nothing notarization refuses.
-check_entitlements() {
-  local ents="$WORK/entitlements-check.plist"
-  codesign -d --entitlements - --xml "$1" > "$ents" 2>/dev/null || die "couldn't read ${1:t}'s entitlements"
-  [[ "$(plist_value "$ents" com.apple.security.device.audio-input)" == true ]] \
-    || die "${1:t} lacks com.apple.security.device.audio-input: with the hardened runtime macOS would keep the microphone off"
-  [[ "$(plist_value "$ents" com.apple.security.get-task-allow)" != true ]] \
-    || die "${1:t} has com.apple.security.get-task-allow, which notarization refuses"
-  print "  entitlements: microphone (com.apple.security.device.audio-input), no get-task-allow"
-}
-
-# Every piece of code in the app at $1 (the executable and the speech and voice libraries): signed by team $2 (with
-# Developer ID and a secure timestamp when $3 is 1), or ad hoc when $2 is empty. Xcode re-signs nested code itself;
-# this says whether it reached every library.
-check_code() {
-  local app=$1 team=$2 devid=$3 f d n=0
-  for f in "$app"/Contents/**/*(.N); do
-    [[ "$(file -b "$f")" == *Mach-O* ]] || continue
-    d=$(codesign -dvvv "$f" 2>&1) || die "${f#$app/} isn't signed"
-    if [[ -n "$team" ]]; then
-      print -r -- "$d" | grep -qx "TeamIdentifier=$team" \
-        || die "${f#$app/} isn't signed by team $team ($(print -r -- "$d" | grep -E '^(Authority|Signature|TeamIdentifier)=' | head -2 | tr '\n' ' '))"
-      if (( devid )); then
-        print -r -- "$d" | grep -q '^Authority=Developer ID Application: ' || die "${f#$app/} isn't signed with Developer ID"
-        print -r -- "$d" | grep -q '^Timestamp=' || die "${f#$app/}'s signature has no secure timestamp"
-      fi
-    else
-      print -r -- "$d" | grep -q '^Signature=adhoc' || die "${f#$app/} isn't signed ad hoc like the rest"
-    fi
-    codesign --verify --strict "$f" 2>/dev/null || die "${f#$app/}'s signature doesn't verify"
-    n=$(( n + 1 ))
-  done
-  (( n > 1 )) || die "found only $n pieces of code in ${app:t}"
-  if [[ -n "$team" ]]; then
-    print "  all $n pieces of code are signed by team $team$( (( devid )) && print -n ' with Developer ID and a secure timestamp')"
-  else
-    print "  all $n pieces of code are signed ad hoc"
-  fi
-}
-
+# check_info, check_entitlements and check_code: release-common.zsh.
 step "Checking the app's signature and Info.plist"
 codesign --verify --deep --strict "$APP" || die "the app's signature doesn't verify"
 details=$(codesign -dvvv "$APP" 2>&1)
@@ -362,174 +251,10 @@ check_code "$APP" "" 0
 print "  ad hoc with the hardened runtime: Developer ID signing comes next"
 TEAM=""
 
-# xcodebuild from Xcode: xcode <log> <arguments…>. Its output goes to <log>; the distribution-log bundle it reports
-# making (it holds the Apple Account's session tokens) is deleted right away, if it is in this user's temporary folder.
-xcode() {
-  local log=$1 rc=0 b
-  shift
-  DEVELOPER_DIR="$XCODE_DEV" "$XCODE_DEV/usr/bin/xcodebuild" "$@" > "$log" 2>&1 || rc=$?
-  for b in ${(f)"$(sed -nE 's/.*Created bundle at path "([^"]+\.xcdistributionlogs)".*/\1/p' "$log")"}; do
-    [[ -n "$b" && -n "$XCODE_USER_TMP" && "${b:A}" == "${XCODE_USER_TMP:A}"/*.xcdistributionlogs ]] && rm -rf -- "$b"
-  done
-  return $rc
-}
-# What xcodebuild said, without its log-bundle chatter.
-said() { grep -v -e 'xcdistributionlogs' -e '^[[:space:]]*$' "$1" | sed 's/^/  /' || true }
-
-# Xcode signs $APP with the team's cloud-managed Developer ID certificate and uploads it to Apple's notary service
-# (xcodebuild -exportArchive, destination upload, on an archive made here), then hands back the notarized app with its
-# ticket stapled once Apple has accepted it (xcodebuild -exportNotarizedApp, asked every 30 s). Sets APP to it.
-xcode_sign_and_notarize() {
-  local archive="$WORK/VeloDive.xcarchive" started=$SECONDS deadline=$(( SECONDS + NOTARY_TIMEOUT_MINUTES * 60 ))
-  local answer last="" waited kept
-  mkdir -p "$archive/Products/Applications"
-  ditto "$APP" "$archive/Products/Applications/VeloDive.app"
-  cat > "$archive/Info.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>ApplicationProperties</key>
-  <dict>
-    <key>ApplicationPath</key><string>Applications/VeloDive.app</string>
-    <key>CFBundleIdentifier</key><string>$BUNDLE_ID</string>
-    <key>CFBundleShortVersionString</key><string>$VERSION</string>
-    <key>CFBundleVersion</key><string>$BUILD_NUMBER</string>
-    <key>SigningIdentity</key><string>-</string>
-    <key>Team</key><string>$PINNED_TEAM</string>
-  </dict>
-  <key>ArchiveVersion</key><integer>2</integer>
-  <key>CreationDate</key><date>$(date -u +%Y-%m-%dT%H:%M:%SZ)</date>
-  <key>Name</key><string>VeloDive</string>
-  <key>SchemeName</key><string>VeloDive</string>
-</dict>
-</plist>
-PLIST
-  cat > "$WORK/upload-options.plist" <<PLIST
-<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>method</key><string>developer-id</string>
-  <key>signingStyle</key><string>automatic</string>
-  <key>teamID</key><string>$PINNED_TEAM</string>
-  <key>destination</key><string>upload</string>
-</dict>
-</plist>
-PLIST
-  plutil -lint -s "$archive/Info.plist" "$WORK/upload-options.plist" || die "couldn't write the archive for Xcode"
-  print "Xcode signs the app with team $PINNED_TEAM's cloud-managed Developer ID certificate and uploads it to Apple's notary service"
-  if ! xcode "$WORK/upload.log" -exportArchive -archivePath "$archive" -exportOptionsPlist "$WORK/upload-options.plist" \
-       -exportPath "$WORK/upload" -allowProvisioningUpdates; then
-    said "$WORK/upload.log" >&2
-    if grep -qE 'No Accounts|No signing certificate|missing Xcode-Username' "$WORK/upload.log"; then
-      die "Xcode couldn't use its Apple Account to sign or upload. Keep this Mac unlocked while release.sh runs (Xcode reads the account only then), check Xcode › Settings › Accounts shows the team's account signed in (sign in again if it asks), then run release.sh again. Nothing was published."
-    fi
-    die "Xcode couldn't sign and upload the app, so nothing was published"
-  fi
-  said "$WORK/upload.log"
-  print "Signed and uploaded in $(minutes $(( SECONDS - started ))). Waiting for Apple's notary service (asking every 30 s, for up to $NOTARY_TIMEOUT_MINUTES minutes)"
-  while true; do
-    rm -rf "$WORK/notarized"
-    if xcode "$WORK/poll.log" -exportNotarizedApp -archivePath "$archive" -exportPath "$WORK/notarized"; then
-      [[ -d "$WORK/notarized/VeloDive.app" ]] && break
-      said "$WORK/poll.log" >&2
-      die "Xcode exported the notarized app, but no VeloDive.app ($(ls "$WORK/notarized" 2>/dev/null | tr '\n' ' '))"
-    fi
-    answer=$(grep -m1 -E '^(error|warning|note):' "$WORK/poll.log" | sed -E 's/^(error|warning|note): *//' || true)
-    [[ -n "$answer" ]] || answer=$(grep -v -e xcdistributionlogs -e '^[[:space:]]*$' -e '^\*\*' "$WORK/poll.log" | tail -1 || true)
-    waited=$(minutes $(( SECONDS - started )))
-    if grep -qiE 'hasn.t been uploaded' "$WORK/poll.log"; then
-      said "$WORK/poll.log" >&2
-      die "Xcode uploaded the app but doesn't find that upload in the archive, so it can't hand back the notarized app; nothing was published"
-    fi
-    if grep -qiE 'notarization failed|was not notarized|rejected|status: *invalid' "$WORK/poll.log"; then
-      said "$WORK/poll.log" >&2
-      kept=$(mktemp -d "${TMPDIR:-/tmp}/velodive-notarization.XXXXXX")
-      find "$archive" -iname '*notarization*log*.json' -exec cp {} "$kept/" \; 2>/dev/null || true
-      [[ -n "$(ls -A "$kept")" ]] && print -u2 "The notary service's log: $kept"
-      die "Apple's notary service didn't accept the app ($waited after starting), so nothing was published"
-    fi
-    if grep -qE 'No Accounts|missing Xcode-Username' "$WORK/poll.log"; then
-      answer="Xcode can't reach its Apple Account (is this Mac locked?): still waiting"
-    fi
-    if [[ "$answer" != "$last" ]]; then
-      print -r -- "  [$waited] $answer"
-      last="$answer"
-    fi
-    if (( SECONDS >= deadline )); then
-      # The archive records the upload: keep it, so the notarized app can still be fetched once Apple is done.
-      kept=$(mktemp -d "${TMPDIR:-/tmp}/velodive-notarization.XXXXXX")
-      ditto "$archive" "$kept/VeloDive.xcarchive"
-      die "Apple hadn't finished notarizing after $NOTARY_TIMEOUT_MINUTES minutes (last answer: $last). Nothing was published. The upload is kept in $kept: once Apple is done, run release.sh again (it uploads afresh), or fetch this upload's app with: DEVELOPER_DIR=$XCODE_DEV xcodebuild -exportNotarizedApp -archivePath $kept/VeloDive.xcarchive -exportPath $kept/notarized"
-    fi
-    sleep 30
-  done
-  said "$WORK/poll.log"
-  print "Apple notarized it: $(minutes $(( SECONDS - started ))) from Xcode's signing to the stapled app"
-  APP="$WORK/notarized/VeloDive.app"
-  xattr -cr "$APP"
-  TEAM="$PINNED_TEAM"
-}
-
-# What Gatekeeper and installed copies require of the app at $1: Developer ID (leaf and intermediate) of the pinned
-# team, com.velodive.mac, the hardened runtime, a secure timestamp, the stapled ticket, and spctl's approval as
-# notarized. Prints what it checked.
-verify_notarized() {
-  local app=$1 d requirement out
-  out=$(codesign --verify --deep --strict --verbose=2 "$app" 2>&1) || { print -u2 -r -- "$out"; die "${app:t}'s signature doesn't verify"; }
-  print -r -- "$out" | sed 's/^/  /'
-  check_info "$app"
-  d=$(codesign -dvvv "$app" 2>&1)
-  print -r -- "$d" | grep -qx "Identifier=$BUNDLE_ID" || die "${app:t} isn't signed as $BUNDLE_ID"
-  print -r -- "$d" | grep -qx "TeamIdentifier=$PINNED_TEAM" || die "${app:t} isn't signed by the pinned team $PINNED_TEAM"
-  print -r -- "$d" | grep -q 'flags=.*runtime' || die "${app:t} isn't signed with the hardened runtime"
-  print -r -- "$d" | grep -q "^Authority=Developer ID Application: .*($PINNED_TEAM)\$" || die "${app:t} isn't signed with a Developer ID Application certificate"
-  print -r -- "$d" | grep -qx 'Authority=Developer ID Certification Authority' || die "${app:t}'s certificate isn't issued by the Developer ID Certification Authority"
-  print -r -- "$d" | grep -q '^Timestamp=' || die "${app:t}'s signature has no secure timestamp"
-  # The Developer ID markers installed copies require (leaf 1.2.840.113635.100.6.1.13, intermediate 6.2.6).
-  requirement="=anchor apple generic and identifier \"$BUNDLE_ID\" and certificate 1[field.1.2.840.113635.100.6.2.6] exists and certificate leaf[field.1.2.840.113635.100.6.1.13] exists and certificate leaf[subject.OU] = \"$PINNED_TEAM\""
-  codesign --verify --strict -R "$requirement" "$app" || die "${app:t} doesn't meet the Developer ID requirement for team $PINNED_TEAM"
-  print -r -- "$d" | grep -E '^(Identifier=|Authority=|TeamIdentifier=|Timestamp=|CodeDirectory |CDHash=)' | sed 's/^/  /'
-  print "  Developer ID requirement (leaf and intermediate markers, team $PINNED_TEAM): satisfied"
-  out=$(xcrun stapler validate "$app" 2>&1) || { print -u2 -r -- "$out"; die "${app:t}'s stapled ticket doesn't validate"; }
-  print -r -- "$out" | sed 's/^/  /'
-  spctl --assess --type execute --verbose=4 "$app" > "$WORK/spctl.txt" 2>&1 || true
-  sed 's/^/  spctl: /' "$WORK/spctl.txt"
-  grep -q ': accepted$' "$WORK/spctl.txt" && grep -qx 'source=Notarized Developer ID' "$WORK/spctl.txt" \
-    || die "Gatekeeper doesn't accept ${app:t} as notarized"
-  if command -v syspolicy_check >/dev/null 2>&1; then
-    out=$(syspolicy_check distribution "$app" 2>&1) || { print -u2 -r -- "$out"; die "syspolicy_check says ${app:t} isn't ready for distribution"; }
-    print -r -- "$out" | grep -v '^[[:space:]]*$' | sed 's/^/  syspolicy_check: /'
-  fi
-}
-
+# xcode_sign_and_notarize and verify_notarized: release-common.zsh.
 if (( DRY_RUN )); then
-  # Stands in for Xcode: this Mac's own identity signs the ad-hoc app again the way Xcode will (the libraries, then
-  # the app with the hardened runtime and the entitlements it already has), so the team checks below have a team.
-  local_line=$( { security find-identity -v -p codesigning 2>/dev/null || true; } | grep -E '"(Developer ID Application|Apple Development): ' | head -1 || true)
-  if [[ -n "$local_line" ]]; then
-    local_hash=$(print -r -- "$local_line" | awk '{print $2}')
-    local_name=$(print -r -- "$local_line" | sed -E 's/^[^"]*"(.*)"[^"]*$/\1/')
-    step "Signing again with $local_name (stands in for Xcode's Developer ID signing; no timestamp)"
-    codesign -d --entitlements - --xml "$APP" > "$WORK/resign-entitlements.plist" 2>/dev/null || die "couldn't read the app's entitlements"
-    for f in "$APP"/Contents/Frameworks/**/*(.N); do
-      [[ "$(file -b "$f")" == *Mach-O* ]] || continue
-      codesign --force --sign "$local_hash" --timestamp=none --options runtime "$f" 2>/dev/null || die "couldn't sign ${f#$APP/}"
-    done
-    codesign --force --sign "$local_hash" --timestamp=none --options runtime --entitlements "$WORK/resign-entitlements.plist" "$APP" \
-      2>/dev/null || die "couldn't sign the app with $local_name"
-    codesign --verify --deep --strict "$APP" || die "the app signed again doesn't verify"
-    TEAM=$(codesign -dvvv "$APP" 2>&1 | awk -F= '/^TeamIdentifier=/{print $2; exit}')
-    [[ "$TEAM" == "not set" ]] && TEAM=""
-    print "  signed by team ${TEAM:-none}"
-    [[ -n "$PINNED_TEAM" && -n "$TEAM" && "$TEAM" != "$PINNED_TEAM" ]] && print "  (not the pinned team $PINNED_TEAM: a real release is signed by that one)"
-    print -r -- "$(codesign -dvvv "$APP" 2>&1)" | grep -q 'flags=.*runtime' || die "the app signed again lost the hardened runtime"
-    check_entitlements "$APP"
-    check_code "$APP" "$TEAM" 0
-  else
-    print -u2 "release.sh: no code-signing identity on this Mac: the dry run's app stays ad hoc"
-  fi
+  # Stands in for Xcode (release-common.zsh): this Mac's own identity signs the app again, so the team checks have a team.
+  dry_run_sign_like_xcode
   step "Notarizing and stapling: skipped (dry run)"
 else
   step "Signing with Developer ID and notarizing with Xcode"
@@ -616,21 +341,12 @@ fi
 sed 's/^/  /' "$OUT/appcast.json"
 
 step "Checking the release with VeloDive's own updater code, as an installed copy would"
-if [[ "$(sysctl -n hw.optional.arm64 2>/dev/null || print 0)" == 1 ]]; then
-  check_triple=arm64-apple-macosx11.0 check_arch=arm64 check_flags=()
-else
-  check_triple=x86_64-apple-macosx10.15 check_arch=x86_64 check_flags=(-Xswiftc -runtime-compatibility-version -Xswiftc none)
-fi
-# The same scratch folder as build.sh --dev, so this is quick after a dev build.
-check_scratch="$ROOT/build/swift-dev-$check_arch.nosync"
-swift build -c debug --triple "$check_triple" --scratch-path "$check_scratch" --product VeloDive "${check_flags[@]}" \
-  > "$WORK/check-build.log" 2>&1 || { tail -20 "$WORK/check-build.log" >&2; die "the debug build for the check failed" }
-check_bin="$(swift build -c debug --triple "$check_triple" --scratch-path "$check_scratch" "${check_flags[@]}" --show-bin-path)/VeloDive"
+build_check_binary
 adhoc=0; [[ -z "$TRUSTED_TEAM" ]] && adhoc=1
 developer_id=$(( ! DRY_RUN ))
 check=$(VD_RELEASE_PUBLIC_KEY="$TRUSTED_KEYS" VD_RELEASE_FEED_URL="$FEED_URL" VD_RELEASE_TEAM="$TRUSTED_TEAM" \
   VD_RELEASE_ALLOW_ADHOC=$adhoc VD_RELEASE_DEVELOPER_ID=$developer_id VD_RELEASE_INSTALLED_BUILD="${PUBLISHED_BUILD:-0}" \
-  "$check_bin" --check-update-release "$OUT" 2>&1) || { print -u2 -- "$check"; die "VeloDive's updater refuses this release" }
+  "$CHECK_BIN" --check-update-release "$OUT" 2>&1) || { print -u2 -- "$check"; die "VeloDive's updater refuses this release" }
 print -r -- "$check" | sed 's/^/  /'
 [[ "$check" == PASS* ]] || die "VeloDive's updater refuses this release"
 
