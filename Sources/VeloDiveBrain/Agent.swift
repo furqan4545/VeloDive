@@ -26,6 +26,8 @@ final class Agent: AgentRunning {
     private var cutOff: CutOffRequest?
     /// velodive-cli plan --understand: dry runs are understood first too.
     static var understandDryRuns = false
+    /// velodive-cli plan --quick: dry runs try the quick way too.
+    static var quickDryRuns = false
 
     /// velodive-cli plan --after (BrainModule.pretendCutOff).
     func pretendCutOff(words: String, meant: String?, done: [String], resumable: Bool) {
@@ -75,6 +77,12 @@ final class Agent: AgentRunning {
         memory.forgetAll()
     }
 
+    /// The person began to talk, or a request just ended: Muse Glimmer reads the memory now.
+    func readAhead() {
+        guard settings.thinkFirst, let c = planner ?? vision else { return }
+        Understand.readAhead(c, memory: memory.promptBlock())
+    }
+
     var isRunning: Bool { return current != nil }
 
     func run(text: String, mode: ActMode, dryRun: Bool, onEvent: @escaping (AgentEvent) -> Void) {
@@ -97,7 +105,7 @@ final class Agent: AgentRunning {
         if again == nil { repeatable = nil }
         let config = AgentRun.Config(
             text: text, mode: mode, dryRun: dryRun,
-            confirmRisky: settings.confirmRisky, maxTurns: settings.maxTurns,
+            confirmRisky: settings.confirmRisky || BrainModule.alwaysAskRisky, maxTurns: settings.maxTurns,
             useVision: settings.useVisionFallback,
             planner: planner ?? vision, vision: vision,
             again: again,
@@ -110,7 +118,9 @@ final class Agent: AgentRunning {
             memory: memory.promptBlock(),
             frontApp: NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0.localizedName },
             memoryGeneration: memory.generation,
-            cutOff: prior)
+            cutOff: prior,
+            quick: settings.quickPicks && again == nil && prior == nil && !memory.askedJustNow
+                && (!dryRun || Agent.quickDryRuns))
         let run = AgentRun(config: config, screen: screen, executor: executor, onEvent: onEvent)
         run.onFinish = { [weak self] r, instantActions in
             guard let self = self else { return }
@@ -157,6 +167,10 @@ final class Agent: AgentRunning {
         memory.add(entry)
         // Summarize the older requests while VeloDive is quiet (it waits for the next pause).
         scheduleMemorySummary(after: 15)
+        // The next request finds this one already read (about a second's work).
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [weak self] in
+            if self?.current == nil { self?.readAhead() }
+        }
         return entry.at
     }
 
@@ -175,11 +189,22 @@ final class Agent: AgentRunning {
         current?.stop("Stopped when the person started talking.", forNewWords: true)
     }
 
+    /// The person started talking (QuickPick.swift reads the app in front now).
+    func prepare() {
+        readAhead()
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.prepare() }; return }
+        QuickPicker.shared.prepare()
+    }
+
+    func quickPicksChanged() { QuickPicker.shared.refresh() }
+
     /// Takes effect from the next run.
     func setModels(planner: LLMClient?, vision: LLMClient?) {
         let apply = {
             self.planner = planner
             self.vision = vision
+            QuickPicker.shared.refresh(bigModel: planner?.model)
+            self.readAhead()
         }
         if Thread.isMainThread { apply() } else { DispatchQueue.main.async(execute: apply) }
     }

@@ -90,6 +90,7 @@ enum Fmt {
         case .mouse(let p, let pt): return "mouse\(p.rawValue) " + pointText(pt)
         case .watch(let s): return "watch \(num(s))"
         case .shell(let c): return "run \(c)"
+        case .menu(let path): return "menu \(path)"
         }
     }
 
@@ -130,6 +131,7 @@ enum Fmt {
         case .mouse(let p, let pt): d["kind"] = "mouse"; d["phase"] = p.rawValue; d["point"] = pointText(pt)
         case .watch(let s): d["kind"] = "watch"; d["seconds"] = s
         case .shell(let c): d["kind"] = "run"; d["command"] = c
+        case .menu(let path): d["kind"] = "menu"; d["path"] = path
         }
         return d
     }
@@ -229,7 +231,7 @@ enum Fmt {
         case .started(let t): return ("started", quote(t), ["text": t])
         case .instant(let t): return ("instant", t, ["text": t])
         case .thinking(let t): return ("thinking", t, ["text": t])
-        case .step(let a): return ("step", command(a), ["action": action(a)])
+        case .step(let a, _): return ("step", command(a), ["action": action(a)])
         case .result(let a, let r):
             return ("result", "\(command(a)) -> \(resultText(r))", ["action": action(a), "result": result(r)])
         case .needsConfirmation(let t, _): return ("confirm", t, ["text": t])

@@ -391,8 +391,11 @@ public struct ChatMessage {
     public var role: Role
     public var text: String
     public var imagesJPEG: [Data]
-    public init(role: Role, text: String, imagesJPEG: [Data] = []) {
-        self.role = role; self.text = text; self.imagesJPEG = imagesJPEG
+    /// Text ahead of the pictures (OpenAIClient only): what stays the same from one request to the
+    /// next, so a local server that keeps what it read doesn't read it again.
+    public var lead: String
+    public init(role: Role, text: String, imagesJPEG: [Data] = [], lead: String = "") {
+        self.role = role; self.text = text; self.imagesJPEG = imagesJPEG; self.lead = lead
     }
 }
 
@@ -570,8 +573,28 @@ public enum ScrollDirection: String { case up, down, left, right }
 
 public enum SystemAction: String {
     case volumeUp, volumeDown, mute, playPause, nextTrack, previousTrack
+    /// One way each: "mute" said twice must not turn the sound back on, nor "pause" start the music.
+    case soundOff, soundOn, pause
     case screenshot          // saves a screenshot to the Desktop (like Shift-Cmd-3)
     case showDesktop, missionControl
+
+    /// What the window says while it happens (never the bare name: "volumedown" was on screen, 22 Dec 2026).
+    var humanDescription: String {
+        switch self {
+        case .volumeUp: return "Turning the volume up"
+        case .volumeDown: return "Turning the volume down"
+        case .mute: return "Switching the sound off or on"
+        case .soundOff: return "Turning the sound off"
+        case .soundOn: return "Turning the sound on"
+        case .pause: return "Pausing"
+        case .playPause: return "Pressing play/pause"
+        case .nextTrack: return "Going to the next track"
+        case .previousTrack: return "Going to the previous track"
+        case .screenshot: return "Taking a screenshot"
+        case .showDesktop: return "Showing the desktop"
+        case .missionControl: return "Opening Mission Control"
+        }
+    }
 }
 
 /// A point the model gave: either a 0...1000 grid point on the last screenshot,
@@ -638,6 +661,10 @@ public enum Action: Equatable {
     /// A zsh command line, run in the home folder (ShellGuard says what never runs; at most
     /// ShellGuard.timeoutSeconds). Its output comes back in the next turn. 21 Dec 2026.
     case shell(String)
+    /// A menu command of the app in front by its path ("File › New Tab"): its keyboard shortcut when
+    /// it has one, else the menu item is pressed. The quick path picks it (QuickPick.swift), never
+    /// the big model. 22 Dec 2026.
+    case menu(String)
 
     /// The actions that make one continuous job (a drawing): several may run in one turn.
     public var isContinuous: Bool {
@@ -663,7 +690,7 @@ public enum Action: Equatable {
         case .look: return "Looking at the screen"
         case .lookFiles(let s, _): return "Looking at the pictures in \((s as NSString).lastPathComponent)"
         case .say(let s): return s
-        case .system(let a): return a.rawValue
+        case .system(let a): return a.humanDescription
         case .done(let s): return s ?? "Done"
         case .drag: return "Dragging"
         case .draw(let shape): return "Drawing \(shape.name == "ellipse" ? "an" : "a") \(shape.name)"
@@ -672,6 +699,7 @@ public enum Action: Equatable {
         case .shell(let c):
             let one = c.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
             return "Running “\(one.count > 48 ? String(one.prefix(47)) + "…" : one)”"
+        case .menu(let path): return path
         }
     }
 }
@@ -687,10 +715,12 @@ public struct ActionContext {
     public var screenshot: Screenshot?     // the image grid points refer to
     public var targetPID: pid_t?           // app being worked in (background mode)
     public var dryRun: Bool                // describe, do not post anything
+    /// A click goes straight to the real pointer (pressing the control another way changed nothing).
+    public var realPointer = false
     public init(mode: ActMode, snapshot: ScreenSnapshot?, screenshot: Screenshot?,
-                targetPID: pid_t?, dryRun: Bool) {
+                targetPID: pid_t?, dryRun: Bool, realPointer: Bool = false) {
         self.mode = mode; self.snapshot = snapshot; self.screenshot = screenshot
-        self.targetPID = targetPID; self.dryRun = dryRun
+        self.targetPID = targetPID; self.dryRun = dryRun; self.realPointer = realPointer
     }
 }
 
@@ -709,6 +739,11 @@ public struct ActionResult {
     public var exitCode: Int32?
     /// A picture for the model's next turn (look <folder>: the lettered thumbnails), JPEG.
     public var image: Data?
+    /// A press whose effect can still be on its way (the app was too busy to answer, or its window is
+    /// a web page that asks a server first): not a sign that it did nothing.
+    public var late = false
+    /// What a command line did to the person's files, seen in the folders before and after it.
+    public var changes: FileChanges?
     public init(ok: Bool, message: String, verified: Bool? = nil, fallback: String? = nil,
                 newTargetPID: pid_t? = nil, millis: Double = 0, pointerFreePID: pid_t? = nil,
                 output: String? = nil, exitCode: Int32? = nil, image: Data? = nil) {
@@ -766,7 +801,7 @@ public enum AgentEvent {
     case started(String)                         // the request text
     case instant(String)                         // matched an instant command (description)
     case thinking(String)                        // e.g. "Asking qwen4:35b-a3b"
-    case step(Action)                            // about to run this action
+    case step(Action, String)                    // about to run this action, and what to call it on the screen
     case result(Action, ActionResult)            // finished it
     case needsConfirmation(String, (Bool) -> Void) // ask the user; call the closure once
     case said(String)                            // message for the user
@@ -847,15 +882,55 @@ public protocol AgentRunning: AnyObject {
     /// The person started talking over the running request: the next request may finish,
     /// correct or replace it, or go on with it if the words weren't for VeloDive.
     func cancelForNewWords()
+    /// The person started talking: read what the app in front offers now, so a short command can be
+    /// done the moment the words are there (QuickPick.swift).
+    func prepare()
+    /// Kinglet was switched on or off, or its files just arrived (LocalModel.swift).
+    func quickPicksChanged()
     /// Points the agent at different models (nil = none available).
     func setModels(planner: LLMClient?, vision: LLMClient?)
 }
 
 public extension AgentRunning {
     func cancelForNewWords() { cancel() }
+    func prepare() {}
     var memoryStatus: String { return "" }
     func memoryReadableFile() -> URL? { return nil }
     func forgetMemory() {}
+}
+
+// MARK: - What the app in front offers (the quick path)
+
+/// One thing that can be done right now: a menu command, a control on the screen, or an app to open.
+public struct QuickOption {
+    public var id: String            // "menu:finder.view.as_list", "el:reload-1", "app:Safari"
+    public var kind: String          // "menu", "element", "app"
+    public var text: String          // "View > as List", "Reload", "Safari"
+    public var app: String
+    public var detail: String        // the shortcut ("cmd-shift-N") or the control's role
+    public var action: Action
+    public var isOn: Bool?           // a ticked menu command or a checkbox / switch that is on
+    public var hasShortcut: Bool
+    public var several = false       // links of this name that go to different places ("reply" under every comment)
+    public init(id: String, kind: String, text: String, app: String, detail: String, action: Action,
+                isOn: Bool? = nil, hasShortcut: Bool = false) {
+        self.id = id; self.kind = kind; self.text = text; self.app = app; self.detail = detail
+        self.action = action; self.isOn = isOn; self.hasShortcut = hasShortcut
+    }
+}
+
+public struct QuickScreen {
+    public var snapshot: ScreenSnapshot      // what .press(n) refers to
+    public var focused: String               // "search field: Search" (never a value)
+    public var secureFocus: Bool             // a password field has the cursor
+    public var options: [QuickOption]
+    public var complete: Bool                // the menus were read to the end (a long web page may be cut)
+    public var millis: Double
+    public init(snapshot: ScreenSnapshot, focused: String, secureFocus: Bool, options: [QuickOption],
+                complete: Bool, millis: Double) {
+        self.snapshot = snapshot; self.focused = focused; self.secureFocus = secureFocus
+        self.options = options; self.complete = complete; self.millis = millis
+    }
 }
 
 // MARK: - Hands-free listening
@@ -1029,7 +1104,7 @@ public final class YieldingExecutor: ActionExecuting {
 
     private static func usesRealInput(_ a: Action) -> Bool {
         switch a {
-        case .click, .press, .typeInto, .scroll, .type, .key, .drag, .draw, .mouse: return true
+        case .click, .press, .typeInto, .scroll, .type, .key, .menu, .drag, .draw, .mouse: return true
         default: return false
         }
     }

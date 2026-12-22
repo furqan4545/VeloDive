@@ -108,6 +108,26 @@ enum LabelSnap {
         return s.lowercased().components(separatedBy: .whitespacesAndNewlines).filter { !$0.isEmpty }.joined(separator: " ")
     }
     private static func string(_ el: AXUIElement, _ name: String) -> String? { value(el, name) as? String }
+
+    /// The named control under a point as macOS sees it now (the word inside a button counts as the
+    /// button): what a click there would press, also when a crowded page's list left it out.
+    /// In this app when `pid` is given (its window may be covered), else in whatever is on top.
+    static func control(at p: CGPoint, pid: pid_t?) -> (role: String, title: String)? {
+        var el = pid.map { AX.element(atGlobal: p, inApp: AXUIElementCreateApplication($0)) } ?? AX.element(atGlobal: p)
+        for _ in 0..<5 {
+            guard let e = el else { return nil }
+            let role = AX.role(e)
+            if ["AXButton", "AXLink", "AXMenuItem", "AXMenuButton", "AXPopUpButton", "AXCheckBox"].contains(role) {
+                let name = [string(e, kAXTitleAttribute), string(e, kAXDescriptionAttribute), string(e, kAXHelpAttribute)]
+                    .compactMap { $0 }.first { !$0.trimmingCharacters(in: .whitespaces).isEmpty }
+                return name.map { (role.replacingOccurrences(of: "AX", with: "").lowercased(), $0) }
+            }
+            if role == "AXWindow" || role == "AXWebArea" { return nil }
+            guard let up = value(e, kAXParentAttribute), CFGetTypeID(up) == AXUIElementGetTypeID() else { return nil }
+            el = (up as! AXUIElement)
+        }
+        return nil
+    }
     private static func element(_ el: AXUIElement, _ name: String) -> AXUIElement? {
         guard let v = value(el, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
         return (v as! AXUIElement)
@@ -130,6 +150,12 @@ public extension ControlModule {
     /// short description, or nil when nothing matches within `radius` points.
     static func snapToLabel(point: CGPoint, label: String, preferPID: pid_t?, radius: CGFloat = 300) -> (CGPoint, String)? {
         LabelSnap.snap(point: point, label: label, preferPID: preferPID, radius: radius)
+    }
+
+    /// The named controls a click at this point can press right now: the app's own (its window may be
+    /// covered) and whatever is on top there (LabelSnap.control).
+    static func controlsUnder(_ p: CGPoint, pid: pid_t?) -> [(role: String, title: String)] {
+        return [pid.flatMap { LabelSnap.control(at: p, pid: $0) }, LabelSnap.control(at: p, pid: nil)].compactMap { $0 }
     }
 }
 

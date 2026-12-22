@@ -100,12 +100,37 @@ enum SystemControls {
         return ActionResult(ok: true, message: "Volume \(pct(now)).", verified: abs(now - target) < 0.02)
     }
 
-    static func toggleMute(dryRun: Bool) -> ActionResult {
+    /// Whether another app is sending sound to any output; nil when it can't be told (before macOS 14.2).
+    /// Not the output device's own "in use": VeloDive's voice keeps that on during a request.
+    static func isPlaying() -> Bool? {
+        guard #available(macOS 14.2, *) else { return nil }
+        func address(_ s: AudioObjectPropertySelector) -> AudioObjectPropertyAddress {
+            return AudioObjectPropertyAddress(mSelector: s, mScope: kAudioObjectPropertyScopeGlobal, mElement: 0)
+        }
+        func number(_ o: AudioObjectID, _ s: AudioObjectPropertySelector) -> UInt32? {
+            var a = address(s), v = UInt32(0), size = UInt32(MemoryLayout<UInt32>.size)
+            return AudioObjectGetPropertyData(o, &a, 0, nil, &size, &v) == noErr ? v : nil
+        }
+        var list = address(kAudioHardwarePropertyProcessObjectList), size = UInt32(0)
+        let system = AudioObjectID(kAudioObjectSystemObject)
+        guard AudioObjectGetPropertyDataSize(system, &list, 0, nil, &size) == noErr else { return nil }
+        var all = [AudioObjectID](repeating: 0, count: Int(size) / MemoryLayout<AudioObjectID>.size)
+        guard !all.isEmpty else { return false }
+        guard AudioObjectGetPropertyData(system, &list, 0, nil, &size, &all) == noErr else { return nil }
+        let own = UInt32(bitPattern: getpid())
+        // (An app that also listens is in a call: its sound isn't music that "pause" would stop.)
+        return all.contains { number($0, kAudioProcessPropertyPID) != own && number($0, kAudioProcessPropertyIsRunningOutput) == 1
+            && number($0, kAudioProcessPropertyIsRunningInput) != 1 }
+    }
+
+    /// `to`: true = off, false = on, nil = the other way round.
+    static func toggleMute(to want: Bool? = nil, dryRun: Bool) -> ActionResult {
         guard let dev = defaultOutputDevice(), let muted = readMute(dev) else {
             if dryRun { return ActionResult(ok: true, message: "Would press the mute key.") }
             let ok = mediaKey(7)                 // NX_KEYTYPE_MUTE
             return ActionResult(ok: ok, message: ok ? "Pressed mute." : "This output can't be muted.")
         }
+        if let w = want, w == muted { return ActionResult(ok: true, message: muted ? "The sound is off already." : "The sound is on already.", verified: true) }
         if dryRun { return ActionResult(ok: true, message: muted ? "Would unmute the sound." : "Would mute the sound.") }
         guard writeMute(dev, !muted) else { return ActionResult(ok: false, message: "macOS did not let VeloDive mute this output.") }
         let now = readMute(dev)

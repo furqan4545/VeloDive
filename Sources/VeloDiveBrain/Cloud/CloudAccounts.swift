@@ -1,6 +1,6 @@
 // Online models, connected by the person: a Claude API key, an OpenAI API key, or Sign in with
 // ChatGPT (their ChatGPT plan). Each connected provider lists its models; they join every LLM
-// scan (LLMScanner) and show in Settings › Brain like the models on this Mac. The credentials
+// scan (LLMScanner) and show in Settings › AI Model like the models on this Mac. The credentials
 // are in CloudStore (a 0600 file); this keeps the model lists and the readable names.
 
 import Foundation

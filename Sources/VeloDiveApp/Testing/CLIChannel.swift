@@ -7,7 +7,7 @@
 //   com.velodive.mac.handsfree userInfo: state "on"/"off"/"toggle", id → hands-free listening
 //   com.velodive.mac.model     userInfo: action "use"/"cancel", model (name, id or Ollama tag), id,
 //                           role "planner"/"clicker" (optional; default: the job it is good for)
-//                           → what Settings › Brain's buttons do: Use This Model, Download & Use, Cancel
+//                           → what Settings › AI Model's buttons do: Use This Model, Download & Use, Cancel
 //   com.velodive.mac.onboarding userInfo: action "show" / "next" / "back" / "close" /
 //                           "choose:<local|chatGPT|apiKey>" / "page:<name>[:<choice>]" → drives the setup window
 //
@@ -258,7 +258,7 @@ final class CLIChannel {
             case .started: record.add("started", "")
             case .instant(let d): record.add("instant", d)
             case .thinking(let d): record.add("thinking", d)
-            case .step(let a): record.add("step", a.humanDescription)
+            case .step(let a, _): record.add("step", a.humanDescription)
             case .result(let a, let r):
                 var detail = "\(a.humanDescription): \(r.ok ? "ok" : "failed") — \(r.message)"
                 if let f = r.fallback { detail += " (\(f))" }

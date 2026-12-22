@@ -23,6 +23,12 @@ public protocol ScreenChangeSensing: AnyObject {
     /// true = something on the display that holds `region` (global points) changed after `since`
     /// (a nowMillis() time); false = nothing did; nil = can't tell (no live view, no permission).
     func screenChanged(since: Double, region: CGRect) -> Bool?
+    /// Not one spot of the screen moved for `millis` after the last action; false when unknown.
+    func nothingMoved(for millis: Double) -> Bool
+}
+
+public extension ScreenChangeSensing {
+    func nothingMoved(for millis: Double) -> Bool { return false }
 }
 
 enum PictureChange {

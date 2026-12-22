@@ -83,6 +83,10 @@ enum Safety {
             if let b = snapshot?.bundleID?.lowercased(), let chords = appSendChords[b], chords.contains(keys) {
                 return .confirm("Press \(pretty(combo)) in \(appName(snapshot))? It sends the message.")
             }
+            // Return or Space on a button that has the focus presses it (Tab from an email's text goes to Send).
+            if keys == ["enter"] || keys == ["cmd", "enter"] || keys == ["space"], let f = focused(snapshot),
+               ["button", "menuitem", "link"].contains(where: { f.role.lowercased().contains($0) }),
+               case .confirm(let q) = named(f.title, role: f.role, snapshot) { return .confirm(q) }
             if keys == ["enter"] || keys == ["cmd", "enter"] {
                 if isTerminal(snapshot) { return .confirm("Press Return in \(appName(snapshot))? It runs the command.") }
                 // In an email app Return only confirms an address or starts a new line; ⌘Return
@@ -93,8 +97,14 @@ enum Safety {
                 }
                 // A messaging app where focus may have moved (e.g. after pressing Reply):
                 // Return could send. A known search field or list is fine (Freefall #2048:
-                // never ask on every Return).
-                if isMessageApp(snapshot), focused(snapshot) == nil {
+                // never ask on every Return). ⌘Return sends in web mail and chats too (Gmail).
+                // Also from its Subject and To fields; and plain Return may be on a Send button after a Tab.
+                let browser = InstantPhrases.browsers.contains(snapshot?.bundleID?.lowercased() ?? "")
+                let f = focused(snapshot)
+                let web = browser && (keys.contains("cmd")
+                    ? f.map { isTextInput($0.role) && !$0.role.lowercased().contains("search") && !$0.title.lowercased().contains("address and search") } ?? true
+                    : f == nil && snapshot?.elements.contains { $0.role.contains("button") && $0.enabled && $0.title.lowercased().hasPrefix("send") } == true)
+                if web || isMessageApp(snapshot) && f == nil {
                     return .confirm("Press Return in \(appName(snapshot))\(conversation(snapshot))? It may send a message.")
                 }
             }
@@ -171,8 +181,17 @@ enum Safety {
 
     private static func elementCheck(_ el: UIElement?, _ s: ScreenSnapshot?) -> SafetyVerdict {
         guard let e = el else { return .allow }
-        let label = e.title.trimmingCharacters(in: .whitespaces)
-        if placeNames.contains(label.lowercased()), placeRoles.contains(e.role.lowercased()) { return .allow }
+        return named(e.title, role: e.role, s)
+    }
+
+    /// Pressing or clicking a control with this name.
+    static func named(_ title: String, role: String, _ s: ScreenSnapshot?) -> SafetyVerdict {
+        let label = title.trimmingCharacters(in: .whitespaces)
+        if placeNames.contains(label.lowercased()), placeRoles.contains(role.lowercased()) { return .allow }
+        // A headline that has such a word in it ("How to delete a page in Word") opens something. Short
+        // ones still ask: a page's own commands can be links ("Yes, delete my account").
+        let said = label.split(separator: " ")
+        if ["link", "row", "cell", "heading"].contains(role.lowercased()), said.count > 5, !isRisky(String(said[0])) { return .allow }
         if isRisky(label) {
             return .confirm("Press “\(label.count > 60 ? String(label.prefix(60)) + "…" : label)” in \(appName(s))\(conversation(s))?")
         }

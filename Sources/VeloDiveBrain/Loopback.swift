@@ -118,7 +118,7 @@ extension StreamFailure {
         let low = text.lowercased()
         let s = Loopback.serverName(server)
         if (low.contains("not found") && low.contains("model")) || (code == 404 && server == .ollama) {
-            return "The model \(model) isn't installed in \(s). Pick another model in Settings › Brain, or download it."
+            return "The model \(model) isn't installed in \(s). Pick another model in Settings › AI Model, or download it."
         }
         if low.contains("memory") || low.contains("out of memory") || low.contains("oom") {
             return "There isn't enough free memory to run \(model). Quit some apps or pick a smaller model."

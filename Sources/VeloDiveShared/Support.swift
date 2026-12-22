@@ -97,6 +97,9 @@ public enum Paths {
     /// (asking for a suite named like our own bundle id logs a warning and returns nil);
     /// the CLI and tests reach the same domain through the suite name.
     public static var sharedDefaults: UserDefaults {
+        // A developer check outside the app (--install-model) keeps its settings to itself.
+        if Bundle.main.bundleIdentifier != bundleID, let test = ProcessInfo.processInfo.environment["VELODIVE_TEST_SETTINGS"],
+           let d = UserDefaults(suiteName: test) { return d }
         let d: UserDefaults = Bundle.main.bundleIdentifier == bundleID ? .standard : (UserDefaults(suiteName: bundleID) ?? .standard)
         _ = defaultsMoved
         return d
@@ -230,6 +233,7 @@ public final class Settings {
             Key.showHUD: true,
             Key.useVisionFallback: true,
             Key.thinkFirst: true,
+            Key.quickPicks: true,
             Key.screenSharing: ScreenSharing.always.rawValue,
             Key.screenScope: ScreenScope.wholeScreen.rawValue,
             Key.visionImageSize: 1024,
@@ -260,6 +264,7 @@ public final class Settings {
         public static let useVisionFallback = "useVisionFallback"
         /// The AI reads what was said before anything runs (Understand.swift).
         public static let thinkFirst = "thinkFirst"
+        public static let quickPicks = "quickPicks"
         public static let screenSharing = "screenSharing"
         public static let screenScope = "screenScope"
         public static let visionImageSize = "visionImageSize"
@@ -317,6 +322,12 @@ public final class Settings {
     }
     /// Think before acting: the brain (thinking on) turns what speech recognition heard into
     /// what the user means, with the earlier requests in view, before anything opens or clicks.
+    /// Short commands go to the small quick model first (QuickPick.swift): Kinglet's switch on the
+    /// AI Model page.
+    public var quickPicks: Bool {
+        get { defaults.bool(forKey: Key.quickPicks) }
+        set { set(newValue, Key.quickPicks) }
+    }
     public var thinkFirst: Bool {
         get { defaults.bool(forKey: Key.thinkFirst) }
         set { set(newValue, Key.thinkFirst) }

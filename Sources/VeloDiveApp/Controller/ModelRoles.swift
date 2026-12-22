@@ -1,6 +1,6 @@
 // Two jobs, two models: the Planner (a big model) breaks a request into steps and decides what
 // to do when something gets in the way; the Clicker (a small, fast model) looks at the screen
-// and clicks. Settings › Brain, the menu bar and the HUD all say which model does which job,
+// and clicks. Settings › AI Model, the menu bar and the HUD all say which model does which job,
 // so the user can switch them and see who is doing what.
 //
 // Saved as Settings.plannerModelID (Planner) and Settings.visionModelID (Clicker), applied with
@@ -100,7 +100,7 @@ enum ModelRoles {
     /// for planning.
     static func defaultPlanner(_ report: LLMScanReport) -> LLMModelInfo? {
         if let g = glimmer(report) { return g }
-        // Online models are used only when the person picks them (Settings › Brain).
+        // Online models are used only when the person picks them (Settings › AI Model).
         let big = report.models.filter { $0.vision && goodFor($0) == .planner && !$0.isCloud }
         return big.max { (billions($0) ?? 0, Double($0.sizeBytes ?? 0)) < (billions($1) ?? 0, Double($1.sizeBytes ?? 0)) }
     }
@@ -145,7 +145,7 @@ struct ModelRoleNote: Equatable {
     /// Plain reason the planner was asked again ("Pop-up appeared"); nil = the first plan.
     var reason: String?
 
-    /// "Planning with qwen4…" · "Clicking with Qwen3.5-4B" · "Pop-up appeared — asking qwen4 what to do"
+    /// "Planning with qwen4…" · "Working with Qwen3.5-4B" · "Pop-up appeared — asking qwen4 what to do"
     var line: String {
         let who = model ?? (role == .planner ? "the planner" : "the clicker")
         switch role {
@@ -153,7 +153,7 @@ struct ModelRoleNote: Equatable {
             if let r = reason { return "\(r) — asking \(who) what to do" }
             return "Planning with \(who)…"
         case .clicker:
-            return "Clicking with \(who)"
+            return "Working with \(who)"      // it reads, types and runs things too
         }
     }
 

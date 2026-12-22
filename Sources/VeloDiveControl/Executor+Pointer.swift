@@ -47,6 +47,15 @@ extension Executor {
         return clickAt(p, button: button, count: count, pid: pid, tryAX: true, s, windows: windows)
     }
 
+    /// The real pointer, whatever the mode: the last resort after a press that changed nothing.
+    func realPointerClick(_ p: CGPoint, button: MouseButton, count: Int, _ s: Step) -> ActionResult {
+        guard let pid = s.context.snapshot?.pid ?? targetPID(s) else { return ActionResult(ok: false, message: "No app is there to click.") }
+        if let why = PowerGuard.refusal(at: p, pid: pid) { return ActionResult(ok: false, message: why) }
+        if s.dryRun { return ActionResult(ok: true, message: "Would click at \(Int(p.x)),\(Int(p.y)) in \(RunningApps.name(of: pid)) with the real pointer.") }
+        indicate(p, "click", s)
+        return pointerFallbackClick(p, button: button, count: count, pid: pid, s)
+    }
+
     /// The click ladder shared by `click` and `press` (no AX action on the element).
     func clickAt(_ p: CGPoint, button: MouseButton, count: Int, pid: pid_t?, tryAX: Bool, _ s: Step,
                  windows: [WindowInfo]? = nil) -> ActionResult {
@@ -67,6 +76,9 @@ extension Executor {
         }
         guard let pid = pid else { return ActionResult(ok: false, message: "No app owns a window at \(at).") }
         let appName = RunningApps.name(of: pid)
+
+        // A double-click on a file or folder: Finder's own "open".
+        if button == .left, count == 2, let r = finderOpen(AX.element(atGlobal: p, inApp: AX.app(pid)), pid: pid, s) { return r }
 
         // 1. Accessibility at that point.
         if tryAX, count == 1, let r = axClick(at: p, button: button, pid: pid, appName: appName) { return r }
@@ -91,6 +103,38 @@ extension Executor {
         // 3. One click with the real pointer (Chromium web content drops synthetic
         //    clicks; or the app has no window at that point).
         return pointerFallbackClick(p, button: button, count: count, pid: pid, s)
+    }
+
+    /// A double-click on a Finder file or folder, through its AXOpen. (Live 22 Dec 2026: the
+    /// pointer-free double-click only selected the file, and the model went looking for it
+    /// elsewhere.) Finder answers "attribute unsupported" even when it opened the file, so that
+    /// counts as done; the next look at the screen shows it. nil: not a Finder item.
+    func finderOpen(_ hit: AXUIElement?, pid: pid_t, _ s: Step) -> ActionResult? {
+        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder" else { return nil }
+        var node = hit
+        for _ in 0..<3 {
+            guard let n = node, let v = AX.batch(n, [kAXTitleAttribute, kAXDescriptionAttribute, kAXParentAttribute]).values else { return nil }
+            if AX.actions(n).contains("AXOpen") {
+                let front = RunningApps.frontmostPID()
+                let window = { AX.element(AX.app(pid), kAXFocusedWindowAttribute).flatMap { AX.string($0, kAXTitleAttribute) } }
+                let before = window()
+                let err = AX.perform(n, "AXOpen")
+                guard err == .success || err == .attributeUnsupported || err == .cannotComplete else { return nil }
+                // The app it opens in is the one to work in next.
+                var opened: pid_t? = nil
+                let until = Date().addingTimeInterval(1.5)
+                while Date() < until, !s.cancelled {
+                    if let f = RunningApps.frontmostPID(), f != front, f != getpid() { opened = f; break }
+                    if window() != before { break }
+                    usleep(50_000)
+                }
+                let name = [AX.stringValue(v[0]), AX.stringValue(v[1])].compactMap { $0 }.first { !$0.isEmpty } ?? "it"
+                let where_ = opened.map { " in \(RunningApps.name(of: $0))" } ?? ""
+                return ActionResult(ok: true, message: "Opened \(Executor.quoted(name))\(where_).", newTargetPID: opened)
+            }
+            node = AX.asElement(v[2])
+        }
+        return nil
     }
 
     /// Left: press / focus / select the element at the point or a near ancestor.
@@ -126,8 +170,15 @@ extension Executor {
                 }
                 return nil
             } else if AXRoles.pressRoles.contains(role) || sub == "AXTabButton", acts.contains(kAXPressAction) {
+                let page = Executor.inWebPage(n)
                 let err = AX.perform(n, kAXPressAction)
-                if err == .success || err == .cannotComplete { return ActionResult(ok: true, message: "Pressed \(name) in \(appName).") }
+                if err == .success || err == .cannotComplete {
+                    var r = ActionResult(ok: true, message: "Pressed \(name) in \(appName).")
+                    var owner: pid_t = 0
+                    AXUIElementGetPid(n, &owner)
+                    r.late = err == .cannotComplete || page || RunningApps.isChromiumFamily(owner)
+                    return r
+                }
                 return nil
             } else if role == "AXRow" || role == "AXCell", AX.isSettable(n, kAXSelectedAttribute) {
                 if AX.set(n, kAXSelectedAttribute, kCFBooleanTrue) == .success {

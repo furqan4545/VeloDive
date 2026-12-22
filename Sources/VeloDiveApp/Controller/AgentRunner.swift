@@ -31,6 +31,7 @@ extension VeloDiveAppController {
         lastAsked = nil
         openQuestion = nil      // this request is the answer, or something new
         lastFailure = nil
+        trail = []
         // Hands-free: the person keeps working while VeloDive does the task, so it acts in the
         // background (pointer and keyboard stay theirs) and their typing and mouse never stop it;
         // only Stop (on the window, shown on hover), "stop" or Esc twice do (21 Dec 2026).
@@ -38,6 +39,7 @@ extension VeloDiveAppController {
         runStartedAt = nowMillis()
         aiViewFeed?.reset()   // never show the last run's picture
         planFeed?.reset()
+        hud.setPlan(nil)      // the last request's ticks stayed above this one's steps
         roleFeed?.reset()
         aiViewFeed?.modelName = viewingModelShortName   // "GUI-Owl is viewing Safari"
         phase = .acting
@@ -47,7 +49,7 @@ extension VeloDiveAppController {
         if mayTalkBack { deps.speaker?.holdOutput(true) }   // replies start on a warm output
         acknowledgeRequest(text)      // "On it" out loud (Acknowledge.swift)
 
-        // "Your runs" per model (Settings › Brain): every run that asked a model, even one a
+        // "Your runs" per model (Settings › AI Model): every run that asked a model, even one a
         // newer request replaced. Dry runs act on nothing, so they don't count.
         // Per job too ("As planner" / "As clicker"): the turn's model says which job it did.
         let stats: RunStatsRecorder? = dryRun ? nil : RunStatsRecorder(
@@ -74,6 +76,8 @@ extension VeloDiveAppController {
         case .instant(let description):
             // No model works on an instant command: the role line from understanding goes.
             roleFeed?.reset()
+            // Not a step of its own: the action that follows is ("Open Calculator", "Opening
+            // Calculator" and "Opened Calculator" stood under each other).
             step(description)
         case .thinking(let detail):
             if detail.hasPrefix("Asking ") {
@@ -85,16 +89,22 @@ extension VeloDiveAppController {
             } else {
                 step(detail.isEmpty ? "Thinking" : detail)
             }
-        case .step(let action):
+        case .step(let action, let label):
             if case .say(let s) = action { lastSaid = VeloDiveAppController.lines(s) }
             // VeloDive may post a real (HID) click now; the HUD sits top-centre over the user's
             // apps and must not catch it. Until the result comes back it lets clicks through.
             hud.passesClicksThrough = VeloDiveAppController.mayClick(action)
-            step(action.humanDescription)
+            switch action {
+            case .say, .wait, .look, .done: break
+            default: showTrail(adding: label)
+            }
+            stepLabel = label
+            step(label)
         case .result(let action, let result):
             hud.passesClicksThrough = false
             if !result.ok {
                 lastFailure = result.message
+                if trail.last == stepLabel { trail.removeLast() }     // it didn't happen
                 Log.info("step failed: \(action.humanDescription): \(result.message)", "run")
             }
         case .needsConfirmation(let prompt, let reply):
@@ -112,6 +122,21 @@ extension VeloDiveAppController {
         case .finished(let success, let summary):
             finishRun(success: success, summary: VeloDiveAppController.lines(summary))
         }
+    }
+
+    /// The brain gave no steps: the ones already done, ticked, above the one it is on.
+    private func showTrail(adding next: String) {
+        if planFeed?.current == nil, !trail.isEmpty {
+            hud.setPlan(PlanProgress(steps: trail, current: trail.count, trail: true))
+        }
+        if trail.last != next { trail.append(next) }
+    }
+
+    /// The steps for the last card: the brain's own (all done when the request is), else what was
+    /// done when that was more than one thing.
+    private func stepsTaken(finished: Bool) -> PlanProgress? {
+        if let p = planFeed?.current { return finished ? p.finished : p }
+        return trail.count > 1 ? PlanProgress(steps: trail, current: trail.count, trail: true) : nil
     }
 
     /// The model writes a reply on one line, with \n where a new line goes.
@@ -163,6 +188,7 @@ extension VeloDiveAppController {
             Log.info("AI view: last picture showed \(p.appName ?? "the screen") \(Int(p.frame.width))×\(Int(p.frame.height)) pt", "hud")
         }
         aiViewFeed?.reset()
+        let steps = stepsTaken(finished: success && lastAsked == nil)
         planFeed?.reset()
         roleFeed?.reset()
         // Out loud too, when Speak replies is on (TalkBack.swift).
@@ -170,9 +196,10 @@ extension VeloDiveAppController {
         deps.speaker?.holdOutput(false)
 
         if success, let q = lastAsked {
-            // The next request is the answer: talking replaces this, else it stays 30 s.
-            openQuestion = (q, nowMillis() + VeloDiveAppController.questionSeconds * 1000)
-            showHUD(.question(q, hint: VeloDiveAppController.questionHint), hideAfter: VeloDiveAppController.questionSeconds)
+            // The next request is the answer, said or typed in the box under the question.
+            let card = HUDState.question(q, heard: currentHeard, steps: steps)
+            openQuestion = (card, nowMillis() + VeloDiveAppController.questionSeconds * 1000)
+            showHUD(card, hideAfter: VeloDiveAppController.questionSeconds)
             return
         }
         if success {
@@ -181,12 +208,19 @@ extension VeloDiveAppController {
             // A long one has no timer: it opens at the reading size and stays until it is closed.
             let text = summary.isEmpty ? (lastSaid ?? "Done") : summary
             let words = Double(text.split(whereSeparator: { $0.isWhitespace }).count)
-            showHUD(.done(summary: text, heard: currentHeard), hideAfter: min(40, max(7, words / 3 + 5)))
+            showHUD(.done(summary: text, heard: currentHeard, steps: steps), hideAfter: min(40, max(10, words / 3 + 6)))
             return
         }
         var problem = Problem(summary.isEmpty ? "That didn't work." : summary,
                               fix: "Try saying it another way, or press \(KeyCombo.commandPanel.display) to type it.")
-        if deps.permissions.state(.accessibility) != .granted {
+        if store.planner == nil, summary == noModelMessage || summary.hasPrefix("Muse Glimmer") || summary.hasPrefix("Kinglet isn't running") {
+            // Other words wouldn't help: the message says what would.
+            problem.fix = nil
+            problem.actionTitle = "Open Settings"
+            problem.action = .openSettings(.brain)
+        } else if summary.hasPrefix("Muse Glimmer ") || summary.hasPrefix("Kinglet is starting") {
+            problem.fix = nil
+        } else if deps.permissions.state(.accessibility) != .granted {
             let ax = ProblemText.needsAccessibility()
             problem.fix = ax.message + " " + (ax.fix ?? "")
             problem.actionTitle = ax.actionTitle

@@ -21,9 +21,10 @@ import VeloDiveShared
 enum Understand {
     /// Past this VeloDive asks the person to say it again. Muse Glimmer usually needs 20-45 s, but a
     /// longer request with a busy Mac took 57-59 s live (22 Dec), and at 60 s a perfectly clear
-    /// one was cut off and answered "Sorry, I couldn't work out what you meant".
+    /// one was cut off and answered "Sorry, I couldn't work out what you meant". A plain M4 reads and
+    /// writes about five times slower than the M5 Pro these were measured on: 120 s cut off one in six there.
     static func deadline(_ model: LLMModelInfo) -> TimeInterval {
-        return model.isMuseGlimmer ? 120 : 30
+        return model.isMuseGlimmer ? 240 : 30
     }
 
     /// Full thinking gets this long before the same question goes again with light thinking.
@@ -43,6 +44,9 @@ enum Understand {
         var answer: String?
         var remember: String?
         var forget: String?
+        /// What it will do, in order, in a few words each: shown in the window before anything
+        /// happens (22 Dec 2026, the user: "show what ai heard and what steps it's gonna take").
+        var steps: [String] = []
         /// Next to a cut-off request (CutOff.swift): whether these words join it, start something
         /// new, or weren't meant for VeloDive.
         var earlier: EarlierLink?
@@ -88,8 +92,16 @@ enum Understand {
     nothing else ("remove the blurry ones from this album" -> Means: Remove the 2nd and 5th photos \
     from the album "Trip" in Photos).
 
+    A group that a file list can tell without looking at pictures (a kind of file, all of a folder, a \
+    month) stays a group: keep their words for it and never write out the names you see instead, \
+    because a window shows only part of a folder. Name each folder the way its window or list shows \
+    it; a word in front of it is often the folder it is in, not part of its name. Example: the window \
+    "Bills" shows "rent.pdf", "gas.pdf" and a folder "Paid"; "move the pdf files in the Home Bills \
+    folder into the Paid folder inside it" -> Means: Move all the PDF files in the "Bills" folder \
+    (in "Home") into the "Paid" folder inside it in Finder.
+
     Cleaning up, tidying or organizing files means sorting them by their names and kinds into \
-    folders (Screenshots, Screen Recordings, Images, Videos, Documents, Archives …), reusing folders \
+    folders (Screenshots, Screen Recordings, Images, Videos, Audio, Documents, Archives …; every file goes in one, none stays loose), reusing folders \
     that are already there when they fit; files only, the folders already there stay as they are. \
     Never sort by what pictures show (memes, faces, blurry ones) unless these very words ask for \
     it: an earlier request that did is not carried over to a new clean-up. Example: "there's a mess \
@@ -118,7 +130,9 @@ enum Understand {
     Answer: <one or two short sentences; when they ask for details or a list, all of it, with \\n where a \
     new line goes> — when they ask about earlier requests, what VeloDive did, or \
     something you remember, not about the screen ("what was my last request?", "what song did I \
-    search?", "what have we done today?", "did that work?"). Answer from what you remember; if it isn't there, say you don't remember. This \
+    search?", "what have we done today?", "did that work?"). Answer from what you remember; if it isn't there, say you don't remember. \
+    A question about what is in a file, folder, page or app that is not on the screen now is work, not \
+    memory: Means: open it, read it and tell them the answer. Never an Answer that offers to look. The memory rule \
     holds even when the question says "this" or "here" ("what did I play here yesterday?" -> \
     Answer from the earlier requests, not from the picture).
     Ask: <one short question> — whenever you are not sure what they want. Asking is always better \
@@ -131,6 +145,10 @@ enum Understand {
     that point at the screen ("this", "that button", "here") are not unclear when the picture \
     shows what they mean.
     Add these lines when they apply:
+    Steps: <what you will do, in order, split by " | "> — right after a Means that takes two or more \
+    actions: 2 to 5 steps of 2 to 7 plain words each, shown to the person before you start ("Steps: Look in \
+    the Receipts folder | Read each PDF | Make the spreadsheet | Save it on the Desktop"). Only what the \
+    Means says, no commands or paths. No Steps for a single action (open one thing, scroll, play, a key).
     Fixed: <each misheard word you corrected, as "heard" -> "meant">
     Remember: <one short sentence> — when they tell you to remember a fact ("remember that my \
     wife's name is Sara" -> Remember: The person's wife is called Sara). VeloDive keeps it in its own \
@@ -179,7 +197,9 @@ enum Understand {
     - The app in front is where they are now. If it isn't the app of the last request, they \
     switched: work in the app in front, unless their words point back to the old app or name another one.
     - When opening, searching or typing, name the app at the end ("… in Safari"). Leave it off \
-    scrolling, keys, tabs, volume and playback commands.
+    scrolling, keys, tabs, volume and playback commands, and off settings of the Mac itself (its \
+    dark mode, Wi-Fi, Bluetooth, screen brightness): those are never "in" the app in front. A photo's or \
+    video's brightness, or an app's or website's own setting, keeps its app name.
     - "the browser" with none named means the browser used last, else the default browser.
     - Use the facts they asked you to keep ("text my wife" -> the wife's name from the facts).
     - Put search words and text to type in double quotes, spelled correctly. Write a search on a \
@@ -237,7 +257,7 @@ enum Understand {
     static func prompt(said: String, memory: String, screen: String, picture: Bool = false, pictureNote: String? = nil,
                        cutOff: String? = nil) -> String {
         let look = picture ? "The picture is the person's screen right now, what they are looking at as they speak\(pictureNote.map { " (\($0))" } ?? "")." : "No picture of the screen."
-        var parts = [memory, look, screen, "Now: \(ConversationMemory.fullDate())."]
+        var parts = (memory.isEmpty ? [] : [memory]) + [look, screen, "Now: \(ConversationMemory.fullDate())."]
         if let c = cutOff, !c.isEmpty { parts.append(c) }
         parts.append("The person just said: \"\(PlannerPrompt.oneLine(said))\"")
         return parts.joined(separator: "\n")
@@ -250,7 +270,7 @@ enum Understand {
         let lines = thinking.components(separatedBy: .newlines)
             .map { $0.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces) }
             .filter { !$0.isEmpty }
-        let kinds = ["means:", "answer:", "ask:", "remember:", "forget:", "fixed:", "earlier:"]
+        let kinds = ["means:", "steps:", "answer:", "ask:", "remember:", "forget:", "fixed:", "earlier:"]
         func isReply(_ l: String) -> Bool { let x = l.lowercased(); return kinds.contains { x.hasPrefix($0) } }
         guard let last = lines.last else { return nil }
         // The text may also run several reply lines together on one line ("Means: … Fixed: …").
@@ -261,12 +281,22 @@ enum Understand {
             return nil
         }
         var joined = tail.joined(separator: "\n")
-        for k in ["Fixed:", "Remember:", "Forget:", "Earlier:"] {
+        for k in ["Steps:", "Fixed:", "Remember:", "Forget:", "Earlier:"] {
             joined = joined.replacingOccurrences(of: " \(k)", with: "\n\(k)")
         }
         let p = parse(joined)
         return (p.meant != nil || p.answer != nil || p.ask != nil || p.remember != nil || p.forget != nil
                 || p.earlier == .ignore) ? p : nil
+    }
+
+    /// "Open the folder | Read the PDFs", or "1. Open the folder 2. Read the PDFs".
+    static func stepList(_ raw: String) -> [String] {
+        var s = raw
+        if !s.contains("|") { s = s.replacingOccurrences(of: #"\s+(?=\d{1,2}[.)]\s)"#, with: "|", options: .regularExpression) }
+        return s.components(separatedBy: "|").map {
+            $0.replacingOccurrences(of: #"^\s*(\d{1,2}[.)]|[-*•])\s+"#, with: "", options: .regularExpression)
+                .trimmingCharacters(in: CharacterSet(charactersIn: " .;"))
+        }.filter { !$0.isEmpty && !["none", "n/a"].contains($0.lowercased()) }.map { PlannerPrompt.clip($0, 80) }
     }
 
     static func parse(_ raw: String) -> Parsed {
@@ -282,8 +312,9 @@ enum Understand {
             }
         }
         // "Means: … Earlier: same" on one line: the Earlier part is its own line.
-        for k in [" Earlier:", " earlier:", " EARLIER:"] { text = text.replacingOccurrences(of: k, with: "\n" + k.dropFirst()) }
+        for k in [" Earlier:", " earlier:", " EARLIER:", " Steps:"] { text = text.replacingOccurrences(of: k, with: "\n" + k.dropFirst()) }
         var p = Parsed()
+        var listing = false      // "Steps:" with its steps on the lines after it
         for rawLine in text.components(separatedBy: .newlines) {
             let line = rawLine.replacingOccurrences(of: "**", with: "").trimmingCharacters(in: .whitespaces)
             let lower = line.lowercased()
@@ -299,6 +330,16 @@ enum Understand {
                 let l = r.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: " .()"))
                 return !l.isEmpty && !["none", "nothing", "n/a", "no", "no fact", "-", "nothing to remember"].contains(l)
             }
+            if lower.hasPrefix("steps:"), p.steps.isEmpty {
+                p.steps = stepList(rest("steps:"))
+                listing = p.steps.isEmpty
+                continue
+            }
+            if listing, line.range(of: #"^(\d{1,2}[.)]|[-*•])\s"#, options: .regularExpression) != nil {
+                p.steps += stepList(line)
+                continue
+            }
+            listing = listing && line.isEmpty
             if lower.hasPrefix("means:"), p.meant == nil {
                 let r = rest("means:")
                 // "Means: none" / "Means: nothing (not for VeloDive)" next to Earlier: ignore is no task.
@@ -400,6 +441,9 @@ enum Understand {
         }
         // One kind of reply: doing something wins, then answering, then asking.
         if p.meant != nil { p.answer = nil; p.ask = nil }
+        // One step is the step line itself; with nothing to do there are none.
+        if p.meant == nil || p.steps.count < 2 { p.steps = [] }
+        p.steps = Array(p.steps.prefix(6))
         if p.answer != nil { p.ask = nil }
         return p
     }
@@ -466,7 +510,8 @@ enum Understand {
     final class Call: Cancellable {
         fileprivate var stream: Cancellable?
         fileprivate let box = Collector()
-        func cancel() { stream?.cancel() }
+        fileprivate var cancelled = false
+        func cancel() { cancelled = true; stream?.cancel() }
         var replyStarted: Bool { !box.values().0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }
     }
 
@@ -475,7 +520,7 @@ enum Understand {
     /// `thinking` false: no reasoning at all (the soft-cap retry; every server honours it, and the
     /// answer always comes back as the reply). `onFirstToken` (main queue): the model began, the
     /// picture and the prompt are read.
-    static func ask(_ client: LLMClient, user: String, picture: Screenshot? = nil, thinking: Bool = true,
+    static func ask(_ client: LLMClient, memory: String = "", user: String, picture: Screenshot? = nil, thinking: Bool = true,
                     onFirstToken: (() -> Void)? = nil, done: @escaping (Reply?, String?) -> Void) -> Call {
         let call = Call()
         let box = call.box
@@ -487,9 +532,11 @@ enum Understand {
         options.temperature = 0
         options.onThinking = { box.think($0) }
         let images = (picture != nil && client.model.vision) ? [picture!.jpeg] : []
-        let messages = [ChatMessage(role: .system, text: system), ChatMessage(role: .user, text: user, imagesJPEG: images)]
+        let messages = [ChatMessage(role: .system, text: system),
+                        ChatMessage(role: .user, text: user, imagesJPEG: images, lead: memory.isEmpty ? "" : memory + "\n")]
         let t0 = nowMillis()
-        call.stream = client.stream(messages: messages, options: options, onDelta: { box.add($0) }, completion: { result in
+        // The memory is being read ahead right now: go on from there instead of reading it twice.
+        afterReading(client) { if !call.cancelled { call.stream = client.stream(messages: messages, options: options, onDelta: { box.add($0) }, completion: { result in
             let (raw, thinking) = box.values()
             DispatchQueue.main.async {
                 switch result {
@@ -507,7 +554,52 @@ enum Understand {
                                truncated: usage.outputTokens >= options.maxTokens), nil)
                 }
             }
-        })
+        }) } }
         return call
+    }
+
+    // MARK: - Reading ahead
+
+    /// Muse Glimmer's server keeps what it read, so the memory goes ahead of the picture and is
+    /// read before the person has finished talking. (Other servers keep the picture first.)
+    static func leads(_ client: LLMClient) -> Bool { client.model.isMuseGlimmer && client is OpenAIClient }
+
+    /// Main thread only: the read on its way, and what waits for it.
+    private static var reading: (id: Int, waiting: [() -> Void])?
+    private static var reads = 0
+
+    /// Has the server read the rules and the memory now: nothing is asked, one token comes back.
+    /// Quick when only the last requests are new.
+    static func readAhead(_ client: LLMClient, memory: String) {
+        guard Thread.isMainThread, leads(client), !memory.isEmpty, reading == nil,
+              let url = Loopback.url(client.model.baseURL, "/v1/chat/completions") else { return }
+        var options = ChatOptions()
+        options.maxTokens = 1
+        let messages = [ChatMessage(role: .system, text: system), ChatMessage(role: .user, text: memory + "\n")]
+        let body = OpenAIClient.chatBody(model: client.model, messages: messages, options: options, stream: false)
+        reads += 1
+        let id = reads
+        reading = (id, [])
+        let t0 = nowMillis()
+        let session = Loopback.session(requestTimeout: 60)
+        session.dataTask(with: Loopback.request(url, method: "POST", json: body, timeout: 60)) { _, response, _ in
+            let ok = (response as? HTTPURLResponse)?.statusCode == 200
+            Log.debug("read the memory ahead in \(Int(nowMillis() - t0)) ms\(ok ? "" : " (failed)")", "brain")
+            DispatchQueue.main.async { doneReading(id) }
+            session.finishTasksAndInvalidate()
+        }.resume()
+    }
+
+    private static func doneReading(_ id: Int) {
+        guard let r = reading, r.id == id else { return }
+        reading = nil
+        r.waiting.forEach { $0() }
+    }
+
+    /// Runs `go` now, or when the read on its way is done (15 s at most).
+    private static func afterReading(_ client: LLMClient, _ go: @escaping () -> Void) {
+        guard Thread.isMainThread, leads(client), let id = reading?.id else { return go() }
+        reading?.waiting.append(go)
+        DispatchQueue.main.asyncAfter(deadline: .now() + 15) { doneReading(id) }
     }
 }

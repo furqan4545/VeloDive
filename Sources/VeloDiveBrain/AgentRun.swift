@@ -46,9 +46,17 @@ final class AgentRun {
         /// The request these words came right after, cut off before it finished (CutOff.swift):
         /// the understanding step decides whether they join it, replace it, or weren't for VeloDive.
         var cutOff: CutOffRequest? = nil
+        /// Try the quick way first (QuickPick.swift): off for "again", a cut-off request, an answer to
+        /// VeloDive's question, and most dry runs.
+        var quick: Bool = false
     }
 
-    static let noBrainMessage = "No local brain found. Instant commands like 'open Safari' still work. Open Settings › Brain to pick a model."
+    /// Kinglet should have answered and didn't (still loading, or stopped).
+    var kingletMissing = false
+
+    static var noBrainMessage: String {
+        BrainModule.noModelMessage?() ?? "There's no AI model for that yet. Short commands like “open Safari” still work. Open Settings › AI Model to pick one."
+    }
     /// Only a safety net. The 15 s "no answer = no" countdown belongs to whoever shows the
     /// question (the app pauses it while the user holds the talk key to answer; the CLI has
     /// its own), and they always reply. A second fixed 15 s timer here would race that
@@ -67,6 +75,8 @@ final class AgentRun {
     let heard: String
     /// What the brain understood (nil = the words as heard were used).
     private(set) var understood: String?
+    /// The steps the window shows (Understand's Steps line).
+    var shownSteps: TaskPlan?
     private var understandCall: Cancellable?
     /// Understanding tries so far (a reply from a try that was cancelled or replaced is ignored).
     private var understandAttempts = 0
@@ -87,6 +97,8 @@ final class AgentRun {
     private(set) var saidForMemory: String?
     /// Memory entries this run replaces (the cut-off request it joined or went on with).
     private(set) var replacesMemory: [Double] = []
+    /// The next click goes straight to the real pointer (QuickPick.swift).
+    var clickForReal = false
     /// Nothing of this run goes into the memory (words that weren't meant for VeloDive).
     private(set) var skipMemory = false
     /// stop() ended it (the person talked over it or stopped it), not the run itself.
@@ -128,6 +140,8 @@ final class AgentRun {
     var doneParts: [String] = []
     var feedback: [String] = []      // consumed by the next planner turn
     var instantRan: [Action]?
+    /// The quick way pressed something and couldn't see it work (QuickPick.swift).
+    var quickTried = false
     /// A snapshot read moments ago (a "click <label>" that found no match), handed to the
     /// first planner turn so it doesn't read the same screen twice.
     var handoverSnapshot: ScreenSnapshot?
@@ -167,6 +181,7 @@ final class AgentRun {
     /// "click 412 603 Pause button": the exact centre of a control named like that near the point,
     /// with a short description, or nil (set by the app: ControlModule.snapToLabel). Any thread.
     static var snapProvider: ((CGPoint, String, pid_t?) -> (CGPoint, String)?)?
+    static var underPointProvider: ((CGPoint, pid_t?) -> [(role: String, title: String)])?
     /// The facts given in the latest turn (checked against a `done` claim).
     var lastFacts: [String] = []
 
@@ -195,6 +210,8 @@ final class AgentRun {
     /// Command lines run since the last prompt, with their output: the next turn shows them
     /// under "Command output" (a run line's output is how the model reads what it found).
     var commandOutputs: [String] = []
+    /// The how-to entries sent in this run, in the order they came (HowTo.block(for:keeping:)).
+    var howTosRead: [String] = []
     /// The last few, kept for the final done check (commandOutputs is emptied by each prompt).
     var recentCommandOutputs: [String] = []
     /// Each command's last output, to notice the same command giving the same answer again
@@ -202,11 +219,33 @@ final class AgentRun {
     var shellSeen: [String: String] = [:]
     /// The last run line repeated an earlier one exactly (same command, same output).
     var lastShellRepeated = false
-    /// Turns in a row whose actions only listed or read files. Two get a push to act; at
-    /// lookingStop the run ends (live 22 Dec: 9 turns of ls variations, nothing moved).
+    /// Turns in a row whose actions only listed or read files. Three get a push to act; at
+    /// lookingStop the run ends (live 22 Dec: 9 turns of ls variations, nothing moved). Not sooner:
+    /// Glimmer's normal file jobs look 4 or 5 times in a row (find the folder, list it) before acting.
     var lookingTurns = 0
+    /// Those of them that found nothing or failed (searching for a folder whose name was heard a little
+    /// wrong): they count only towards searchStop, so the turn that finds it isn't the last one (live
+    /// 22 Dec: 5 empty searches, the folder listed at last, and the run ended there).
+    var lookingForNothing = 0
+    var lookedEnough: Bool { lookingTurns - lookingForNothing >= AgentRun.lookingStop || lookingTurns >= AgentRun.searchStop }
     var lookingCountedTurn = -1
-    static let lookingStop = 5
+    /// The last turn that listed or read files, or looked at a folder's pictures (look <folder>).
+    var lastLookTurn = -1
+    /// The last turn an action did something (moved files, typed, pressed, opened …).
+    var lastDoTurn = -1
+    /// Something was really changed in this run, not only opened or looked at.
+    var changedSomething = false
+    /// The turn that was asked "is everything done?" after a bare "check ok".
+    var askedIfDoneTurn = -10
+    /// The command output and picture sheet the model was last shown (each goes along once): shown
+    /// again with that question, so an answer or a rename is never made up from memory.
+    var shownOutputs: [String] = []
+    var shownSheet: Data?
+    /// The last thing the run did was look, with no answer after it: a bare "check ok" may be about
+    /// what it saw (more to do), not about the whole request.
+    var lookedLast: Bool { lastLookTurn > lastDoTurn && lastAnswerTurn <= lastLookTurn }
+    static let lookingStop = 8
+    static let searchStop = 14
     /// look <folder>: the lettered thumbnails, shown as a second picture next turn.
     var pendingSheet: Data?
     /// When the last action's answer came back (its strokes, presses or keys were done).
@@ -229,6 +268,33 @@ final class AgentRun {
     /// Recent actions with the screen they ran on: "the same as two steps ago on the same screen"
     /// is going back and forth (live: Play/Pause toggled 16 turns).
     var actionTrail: [(key: String, sig: Int)] = []
+    /// Steps already done, each with everything the screen showed then (values too), and how many in a
+    /// row were such a repeat: going in a circle, however many steps it has. "Back and forth" above
+    /// only sees two steps, and the screen does change each time, so nothing else stopped it (live
+    /// 22 Dec: Mail without an account: open Mail, Cancel, open Mail … for five minutes).
+    var stepsSeen: Set<String> = []
+    var circleSteps = 0
+    var lastStepSeen = ""
+    /// The seen steps since the last new one: a circle is one of them coming round twice. "Edit, Auto,
+    /// Done" on the next photo is the same three presses on an equal-looking list, but there a new
+    /// click, a stroke or an arrow key comes between the rounds, and that starts the round over.
+    var lap: Set<String> = []
+    var circleTold = 0
+    static let circleLimit = 3
+    /// Where this run's own mv and cp lines put files, and whether it was asked about moving them on
+    /// (live 22 Dec: the right folder at step 5, then a look around, then all of them into another
+    /// folder of the same name).
+    var filesPut: Set<String> = []
+    var filesPutTold = false
+    /// What this run did to the person's folders, and what is still lying there (FileBook.swift).
+    var files = FileBook()
+    /// The turn a spoken answer was held back because of it.
+    var sayHeldTurn = -1
+    /// The turn whose file changes left something open (FileFacts): a done written in that same turn
+    /// was written without knowing it.
+    var openFactsTurn = -1
+    /// The last text this run typed itself.
+    var lastRunTyped: String?
     /// The last click's point and the screen it ran on (a click within 20 pt on an unchanged
     /// screen is the same click).
     var lastClick: (point: CGPoint, sig: Int)?
@@ -264,7 +330,10 @@ final class AgentRun {
     /// X" but X isn't in the text). Live: Qwen claimed "text is bold" while the app said bold: no.
     /// The text the request's last "write …" / "type …" asks for: the quoted text after it when
     /// there is one (`type in the body: "…"`), else the words up to "and", "in the" or a comma.
-    static func lastTypedText(_ lowRequest: String) -> String? {
+    static func lastTypedText(_ lowRequest: String) -> String? { typedText(lowRequest)?.text }
+
+    /// `quoted`: the request gives the text in quotes; without quotes it is a guess from the words.
+    static func typedText(_ lowRequest: String) -> (text: String, quoted: Bool)? {
         let r = lowRequest
         var starts: [String.Index] = []
         for verb in ["write ", "type "] {
@@ -280,12 +349,12 @@ final class AgentRun {
         if let q = want.unicodeScalars.firstIndex(where: { quotes.contains($0) }) {
             // The quoted text, when the quote opens before any other sentence ("type in the body: "…"").
             let before = String(want.unicodeScalars[..<q])
-            if !before.contains(".") {
+            if !before.contains(". ") {      // "sam@example.com … saying "…"": a full stop, not a dot in an address
                 let inner = want.unicodeScalars[want.unicodeScalars.index(after: q)...]
                 want = String(String.UnicodeScalarView(inner.prefix { !quotes.contains($0) }))
                 want = want.trimmingCharacters(in: CharacterSet(charactersIn: " '‘’"))
                 // A long text: its start is enough (the focused fact shows only its first ~80 characters).
-                return want.count > 60 ? String(want.prefix(40)) : (want.count >= 2 ? want : nil)
+                return want.count > 60 ? (String(want.prefix(40)), true) : (want.count >= 2 ? (want, true) : nil)
             }
         }
         for stop in [", then", " then ", ", and ", " and then", " and ", " into ", " in the ", " in a ", " in my ",
@@ -293,10 +362,13 @@ final class AgentRun {
             if let s = want.range(of: stop) { want = String(want[..<s.lowerBound]) }
         }
         want = want.trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”‘’"))
-        return want.count >= 2 && want.count <= 80 ? want : nil
+        // "write an email to Sam …": what to write, not the words themselves. Looked for on the page, a
+        // finished email was refused and the model went on to press Send (live 22 Dec 2026).
+        if ["a ", "an ", "some ", "something"].contains(where: { want.hasPrefix($0) }) { return nil }
+        return want.count >= 2 && want.count <= 80 ? (want, false) : nil
     }
 
-    static func factsContradict(_ request: String, _ facts: [String], shown: [String] = []) -> String? {
+    static func factsContradict(_ request: String, _ facts: [String], shown: [String] = [], typed: String? = nil) -> String? {
         guard !facts.isEmpty else { return nil }
         let r = request.lowercased()
         if let f = facts.first(where: { $0.hasPrefix("Font ") }) {
@@ -312,10 +384,14 @@ final class AgentRun {
         // earlier one may not read back as text (live 22 Dec: `type "team@example.com" in the To
         // field, … type in the body: "…"` was refused because Gmail shows the address as a chip,
         // and the model then spent 7 minutes "fixing" a To field that was fine).
-        if let want = lastTypedText(r) {
+        if let (want, quoted) = typedText(r) {
             // Normalized: TextEdit's smart quotes and dashes ("I’m", "—") are the same text; text
             // anywhere on screen counts too.
-            if let focused = facts.first(where: { $0.hasPrefix("Focused:") }), focused.contains("character"),
+            // A guess from the words never outweighs the text this run typed itself and that is there:
+            // a finished email was refused that way, and the model went on to Send (live 22 Dec 2026).
+            let there = { (t: String) in facts.contains { TextMatch.contains($0, t) } || shown.contains { TextMatch.contains($0, t) } }
+            let ownTextStands = !quoted && typed.map { there(String($0.prefix(40))) } == true
+            if !ownTextStands, let focused = facts.first(where: { $0.hasPrefix("Focused:") }), focused.contains("character"),
                !TextMatch.contains(focused, want), !shown.contains(where: { TextMatch.contains($0, want) }) {
                 return "Not done: the app's text doesn't contain “\(want)” (\(focused))."
             }
@@ -403,6 +479,14 @@ final class AgentRun {
         emit(.started(config.text))
         let front = NSWorkspace.shared.frontmostApplication
         spokenFront = front?.processIdentifier == getpid() ? nil : front
+        if config.quick {
+            quickFirst { [weak self] in self?.startThinking() }
+            return
+        }
+        startThinking()
+    }
+
+    private func startThinking() {
         // GUI-grounding models (GUI-Owl, UI-TARS) can't follow the understanding prompt.
         // Every request is understood by the model first, plain commands too ("scroll down",
         // "volume up"): the user wants the model's judgement for all computer use (20 Dec 2026).
@@ -450,7 +534,7 @@ final class AgentRun {
             self.spokenShot = shot
             let screen = Understand.screenLine()
             let cutOff = self.cutOffSettled ? nil : self.config.cutOff?.promptBlock()
-            let user = Understand.prompt(said: said, memory: self.config.memory, screen: screen, picture: shot != nil,
+            let user = Understand.prompt(said: said, memory: Understand.leads(client) ? "" : self.config.memory, screen: screen, picture: shot != nil,
                                          pictureNote: note, cutOff: cutOff)
             if let c = self.config.cutOff, !self.cutOffSettled {
                 Log.info("understand: these words came right after a cut-off request (\(Int((nowMillis() - c.stoppedAt) / 1000)) s ago, "
@@ -467,7 +551,7 @@ final class AgentRun {
             self.understandCall = nil
             self.understandAttempts += 1      // a late reply from the cancelled try is ignored
             self.askBack("no answer from \(name) in \(Int(deadline)) s",
-                         question: "Sorry, I couldn't work out what you meant. Can you say it again?")
+                         question: "Sorry, \(client.model.isMuseGlimmer ? "Muse Glimmer" : name) took too long on this Mac. Say it again, or pick a smaller model in Settings › AI Model.")
         }
     }
 
@@ -498,7 +582,9 @@ final class AgentRun {
         let region = WholeScreen.display(for: pid)
         let count = WholeScreen.displays().count
         let note: String? = count > 1 ? "one of \(count) displays: the one with \(pid != nil ? (front?.localizedName ?? "the app in front") : "the pointer")" : nil
-        let size = config.imageSize
+        // Muse Glimmer reads a picture at ~230 tokens a second: 1024 px is enough to know what is on
+        // screen, and 2 s sooner than 1280. The steps after this one get the full size.
+        let size = client.model.isMuseGlimmer ? min(config.imageSize, 1024) : config.imageSize
         let t = nowMillis()
         AgentRun.once(within: 2, fallback: nil, { finish in
             self.screen.screenshot(region: region, maxLongEdge: size) { finish($0) }
@@ -531,7 +617,7 @@ final class AgentRun {
             self.understandAttempt(client, said: said, user: user, picture: picture, thinking: false, t0: t0)
         }
         let softCap = Understand.softCap(client.model)
-        let call = Understand.ask(client, user: user, picture: picture, thinking: thinking, onFirstToken: { [weak self] in
+        let call = Understand.ask(client, memory: Understand.leads(client) ? config.memory : "", user: user, picture: picture, thinking: thinking, onFirstToken: { [weak self] in
             guard thinking, let cap = softCap, let self = self, !self.finished, self.understandAttempts == attempt else { return }
             DispatchQueue.main.asyncAfter(deadline: .now() + cap) { [weak self] in
                 guard let self = self, !self.finished, self.understandAttempts == attempt, let c = self.understandCall as? Understand.Call else { return }
@@ -562,7 +648,9 @@ final class AgentRun {
             guard let r = reply, usable else {
                 let why = reply == nil ? (error ?? "no reply") : "no usable line in “\(PlannerPrompt.clip(PlannerPrompt.oneLine(reply!.raw), 200))”"
                 self.askBack("\(name) failed after \(Int(nowMillis() - t0)) ms (\(why))",
-                             question: reply == nil ? "Sorry, the brain didn't answer, so I did nothing. Can you say it again?"
+                             question: reply == nil ? (self.quickTried ? "I tried that, but I couldn't see it work, and the AI model didn't answer. Is it done?"
+                                                                       : BrainModule.modelFailed?(client.model, error ?? "")
+                                                                         ?? "Sorry, the AI model didn't answer, so I did nothing. Can you say it again?")
                                                     : "Sorry, I didn't get that. What should I do?")
                 return
             }
@@ -667,8 +755,25 @@ final class AgentRun {
                  + (p.fixed.map { " (fixed: \($0))" } ?? ""), "brain")
         understood = text
         config.text = text
+        showSteps(p.steps)
         emit(.thinking("Understood: \(text)"))
         begin()
+    }
+
+    /// The steps the brain said it will take, in the window from now on. Its turns say which one they
+    /// are on ("step 2"), which moves the marks; they never decide what happens.
+    private func showSteps(_ steps: [String]) {
+        guard !steps.isEmpty else { return }
+        Log.info("steps shown: " + steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "  "), "brain")
+        shownSteps = TaskPlan(steps: steps, plannerName: "")
+        shownSteps?.post()
+    }
+
+    /// "step 2" in a turn's reply. The marks only go forward.
+    func onStep(_ n: Int) {
+        guard let s = shownSteps, n > s.current + 1, n <= s.steps.count else { return }
+        while s.current < n - 1 { s.advance() }
+        s.post()
     }
 
     /// Ends the run with a question for the user; their next request is read as the answer
@@ -742,7 +847,7 @@ final class AgentRun {
             return
         }
         guard config.planner != nil else {
-            finish(false, AgentRun.noBrainMessage)
+            finish(false, kingletMissing ? QuickPicker.missingMessage : AgentRun.noBrainMessage)
             return
         }
         // No plan written up front (the user's choice, 20 Dec 2026): every turn the model looks at
@@ -872,6 +977,8 @@ final class AgentRun {
     func finish(_ success: Bool, _ summary: String) {
         guard !finished else { return }
         finished = true
+        // What was left behind is said by VeloDive itself, whatever the model wrote.
+        let summary = success && !config.dryRun && !summary.hasSuffix("?") ? files.closing(summary, request: config.text) : summary
         // A mousedown whose mouseup never ran: let go of the button (cancelAll releases held input).
         if mouseHeldAt != nil {
             mouseHeldAt = nil
@@ -914,10 +1021,12 @@ final class AgentRun {
             return false
         case .same:
             earlier = c.history
+            changedSomething = c.changedSomething
             doneParts = c.doneParts + doneParts
             notes = c.notes + notes
             if targetPID == nil { targetPID = c.targetPID }
             openedPages.formUnion(c.openedPages)
+            files = c.files
             saidForMemory = "\(c.heard) … \(heard)"
             replacesMemory = c.memoryAt
             return false
@@ -939,7 +1048,10 @@ final class AgentRun {
             typedKeys = c.typedKeys
             lastActionKey = c.lastActionKey
             openedPages = c.openedPages
+            files = c.files
             if !c.doneParts.isEmpty { actedEver = true }
+            changedSomething = c.changedSomething
+            if c.lookedLast { lastLookTurn = 0 }
             saidForMemory = c.heard
             replacesMemory = c.memoryAt
             if let meant = c.meant {
@@ -981,6 +1093,7 @@ final class AgentRun {
                               history: earlier + history, doneParts: doneParts, notes: notes,
                               targetPID: targetPID,
                               typedKeys: typedKeys, lastActionKey: lastActionKey, openedPages: openedPages,
+                              files: files, changedSomething: changedSomething, lookedLast: lookedLast,
                               stoppedAt: nowMillis(), resumable: stoppedForNewWords)
         if let prev = config.cutOff, !cutOffSettled {
             // Its own cut-off request was never judged (these words were still being understood):
@@ -995,6 +1108,8 @@ final class AgentRun {
             c.targetPID = targetPID ?? prev.targetPID
             c.typedKeys = prev.typedKeys.union(typedKeys)
             c.openedPages = prev.openedPages.union(openedPages)
+            c.changedSomething = prev.changedSomething || changedSomething
+            if lastLookTurn < 0 && lastDoTurn < 0 { c.lookedLast = prev.lookedLast }
             c.lastActionKey = lastActionKey ?? prev.lastActionKey
             c.resumable = stoppedForNewWords && prev.resumable
             c.memoryAt = prev.memoryAt
@@ -1088,6 +1203,20 @@ final class AgentRun {
     func perform(_ action: Action, line: String, fromUser: Bool, askFirst: String? = nil,
                  snapshot: ScreenSnapshot?, screenshot: Screenshot?, done: @escaping (ActionResult) -> Void) {
         var verdict = Safety.check(action, snapshot: snapshot, fromUser: fromUser, confirmRisky: config.confirmRisky)
+        // Clicks on a point, a mouse button put down there, and a listed button without a name (its
+        // tooltip may say Send).
+        let at: CGPoint? = {
+            switch action {
+            case .click(.global(let x, let y), .left, _), .mouse(.down, .global(let x, let y)): return CGPoint(x: x, y: y)
+            case .press(let n): return snapshot?.element(n).flatMap { $0.title.trimmingCharacters(in: .whitespaces).isEmpty ? $0.center : nil }
+            default: return nil
+            }
+        }()
+        if verdict == .allow, !fromUser, config.confirmRisky, let p = at {
+            for c in AgentRun.underPointProvider?(p, snapshot?.pid ?? targetPID) ?? [] where verdict == .allow {
+                verdict = Safety.named(c.title, role: c.role, snapshot)
+            }
+        }
         if verdict == .allow, config.confirmRisky, let q = askFirst { verdict = .confirm(q) }
         if case .confirm(let q) = verdict, case .key(let combo) = action,
            KeyCombo.parts(combo).contains(where: { $0 == "delete" || $0 == "forwarddelete" }), let name = lastTargetName {
@@ -1135,7 +1264,7 @@ final class AgentRun {
                          done: @escaping (ActionResult) -> Void) {
         let shown = AgentRun.shown(action, snapshot)
         settledShot = nil       // the screen is about to change
-        emit(.step(shown))
+        emit(.step(shown, StepLabel.of(shown, snapshot)))
         // Background: the app being worked in (the one opened last) wins. Foreground: the
         // planner reads and reasons about the frontmost app, so keys and text go there, not
         // to an app opened turns ago (which the executor would bring back to the front).
@@ -1151,7 +1280,8 @@ final class AgentRun {
         // Whole screen: Control sends a click to whatever is at the point system-wide (menu bar,
         // Dock, any app) and brings opened apps to the front, in either mode (Executor.wholeScreenClick).
         let ctx = ActionContext(mode: config.mode, snapshot: snapshot, screenshot: screenshot,
-                                targetPID: target, dryRun: config.dryRun)
+                                targetPID: target, dryRun: config.dryRun, realPointer: clickForReal)
+        clickForReal = false
         let t = nowMillis()
         let timeout = AgentRun.actionTimeout(action, mode: config.mode)
         let fallback = ActionResult(ok: false, message: "No answer in \(Int(timeout)) seconds; it may still have happened.",
@@ -1189,6 +1319,10 @@ final class AgentRun {
             if case .lookFiles(let spec, let from) = action, !timedOut {
                 if let legend = result.output { self.commandOutputs.append("$ look \(spec)\(from > 1 ? " \(from)" : "")\n" + legend) }
                 else if !result.ok { self.commandOutputs.append("$ look \(spec)\n" + result.message) }
+                // The same sheet with the same names again is no progress (going round the pages never ended).
+                let sheetKey = "look \(spec) \(from)"
+                self.lastShellRepeated = result.ok && self.shellSeen[sheetKey] == (result.output ?? "")
+                self.shellSeen[sheetKey] = result.output ?? ""
                 self.pendingSheet = result.image
             }
             if case .shell(let command) = action, !timedOut {
@@ -1202,6 +1336,23 @@ final class AgentRun {
                         + "Act on what it showed now (mv …), or narrow it with | grep or | head. If you can't tell some files apart, "
                         + "move the ones you can, say which you couldn't sort, and write done.")
                 }
+                let put = (result.output ?? "").components(separatedBy: "\n").compactMap { l -> String? in
+                    let p = l.components(separatedBy: " -> "); return p.count == 2 && p[0].hasPrefix("/") && p[1].hasPrefix("/") ? p[1] : nil
+                }
+                self.filesPut.formUnion(put)
+                if result.exitCode != nil { self.files.note(command: command, label: StepLabel.of(action, nil), ok: result.ok) }
+                if let c = result.changes, !(c.nothing && !c.unread.isEmpty) {
+                    self.noteFileChanges(c, command: command, ok: result.ok)
+                } else if !put.isEmpty {
+                    // The folders couldn't be compared (a privacy question, a huge folder): the command's own lines.
+                    self.files.note((result.output ?? "").components(separatedBy: "\n").compactMap { l in
+                        let p = l.components(separatedBy: " -> ")
+                        guard p.count == 2, p[0].hasPrefix("/"), p[1].hasPrefix("/"), !FileBook.there(p[0]) else { return nil }
+                        return FileChanges.Move(from: p[0], to: p[1])
+                    })
+                    self.feedback.append("\(put.count) \(put.count == 1 ? "item was" : "items were") moved or copied. "
+                        + "If files they asked about can still be in the old place, list it once; else write done with a short summary.")
+                }
                 self.commandOutputs.append(entry)
                 if self.commandOutputs.count > 12 { self.commandOutputs.removeFirst(self.commandOutputs.count - 12) }
                 self.recentCommandOutputs.append(ShellGuard.clipOutput(entry, limit: 1000))
@@ -1211,23 +1362,49 @@ final class AgentRun {
         }
     }
 
+    /// Tells the model what the command really did in the folders, and what is still lying there.
+    func noteFileChanges(_ c: FileChanges, command: String, ok: Bool) {
+        files.note(c.moved)
+        let left = files.left().seen
+        guard let facts = FileFacts.about(c, left: left, forgotten: files.forgotten(config.text, left),
+                                          programs: ShellGuard.programsIn(command), ok: ok) else { return }
+        feedback.append(facts.text)
+        if facts.open { openFactsTurn = turnNumber }
+        Log.info("files: \(facts.text)", "brain")
+    }
+
     /// Counts turns that only looked at files; any action that does something starts over.
     func countLooking(_ action: Action, _ result: ActionResult) {
         switch action {
-        case .shell(let c) where result.ok && ShellGuard.onlyReads(c):
+        // One that failed ("no such folder") is a look too: it must not start the count over.
+        case .shell(let c) where ShellGuard.onlyReads(c):
+            lastLookTurn = turnNumber
             guard lookingCountedTurn != turnNumber else { return }
             lookingCountedTurn = turnNumber
             lookingTurns += 1
-            if lookingTurns >= 2 {
-                feedback.append("You have only listed or read files for \(lookingTurns) turns in a row; that changes nothing. "
-                    + "Act now on the output above: make the folders and move the files (mkdir -p … && mv …). "
-                    + "If everything is already where it belongs, write done with a short summary."
-                    + (lookingTurns >= AgentRun.lookingStop - 1 ? " One more turn of only listing ends the task." : ""))
+            if !result.ok || (result.output ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { lookingForNothing += 1 }
+            if lookingTurns >= 3 {
+                feedback.append("You have only listed or read files for \(lookingTurns) turns in a row. Use the output above now: "
+                    + "if they asked a question, `say` the answer; if they asked for a change, make it (to sort files: mkdir -p … && mv …); "
+                    + "if it is all done already, write done with a short summary."
+                    + (lookingTurns - lookingForNothing >= AgentRun.lookingStop - 1 || lookingTurns >= AgentRun.searchStop - 1 ? " One more turn of only looking ends the task." : ""))
             }
-        case .look, .lookFiles, .wait, .watch, .say:
+        case .lookFiles:
+            if result.ok { lastLookTurn = turnNumber }
+        case .look, .wait, .watch, .say:
             return
+        case .open, .switchTo:
+            lookingTurns = 0; lookingForNothing = 0
+            if result.ok { lastDoTurn = turnNumber }
+        // `run open …` opens too: it changes nothing.
+        case .shell(let c) where !ShellGuard.programsIn(c).isEmpty && ShellGuard.programsIn(c).allSatisfy({ $0 == "open" }):
+            lookingTurns = 0; lookingForNothing = 0
+            if result.ok { lastDoTurn = turnNumber }
         default:
-            lookingTurns = 0
+            lookingTurns = 0; lookingForNothing = 0
+            // mv and cp print "a -> b" for each file: one that skipped a file still moved the others.
+            let partly: Bool = { if case .shell = action { return result.output?.contains(" -> ") == true }; return false }()
+            if result.ok || partly { lastDoTurn = turnNumber; changedSomething = true }
         }
     }
 
@@ -1402,7 +1579,7 @@ final class AgentRun {
         switch a {
         case .open, .switchTo: return 0.9
         case .quit: return 0.5
-        case .key, .press, .click, .system: return 0.22
+        case .key, .menu, .press, .click, .system: return 0.22
         case .typeInto, .type, .scroll: return 0.15
         default: return 0
         }
@@ -1508,7 +1685,7 @@ final class AgentRun {
     static let repeatableKeys: [Set<String>] = [
         ["up"], ["down"], ["left"], ["right"], ["pageup"], ["pagedown"], ["space"], ["shift", "space"],
         ["tab"], ["shift", "tab"], ["ctrl", "tab"], ["ctrl", "shift", "tab"], ["cmd", "="], ["cmd", "-"],
-        ["cmd", "["], ["cmd", "]"],
+        ["cmd", "["], ["cmd", "]"], ["cmd", "z"], ["cmd", "shift", "z"], ["cmd", "y"],
     ]
 
     static func isRepeatable(_ a: Action) -> Bool {
@@ -1517,6 +1694,9 @@ final class AgentRun {
             return true
         case .key(let k):
             return repeatableKeys.contains(KeyCombo.parts(k))
+        case .menu(let path):
+            let name = (path.components(separatedBy: " › ").last ?? "").lowercased()
+            return ["bigger", "smaller", "zoom in", "zoom out", "next", "previous", "rotate"].contains { name.hasPrefix($0) }
         default:
             return false
         }
@@ -1543,6 +1723,7 @@ final class AgentRun {
         case .mouse(let p, _): return "mouse" + p.rawValue
         case .watch: return "watch"
         case .shell: return "run"
+        case .menu: return "menu"
         }
     }
 
@@ -1583,6 +1764,7 @@ final class AgentRun {
         case .mouse(let p, let pt): return "mouse\(p.rawValue) " + pointText(pt)
         case .watch(let s): return "watch \(CommandParser.fmt(s))"
         case .shell(let c): return "run \(c)"
+        case .menu(let path): return "menu \(path)"
         }
     }
 
@@ -1639,6 +1821,7 @@ final class AgentRun {
             return "Pressed it"
         case .type(let t), .typeInto(_, let t): return "Typed “\(PlannerPrompt.clip(t, 40))”"
         case .key(let k): return "Pressed \(Safety.pretty(k))"
+        case .menu(let path): return "Did \(path)"
         case .click: return "Clicked"
         case .scroll(let d, _, _): return "Scrolled \(d.rawValue)"
         case .system(let s):
@@ -1646,6 +1829,9 @@ final class AgentRun {
             case .volumeUp: return "Volume up"
             case .volumeDown: return "Volume down"
             case .mute: return "Toggled mute"
+            case .soundOff: return "Sound off"
+            case .soundOn: return "Sound on"
+            case .pause: return "Paused"
             case .playPause: return "Play/pause"
             case .nextTrack: return "Next track"
             case .previousTrack: return "Previous track"

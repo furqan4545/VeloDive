@@ -82,6 +82,20 @@ public final class VeloDiveAppController: NSObject {
     var voiceInstallTimer: Timer?
     var voiceInstallCancelled = false
     var voiceInstallLog: [String] = []
+    /// Downloading Muse Glimmer and Kinglet (LocalModelSetup.swift).
+    var modelInstallProcesses: [LocalModel: Process] = [:]
+    var modelInstallsCancelled: Set<LocalModel> = []
+    /// No model on this Mac was at work when Glimmer's download began: the model in use then (it
+    /// takes over when that is still so at the end).
+    var glimmerTakesOverFrom: String??
+    /// The person clicked Use for Glimmer: start it even with another llama.cpp server around.
+    var glimmerAsked = false
+    /// Its server is being ended before it starts again (modelFailed).
+    var restartingGlimmer = false
+    /// It was just downloaded: say when it is ready.
+    var glimmerIsNew = false
+    /// The online model that was at work when Glimmer was chosen, until Glimmer answers.
+    var beforeGlimmer: (mode: String?, planner: String?, vision: String?)?
     /// Downloading the voice pack (VoicePackSetup.swift); bumped by each download and by Cancel.
     var voicePackCancellation: TransferCancellation?
     var voicePackToken = 0
@@ -104,11 +118,17 @@ public final class VeloDiveAppController: NSObject {
     /// The clarifying question on screen and until when it is open: the person's next words
     /// answer it, so one-word and yes/no answers count, and a press that brings no request
     /// gives the screen back to it.
-    var openQuestion: (text: String, until: Double)?
-    static let questionSeconds: Double = 30
+    var openQuestion: (state: HUDState, until: Double)?
+    /// How long it stays on screen to be answered; it doesn't close while an answer is being typed.
+    static let questionSeconds: Double = 120
     var questionIsOpen: Bool {
         guard let q = openQuestion else { return false }
         return nowMillis() < q.until
+    }
+    /// Hands-free hears the whole room: only in the first 30 s does a bare "yes" count as the answer.
+    var questionIsFresh: Bool {
+        guard let q = openQuestion else { return false }
+        return nowMillis() < q.until - (VeloDiveAppController.questionSeconds - 30) * 1000
     }
 
     /// Shows the open question again (after a cough, a tap or a press with nothing said).
@@ -118,10 +138,13 @@ public final class VeloDiveAppController: NSObject {
         guard questionIsOpen, let q = openQuestion, !recording, phase == .idle || phase == .finished else { return false }
         phase = .finished
         let left = max(2, (q.until - nowMillis()) / 1000)
-        showHUD(.question(q.text, hint: VeloDiveAppController.questionHint), hideAfter: left)
+        showHUD(q.state, hideAfter: left)
         return true
     }
-    static let questionHint = "Say your answer next"
+    /// What this run did so far, step by step (shown when the brain gave no steps of its own).
+    var trail: [String] = []
+    /// The words of the step running now (it leaves the trail when it fails).
+    var stepLabel = ""
     var lastFailure: String?
     var currentRunMode: ActMode = .background
     var runStartedAt: Double = 0
@@ -210,7 +233,7 @@ public final class VeloDiveAppController: NSObject {
     /// import (main.swift adds the live screen stream's state). Called on the main thread.
     public var statusExtras: (() -> [String: Any])?
 
-    /// The models Settings › Brain offers to download, switch to and compare (the Brain module's
+    /// The models Settings › AI Model offers to download, switch to and compare (the Brain module's
     /// catalog, mapped in main.swift). Call before start(); an empty list keeps the built-in one.
     public func setModelCatalog(_ choices: [ModelChoice]) {
         store.modelCatalog = choices.isEmpty ? ModelChoice.builtIn : choices
@@ -229,6 +252,7 @@ public final class VeloDiveAppController: NSObject {
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { exit(0) }
             return
         }
+        if runModelInstallCheck(arguments) { return }
 
         let t0 = nowMillis()
         Log.info("VeloDive starting on macOS \(ProcessInfo.processInfo.operatingSystemVersionString)", "app")
@@ -239,6 +263,7 @@ public final class VeloDiveAppController: NSObject {
         store.roleStats = ModelRunStats.loadRoles(settings.defaults)
         startSpeechSetup()
         startLLMSetup()
+        resumeLocalModelInstalls()
 
         // 2. Menu bar item at once (~19 ms of one-time system setup on first use).
         statusMenu = StatusMenuController(controller: self)
@@ -351,6 +376,7 @@ public final class VeloDiveAppController: NSObject {
         var lines: [String] = []
         if store.download != nil { lines.append("A listening model is downloading.") }
         if let pull = store.pull, pull.active { lines.append("\(pull.name) is downloading.") }
+        for m in LocalModel.allCases where store.modelInstalls[m]?.active == true { lines.append("\(m.name) is downloading.") }
         if store.voiceInstall?.active == true { lines.append("The natural voice is being installed.") }
         if store.voiceTrainProgress != nil { lines.append("VeloDive is learning your voice.") }
         if store.voicePack.isBusy { lines.append("The voice engine for Only Listen to My Voice is downloading.") }
@@ -450,6 +476,7 @@ public final class VeloDiveAppController: NSObject {
         if recording { _ = deps.recorder.stop(); recording = false }
         stopHandsFreeForQuit()
         if voiceInstallProcess != nil { cancelNaturalVoiceInstall() }
+        for m in modelInstallProcesses.keys { stopLocalModelInstall(m) }
         deps.speaker?.shutdown()
         aiCursor?.stop()
         aiViewFeed?.stop()

@@ -485,6 +485,8 @@ enum WindowWatch {
 /// (ControlModule.screenChangedSinceLastAction; VeloDiveBrain can't import VeloDiveControl).
 public final class ScreenChangeClosure: ScreenChangeSensing {
     private let read: () -> Bool?
-    public init(_ read: @escaping () -> Bool?) { self.read = read }
+    private let still: (Double) -> Bool
+    public init(_ read: @escaping () -> Bool?, still: @escaping (Double) -> Bool = { _ in false }) { self.read = read; self.still = still }
+    public func nothingMoved(for millis: Double) -> Bool { return still(millis) }
     public func screenChanged(since: Double, region: CGRect) -> Bool? { return read() }
 }

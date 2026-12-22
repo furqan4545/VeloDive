@@ -32,7 +32,7 @@ enum HowTo {
     - Type: type #N text (replaces what that field holds), or type text into the focused field. Enter: key enter.
     - Keys: key cmd+t, key esc, key cmd+shift+4. Volume: key volumeup, key volumedown, key mute.
     - Scroll: scroll down 5 (15 is about a screen), scroll up 5; one list or panel only: scroll down 10 #N.
-    - Command line: run <command> (files, folders, settings, opening things; you read its output next turn). The fastest way for anything with files.
+    - Command line: run <command> (files, folders, opening things; you read its output next turn). The fastest way for anything with files.
     - Apps: open Safari, switch Finder, quit TextEdit. Wait: wait 2, or waitfor Skip 30 (until a button with those words shows).
 
     ## Scroll
@@ -41,7 +41,7 @@ enum HowTo {
     - scroll down 5 scrolls the part under the middle of the window. For a sidebar, a list or a panel, scroll that part: scroll down 10 #N (N = its number in the list).
     - VeloDive tries the ways itself and checks on the window that the content really moved: the scroll bar (like dragging the slider), a wheel that doesn't move the pointer, Page Down, then the real wheel. Its message says which way worked, or "Nothing moved".
     - "Nothing moved": it may already be at the end, or the middle isn't the scrolling part. Scroll the list itself with #N, or click an empty spot in it first, then scroll again. Never click a video or a link to "make it scroll".
-    - To the very top or bottom: key cmd+up / key cmd+down in Finder and documents; key home / key end on a web page when no text box has the focus.
+    - To the very top or bottom: key home / key end (lists, documents, web pages with no text box in focus). key cmd+up / key cmd+down only inside a text: in Finder they leave the folder and open the selected files.
 
     ## Double-click and right-click
     Words: double click, double-click, doubleclick, open the file, open the folder, right click, right-click, rightclick, context menu, options for, menu for
@@ -58,10 +58,22 @@ enum HowTo {
     - key cmd+w closes the window or tab in front; key cmd+m minimizes; key cmd+h hides the app; key ctrl+cmd+f turns full screen on and off (key esc also leaves full screen in most apps).
     - Browsers: key cmd+t new tab, key cmd+l the address bar, key cmd+r reload, key cmd+[ back, key cmd+] forward, key cmd+plus and key cmd+minus zoom.
 
+    ## Email
+    Words: email, e-mail, mail, gmail, inbox, outlook
+    - If the Mail app asks to add an account or to sign in, email isn't set up in it. Cancel only closes it, and opening it again asks again. Unless they named the Mail app, write the email in the browser: open https://mail.google.com/mail/?view=cm opens an empty one with the cursor already in To. Don't click To: type the address, then key tab, then fill in Subject and the text (type #N).
+    - If the browser asks to sign in too, write say: email isn't signed in on this Mac.
+    - Read who it is to and the text once more before pressing Send.
+
     ## Volume and media
     Words: volume, louder, quieter, turn it up, turn it down, mute, unmute, sound, pause, play, resume, next song, next video, skip, ad
     - key volumeup / key volumedown change the Mac's volume a step; key mute mutes or unmutes.
     - YouTube, with no text box focused: key k plays or pauses, key f full screen, key m mutes, key shift+n next video, key j / key l back or forward 10 seconds. An ad: waitfor Skip 30, then press the Skip button.
+
+    ## Mac settings
+    Words: system settings, mac settings, dark mode, light mode, wifi, wi-fi, bluetooth, brightness, night shift, true tone, do not disturb, focus mode, wallpaper, screen saver, trackpad, battery, displays, dock
+    - Only for the Mac itself: a setting of an app, a website or a photo is changed in that app.
+    - run can't change a setting (only defaults read works), so don't try defaults write: open System Settings, then press the page in its sidebar (dark mode and light mode are on Appearance), or type the setting's name in its search field and press the result.
+    - Then press the choice or switch and check on the picture that it changed. Press a switch once: a second press turns it back.
 
     ## Finder
     Words: finder, folder, file, files, desktop, downloads, documents, rename, trash, new folder, view, icons, list view, gallery, preview, screenshot, screenshots
@@ -74,17 +86,18 @@ enum HowTo {
     ## Command line
     Words: terminal, command, shell, script, organize, organise, arrange, sort, tidy, clean up, rename, move, copy, find, zip, unzip, compress, convert, resize, folders, files, pdf, images, photos, downloads, desktop
     - run lists, makes, moves and finds things in one step, and its output is exact: names, sizes, errors. Use it before Finder clicks.
-    - Look: ls -1 "$HOME/Desktop" (names), ls -lh (sizes, dates), find "$HOME/Downloads" -iname "*.pdf", mdfind -name report (Spotlight), file x.png (what it is).
+    - Look: ls -1 "$HOME/Desktop" (names), ls -lh (sizes), ls -lT (full dates; --time-style is not on a Mac), find "$HOME/Downloads" -iname "*.pdf", mdfind -name report (Spotlight), file x.png (what it is).
+    - A folder whose place wasn't said: find "$HOME" -maxdepth 4 -type d -iname "*falcon*" (always with -maxdepth: the whole home folder takes too long). Search for one word of the name: "the Falcon Inbox" can be a folder Inbox inside a folder Falcon.
     - Narrow a long list with a pipe: ls -1 "$HOME/Desktop" | grep -i '^Screenshot' | head -40, or | wc -l to count. Put a pattern in single quotes.
-    - Change: mkdir -p, mv and cp (they never overwrite; -f replaces), rename with mv old new, write a text file with echo "text" > file. Quote names with spaces; inside quotes write $HOME, not ~.
-    - Pictures: sips -g pixelWidth -g pixelHeight x.png; resize: sips -Z 1200 in.png --out out.png; to JPEG: sips -s format jpeg in.heic --out out.jpg.
+    - Change: mkdir -p, mv and cp (they never overwrite; -f replaces the old file for good: only when they asked for that, else ask with say …?), rename with mv old new and keep the file's ending ("Report.txt" called Final is "Final.txt"), write a text file with echo "text" > file. Quote names with spaces; inside quotes write $HOME, not ~.
+    - Pictures: resize: sips -Z 1200 in.png --out out.png; to JPEG: sips -s format jpeg in.heic --out out.jpg.
     - Zip: zip -r out.zip folder; unzip x.zip -d folder. Open: run open x.pdf, run open -a Preview x.png, run open "$HOME/Desktop/Memes".
     - Text files: cat, head -20, wc -l, grep -n words file. Settings: defaults read.
     - Delete: trash <files> (to the Trash), rm / rm -r (for good). Your home folder and its main folders (Desktop, Documents, Downloads …) can't be deleted themselves, only what is in them.
     - Only these programs work: ls, find, mdfind, mdls, file, du, cat, head, tail, grep, sort, wc, mkdir, mv, cp, rm, rmdir, trash, touch, zip, unzip, tar, sips, textutil, open, echo, defaults read. No sudo, $(…) or variables except $HOME.
     - Several run lines in one reply run one after another; when one needs the one before, join them with && in one line.
     - What picture files show (memes, faces …), only when the request asks for that: look "$HOME/Desktop/Screenshots" shows 26 at a time, lettered, with their names; move the ones that fit by full name in one mv, then look at the next 26 (look "$HOME/Desktop/Screenshots" 27).
-    - Clean up / tidy a folder: sort the files by name and kind (Screenshots, Screen Recordings, Images, Videos, Documents …) in one or two run lines: mkdir -p the folders && mv by name patterns. Then list it once and write done. Don't look at pictures unless the request names what they show.
+    - Clean up / tidy a folder: sort the files by name and kind (Screenshots, Screen Recordings, Images, Videos, Audio, Documents, Archives, Installers …; make only the ones you need) and leave no file loose: what fits nowhere goes in Other. Do it in one or two run lines: mkdir -p the folders && mv by name patterns. Then list it once and write done. Don't look at pictures unless the request names what they show.
     - Don't list the same folder again when its output is still above and nothing moved since: act on it. If you can't tell some pictures apart, move the ones you can (the rest by name pattern into one folder), say which you couldn't sort, and write done.
 
     ## Dragging
@@ -204,14 +217,24 @@ enum HowTo {
     }
 
     /// The block for a prompt: the core list, then the matching entries.
-    static func block(for texts: [String], limit: Int = 3) -> String? {
+    static func block(for texts: [String], limit: Int = 3) -> String? { block(matching(texts, limit: limit)) }
+
+    /// The same block for a model that keeps what it read (Muse Glimmer): `seen` grows during the
+    /// run and never changes order, so a later turn only reads what was added.
+    static func block(for texts: [String], keeping seen: inout [String]) -> String? {
+        for e in matching(texts) where !seen.contains(e.name) && seen.count < 6 { seen.append(e.name) }
+        let entries = load().entries
+        return block(seen.compactMap { n in entries.first { $0.name == n } })
+    }
+
+    private static func block(_ entries: [Entry]) -> String? {
         let all = load()
         var l: [String] = []
         if !all.core.isEmpty {
             l.append("Basic actions (VeloDive's how-to file):")
             l.append(all.core)
         }
-        for e in matching(texts, limit: limit) {
+        for e in entries {
             l.append("How to — \(e.name):")
             l.append(e.body)
         }

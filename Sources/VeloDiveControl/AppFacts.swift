@@ -28,6 +28,9 @@ enum AppFacts {
             // A browser's page address (its web area's AXURL): "is the search done?" can be checked
             // in code (results?search_query=…), not guessed from the picture.
             if RunningApps.isBrowser(pid), let url = pageAddress(win) { out.append("Page address: " + clip(url, 160)) }
+            if let folder = finderFolder(win, pid: pid) {
+                out.append("Folder in this window: \"\(folder)\" (run reads, opens and moves its files by this path)")
+            }
         }
 
         // The focused element: what has the keyboard, its text, the selection and its font.
@@ -73,6 +76,34 @@ enum AppFacts {
         }
         Log.debug("app facts for pid \(pid): \(out.count) lines in \(Int(nowMillis() - t0)) ms", "control")
         return out
+    }
+
+    /// The folder a Finder window shows, as run writes it ("$HOME/Lease"). Finder doesn't say, but
+    /// its first file does. (22 Dec 2026: "what does my lease say", with the lease's folder open:
+    /// without the path the model searched the whole home folder for it.)
+    private static func finderFolder(_ win: AXUIElement, pid: pid_t) -> String? {
+        guard NSRunningApplication(processIdentifier: pid)?.bundleIdentifier == "com.apple.finder" else { return nil }
+        var level = [win]
+        var budget = 60
+        let end = nowMillis() + 40
+        while !level.isEmpty {
+            var next: [AXUIElement] = []
+            for e in level {
+                budget -= 1
+                guard budget > 0, nowMillis() < end else { return nil }
+                var v: CFTypeRef?
+                if AXUIElementCopyAttributeValue(e, kAXURLAttribute as CFString, &v) == .success, let u = v as? NSURL,
+                   let path = u.filePathURL?.deletingLastPathComponent().path {
+                    let home = NSHomeDirectory()
+                    return path == home ? "$HOME" : path.hasPrefix(home + "/") ? "$HOME" + path.dropFirst(home.count) : path
+                }
+                // The files only, not the sidebar's favourites.
+                if string(e, kAXDescriptionAttribute) == "sidebar" || string(e, kAXIdentifierAttribute) == "_NS:8" { continue }
+                next += (elements(e, kAXChildrenAttribute as String) ?? []).prefix(8)
+            }
+            level = next
+        }
+        return nil
     }
 
     /// A text input (field, area, combo box, search field) has the keyboard focus in that app.

@@ -36,6 +36,11 @@ struct CutOffRequest {
     var typedKeys: Set<String> = []
     var lastActionKey: String?
     var openedPages: Set<String> = []
+    /// What it did to the person's folders, so what it left there isn't forgotten when it goes on.
+    var files = FileBook()
+    /// It really changed something, and whether the last thing it did was look (AgentRun.lookedLast).
+    var changedSomething = false
+    var lookedLast = false
     /// nowMillis() when it stopped.
     var stoppedAt: Double
     /// Cut off by new words (it may go on if they weren't for VeloDive). False after a stop on

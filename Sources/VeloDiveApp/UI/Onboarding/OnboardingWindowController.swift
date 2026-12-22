@@ -111,7 +111,7 @@ final class OnboardingWindowController: NSWindowController, NSWindowDelegate {
     }
 
     /// A sign-in or key check this window started stops when you leave its page or close the
-    /// window. One started in Settings › Brain keeps going.
+    /// window. One started in Settings › AI Model keeps going.
     private func stopOwnConnect() {
         guard let page = current?.page, page.startedConnect, model.store.cloudBusy != nil else { return }
         model.cancelCloudConnect()

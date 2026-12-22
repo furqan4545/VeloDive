@@ -46,6 +46,35 @@ enum UIRenderer {
             ("onboarding-1-brain-apikey", .brain, .apiKey, { _ in }),
             ("onboarding-2-local-found", .setup, .local, { m in m.fillBrainFound() }),
             ("onboarding-2-local-pulling", .setup, .local, { m in m.fillBrainSuggest(pulling: true) }),
+            // Muse Glimmer and Kinglet: both here, one off, coming down, stopped, too big for this Mac.
+            ("onboarding-2-pair-here", .setup, .local, { m in m.fillBrainFound(); m.store.pull = nil }),
+            ("onboarding-2-pair-kinglet-off", .setup, .local, { m in m.fillBrainFound(); m.store.pull = nil; m.settings.quickPicks = false }),
+            ("onboarding-2-pair-none", .setup, .local, { m in m.fillBrainNothing(); m.settings.quickPicks = true }),
+            ("onboarding-2-pair-downloading", .setup, .local, { m in
+                m.fillBrainNothing()
+                m.store.modelInstalls = [.glimmer: .init(step: 2, text: "Downloading…", got: 8_100_000_000, total: 19_252_438_134),
+                                         .kinglet: .init(step: 1, text: "Installing Python and its packages…")]
+            }),
+            ("onboarding-2-pair-failed", .setup, .local, { m in
+                m.fillBrainNothing()
+                m.store.modelInstalls = [.glimmer: .init(error: "The internet connection stopped. Try again, and it goes on from here.")]
+                m.store.modelParts = [.glimmer: 8_100_000_000, .kinglet: 1_200_000_000]
+            }),
+            ("onboarding-2-pair-waiting", .setup, .local, { m in
+                m.fillBrainNothing()
+                m.store.modelInstalls = [.glimmer: .init(step: 2, text: "Downloading…", got: 8_100_000_000, total: 19_252_438_134, waitingFor: "huggingface.co"),
+                                         .kinglet: .init(step: 1, text: "Installing Python and its packages…", waitingFor: "pypi.org")]
+            }),
+            ("onboarding-2-pair-kinglet-failed", .setup, .local, { m in m.fillBrainFound(); m.store.pull = nil; m.settings.quickPicks = true; m.store.kingletFailed = true }),
+            // Kinglet alone: VeloDive works, and says it can't see the screen.
+            ("onboarding-2-kinglet-alone", .setup, .local, { m in m.fillBrainNothing(); m.store.localModels = [.kinglet]; m.settings.quickPicks = true }),
+            ("onboarding-2-kinglet-alone-16gb", .setup, .local, { m in m.fillBrainNothing(); m.store.localModels = [.kinglet]; m.settings.quickPicks = true; m.store.memory = 16 << 30 }),
+            ("onboarding-2-pair-small-mac", .setup, .local, { m in m.fillBrainSuggest(pulling: false); m.store.memory = 16 << 30 }),
+            ("onboarding-2-pair-glimmer-asleep", .setup, .local, { m in
+                m.fillBrainSuggest(pulling: false)
+                m.store.llmReport?.models = [FakeModel.guiOwl]; m.store.planner = FakeModel.guiOwl; m.store.vision = FakeModel.guiOwl
+                m.store.localModels = [.glimmer, .kinglet]
+            }),
             ("onboarding-2-local-ollama-stopped", .setup, .local, { m in m.fillBrainStopped() }),
             ("onboarding-2-local-nothing", .setup, .local, { m in m.fillBrainNothing() }),
             ("onboarding-2-chatgpt", .setup, .chatGPT, { _ in }),
@@ -187,7 +216,17 @@ enum UIRenderer {
         let brainShots: [(String, () -> Void)] = [
             ("settings-brain-failed", { model.fillBrainFound(); model.store.pull = FakeModel.failedPull }),
             ("settings-brain-ollama-stopped", { model.fillBrainStopped() }),
+            // The whole page in one picture: nothing here yet, and a Mac too small for the pair.
+            ("settings-brain-pair-none-tall", {
+                model.fillBrainNothing(); model.store.localModels = []
+                window.setContentSize(NSSize(width: SettingsWindowController.size.width, height: 1500))
+            }),
+            ("settings-brain-pair-small-mac-tall", {
+                model.fillBrainSuggest(pulling: false); model.store.memory = 16 << 30
+            }),
             ("settings-brain-online-connected", {
+                window.setContentSize(SettingsWindowController.size)
+                model.store.memory = 48 << 30
                 model.fillBrainFound()
                 model.mode = .online
                 let flash = LLMModelInfo(server: .openRouter, baseURL: "https://openrouter.ai/api/v1", name: "deepseek/deepseek-flash", vision: true)
@@ -240,6 +279,13 @@ enum UIRenderer {
             ("hud-5c-reply-long", .done(summary: UIRenderer.longReply, heard: "What does this contract say about leaving early? Give me the details.")),
             ("hud-5d-reply-very-long", .done(summary: (1...6).map { _ in UIRenderer.longReply }.joined(separator: "\n"), heard: "Explain all of it")),
             ("hud-5e-reply-odd", .done(summary: "Saved it as Supercalifragilisticexpialidocious_Quarterly_Report_Final_v12_really_final.numbers", heard: "save")),
+            ("hud-5f-done-steps", .done(summary: "Your Desktop is tidy: 14 files are in 4 folders.", heard: "clean up my desktop, it's a mess",
+                                        steps: PlanProgress(steps: ["Look at what is on the Desktop", "Make a folder for each kind", "Move the files", "Check the Desktop"], current: 4))),
+            ("hud-5g-reply-long-steps", .done(summary: UIRenderer.longReply, heard: "Open the contract in my Downloads and tell me what it says about leaving early",
+                                              steps: PlanProgress(steps: ["Open the contract", "Read it", "Tell you what it says"], current: 3))),
+            ("hud-8-question", .question("Who should I send it to: Dana Lee or Dana Ortiz?", heard: "send the invoice to Dana")),
+            ("hud-8b-question-steps", .question("There are two invoices from March, one for $1,200 and one for $860. Which one do you mean?", heard: "open the invoice from march and email it to Dana",
+                                                steps: PlanProgress(steps: ["Find the March invoice", "Write the email to Dana", "Attach the invoice"], current: 0))),
             ("hud-6-problem", .problem(ProblemText.needsAccessibility())),
             ("hud-6-problem-no-model", .problem(ProblemText.noVoiceModel())),
             ("hud-7-notice", .notice("Didn’t catch that", detail: "Hold fn + ⌃ while you speak.")),
@@ -265,6 +311,13 @@ enum UIRenderer {
                                              "Confirm the delete", "Check that only videos are gone"], current: 2))
             if let picture = fakeAIView() { hud.setAIView(picture) }
             if snapshot(floating: hud, appearance: appearance, to: dir.appendingPathComponent("hud-3d-acting-plan-\(suffix).png")) { n += 1 }
+
+            // No steps from the brain: what was done so far, ticked.
+            let trail = HUDView()
+            trail.solidBackground = true
+            trail.show(.acting(step: "Typing “Hello Dana”", heard: "open mail and write hello Dana"))
+            trail.setPlan(PlanProgress(steps: ["Opening Mail", "Pressing ⌘N"], current: 2, trail: true))
+            if snapshot(floating: trail, appearance: appearance, to: dir.appendingPathComponent("hud-3h-acting-trail-\(suffix).png")) { n += 1 }
 
             let hud2 = HUDView()
             hud2.solidBackground = true
@@ -464,6 +517,7 @@ final class FakeModel: AppModel {
 
     init(suite: String) {
         settings = Settings(defaults: UserDefaults(suiteName: suite))
+        store.memory = 48 << 30
         store.catalog = FakeModel.catalog
         store.speechScan = .done
         store.llmScan = .done
@@ -567,6 +621,7 @@ final class FakeModel: AppModel {
         store.planner = FakeModel.qwen4      // the big model plans
         store.vision = FakeModel.guiOwl      // the small, fast one clicks
         store.pull = FakeModel.qwenPull
+        store.localModels = [.glimmer, .kinglet]
         store.switchNote = nil
         fillStats()
     }
@@ -634,6 +689,10 @@ final class FakeModel: AppModel {
     func useForEverything(_ model: LLMModelInfo) {}
     func downloadAndUseForEverything(_ choice: ModelChoice) {}
     func downloadOnly(_ choice: ModelChoice) {}
+    func installLocalModel(_ model: LocalModel) {}
+    func cancelLocalModelInstall(_ model: LocalModel) {}
+    func useGlimmer() {}
+    func setQuickPicks(_ on: Bool) { settings.quickPicks = on }
     func useReplyVoice(_ voice: String) {}
     func playVoiceSample(_ voice: String) {}
     var voiceLevel: Float { 0.7 }

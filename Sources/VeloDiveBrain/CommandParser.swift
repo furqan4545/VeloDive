@@ -138,7 +138,7 @@ enum CommandParser {
     static func startsCommand(_ raw: String) -> Bool {
         let line = stripDecoration(raw.trimmingCharacters(in: .whitespacesAndNewlines))
         let word = splitVerb(line).0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,:;!?*\"'"))
-        return verbs.contains(word) || ["check", "note", "thought"].contains(word)
+        return verbs.contains(word) || ["check", "note", "thought", "step"].contains(word)
     }
 
     /// A line of plain words, not a command: "Looking at the screenshot, I can see …",

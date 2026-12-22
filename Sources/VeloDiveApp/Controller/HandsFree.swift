@@ -108,7 +108,10 @@ extension VeloDiveAppController {
         let l = listener ?? make()
         listener = l
         l.onLevel = { [weak self] level in self?.handsFreeLevel(level) }
-        l.onSpeechStart = { [weak self] in self?.handsFreeSpeechStarted() }
+        l.onSpeechStart = { [weak self] in
+            self?.deps.agent.prepare()
+            self?.handsFreeSpeechStarted()
+        }
         l.onUtterance = { [weak self] samples in self?.handsFreeUtterance(samples) }
         do {
             try l.start()
@@ -483,7 +486,7 @@ extension VeloDiveAppController {
                 // Only once in a row: an answer taken without the wake word that brings another
                 // question back needs the wake word again (talk nearby can't keep a loop of
                 // questions going).
-                let shortAnswer = questionIsOpen && !handsFreeBypassUsed && SpeechGate.normalize(text).split(separator: " ").count <= 8
+                let shortAnswer = questionIsFresh && !handsFreeBypassUsed && SpeechGate.normalize(text).split(separator: " ").count <= 8
                 let bareAnswer = questionOnScreen && (HandsFreeText.isBareAnswer(text) || HandsFreeText.isStop(text))
                 guard bareAnswer || shortAnswer else {
                     Log.debug("hands-free: no wake word; ignored", "handsfree")
@@ -546,11 +549,11 @@ extension VeloDiveAppController {
         var ignore: String?
         if request.isEmpty || HandsFreeText.isFillerOnly(request) {
             ignore = "nothing to do"
-        } else if words == 1 && !HandsFreeText.isOneWordCommand(request) && !questionIsOpen {
+        } else if words == 1 && !HandsFreeText.isOneWordCommand(request) && !questionIsFresh {
             ignore = "one word"
         } else if HandsFreeText.isStop(request) {
             ignore = "nothing to stop"
-        } else if pendingConfirmation == nil && !questionIsOpen && HandsFreeText.isBareAnswer(request) {
+        } else if pendingConfirmation == nil && !questionIsFresh && HandsFreeText.isBareAnswer(request) {
             ignore = "a yes or no with no question"
         }
         if let why = ignore {

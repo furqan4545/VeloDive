@@ -78,9 +78,37 @@ final class ModelStore {
     var pullBusy: Bool { pull != nil && pull?.error == nil }
     var startingOllama = false { didSet { notify() } }
     /// VeloDive started Muse Glimmer's server and waits for it to answer (ModelSetup).
-    var startingGlimmer = false
+    var startingGlimmer = false { didSet { if startingGlimmer != oldValue { notify() } } }
     /// When a start of Glimmer's server last failed (nowMillis); no new start for 10 minutes.
-    var glimmerGaveUpAt: Double = -1e12
+    var glimmerGaveUpAt: Double = -1e12 { didSet { if glimmerGaveUpAt != oldValue { notify() } } }
+    /// The two models VeloDive downloads itself, Muse Glimmer and Kinglet (LocalModelSetup.swift):
+    /// which are on this Mac, what a stopped download left, and the downloads running now.
+    /// A model at work can look at the screen (Kinglet can't).
+    var seesScreen: Bool { [planner, vision].contains { $0?.vision == true } }
+    var localModels: Set<LocalModel> = [] { didSet { if localModels != oldValue { notify() } } }
+    var modelParts: [LocalModel: Int64] = [:] { didSet { if modelParts != oldValue { notify() } } }
+    var modelInstalls: [LocalModel: ModelInstall] = [:] { didSet { if modelInstalls != oldValue { notify() } } }
+    /// Kinglet's helper stopped by itself: everything goes to the big model until it answers again.
+    var kingletFailed = false { didSet { if kingletFailed != oldValue { notify() } } }
+    /// This Mac's memory in bytes: which models fit.
+    var memory = ProcessInfo.processInfo.physicalMemory
+    struct ModelInstall: Equatable {
+        var step = 0
+        var text = "Starting…"
+        var got: Int64 = 0, total: Int64 = 0
+        /// The site it can't reach; it keeps trying.
+        var waitingFor: String?
+        var error: String?
+        var active: Bool { error == nil }
+        /// The download step only; getting the engine and finishing have no size to show.
+        var fraction: Double? { step == 2 && total > 0 ? max(0, min(1, Double(got) / Double(total))) : nil }
+        /// "8.1 of 19.3 GB · 42%"
+        var caption: String {
+            if let site = waitingFor { return "Can't reach \(site). Trying again…" }
+            guard let f = fraction else { return text }
+            return String(format: "%.1f of %.1f GB · %d%%", Double(got) / 1e9, Double(total) / 1e9, Int(f * 100))
+        }
+    }
     /// Teach VeloDive My Voice is recording (Settings › General › Only listen to my voice).
     var voiceTeaching = false { didSet { notify() } }
     /// The voice check's last word for Settings: what it learned, or why it can't run.
@@ -139,7 +167,7 @@ final class ModelStore {
     }
     /// Filled from disk at start (VoicePackSetup.swift).
     var voicePack = VoicePackState() { didSet { if voicePack != oldValue { notify() } } }
-    /// The models offered in Settings › Brain (from main.swift, else ModelChoice.builtIn).
+    /// The models offered in Settings › AI Model (from main.swift, else ModelChoice.builtIn).
     var modelCatalog: [ModelChoice] = ModelChoice.builtIn { didSet { notify() } }
     /// "Your runs" per model name (see ModelStats.swift).
     var modelStats: [String: ModelRunStats] = [:] { didSet { notify() } }
@@ -151,7 +179,7 @@ final class ModelStore {
     /// and the last problem per provider, in words.
     var cloudBusy: CloudProvider? { didSet { notify() } }
     var cloudErrors: [CloudProvider: String] = [:] { didSet { notify() } }
-    /// Bumped when Settings › Brain's This Mac / Online choice changes (the views rebuild).
+    /// Bumped when Settings › AI Model's This Mac / Online choice changes (the views rebuild).
     var brainModeTick = 0 { didSet { notify() } }
 
     /// Installed models in use right now: the planner (what decides the steps) first.
@@ -215,7 +243,7 @@ final class ModelStore {
 
 /// Everything the onboarding and settings views need: the store plus the actions they can
 /// take. The controller implements it; --render-ui uses a fake.
-/// Where the AI runs: models on this Mac, or an online account (Settings › Brain's first choice).
+/// Where the AI runs: models on this Mac, or an online account (Settings › AI Model's first choice).
 enum BrainMode: String { case local, online }
 
 protocol AppModel: AnyObject {
@@ -245,6 +273,13 @@ protocol AppModel: AnyObject {
     /// Downloads any Ollama model by name (or "hf.co/user/repo:quant"), then uses it for every step.
     func downloadAndUseForEverything(_ choice: ModelChoice)
     func downloadOnly(_ choice: ModelChoice)
+    /// Muse Glimmer and Kinglet: VeloDive downloads them itself, without Ollama (LocalModelSetup.swift).
+    func installLocalModel(_ model: LocalModel)
+    func cancelLocalModelInstall(_ model: LocalModel)
+    /// Muse Glimmer does the longer jobs; its server is started when it isn't running.
+    func useGlimmer()
+    /// Kinglet's switch: short commands go to it, or everything goes to the big model.
+    func setQuickPicks(_ on: Bool)
     /// Spoken replies in this voice (ReplyVoice), turned on.
     func useReplyVoice(_ voice: String)
     func playVoiceSample(_ voice: String)
@@ -300,7 +335,7 @@ protocol AppModel: AnyObject {
     func disconnectCloud(_ provider: CloudProvider)
     /// The provider's model plans and clicks.
     func useCloud(_ provider: CloudProvider)
-    /// On this Mac or online: what Settings › Brain shows, and which models work.
+    /// On this Mac or online: what Settings › AI Model shows, and which models work.
     var brainMode: BrainMode { get }
     func setBrainMode(_ mode: BrainMode)
     /// A searchable list of every model the provider offers (OpenRouter, DeepSeek).

@@ -149,6 +149,15 @@ enum ScreenChange {
         return m.seenUntil >= end + ScreenCapture.quietMillis ? false : nil
     }
 
+    /// Not one cell of the picture moved for `millis` after the action: a button that took a press
+    /// flashes at least. Stricter than "no change" (which lets a clock or a caret pass); false when
+    /// anything moved or it can't be told.
+    static func nothingMoved(for millis: Double) -> Bool {
+        lock.lock(); defer { lock.unlock() }
+        guard let m = mark, m.before != nil, m.ended > 0, !m.otherRegion, !m.changed else { return false }
+        return m.cells == 0 && m.seenUntil >= m.ended + millis
+    }
+
     /// One line for logs and the test harness.
     static func status() -> String {
         lock.lock(); defer { lock.unlock() }

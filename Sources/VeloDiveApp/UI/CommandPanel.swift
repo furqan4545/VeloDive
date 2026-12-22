@@ -18,10 +18,14 @@ final class CommandPanel: NSPanel {
     /// VeloDive is usually not the active app while this panel is key, so the main menu's Edit
     /// items don't see ⌘V/⌘C/⌘X/⌘A/⌘Z. Route them to the field editor here.
     override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if CommandPanel.edit(event, from: self) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
+
+    /// Runs an editing shortcut on the text that has the keyboard; false when it isn't one.
+    static func edit(_ event: NSEvent, from sender: Any) -> Bool {
         let mods = event.modifierFlags.intersection(.deviceIndependentFlagsMask)
-        guard mods == .command || mods == [.command, .shift], let key = event.charactersIgnoringModifiers?.lowercased() else {
-            return super.performKeyEquivalent(with: event)
-        }
+        guard mods == .command || mods == [.command, .shift], let key = event.charactersIgnoringModifiers?.lowercased() else { return false }
         let action: Selector?
         switch (key, mods == .command) {
         case ("v", true): action = #selector(NSText.paste(_:))
@@ -32,8 +36,8 @@ final class CommandPanel: NSPanel {
         case ("z", false): action = Selector(("redo:"))
         default: action = nil
         }
-        if let a = action, NSApp.sendAction(a, to: nil, from: self) { return true }
-        return super.performKeyEquivalent(with: event)
+        guard let a = action else { return false }
+        return NSApp.sendAction(a, to: nil, from: sender)
     }
 }
 

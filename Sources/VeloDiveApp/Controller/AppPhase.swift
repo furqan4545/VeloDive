@@ -56,7 +56,7 @@ enum SettingsPane: String, CaseIterable {
         case .handsFree: return "Talk without holding a key. The mic stays on and VeloDive acts when you pause."
         case .listening: return "The model that turns what you say into text, right on this Mac. Nothing you say is sent anywhere."
         case .voice: return "VeloDive says its questions, answers and results out loud in a natural voice, made on this Mac."
-        case .brain: return "The model that understands your request, looks at the screen and does every step."
+        case .brain: return "What understands your request, looks at the screen and does every step."
         case .screen: return "What the AI sees, how often it looks, and how it clicks and types."
         case .memory: return "What VeloDive remembers between requests, and when it asks before acting."
         case .permissions: return "VeloDive needs all of these to hear you, see your screen and use your Mac."
@@ -87,14 +87,15 @@ enum HUDState: Equatable {
     case acting(step: String, heard: String?)
     /// Needs a yes/no. Confirm/Cancel buttons; Esc cancels; "yes"/"no" by voice or typed.
     case confirming(prompt: String, secondsLeft: Int)
-    case done(summary: String, heard: String?)
+    /// The result or the answer, whole, under what was heard and the steps it took.
+    case done(summary: String, heard: String?, steps: PlanProgress? = nil)
     case problem(Problem)
     /// Quiet, short-lived note ("Didn't catch that"). The glyph says what kind (a crossed-out
     /// mic for "nothing heard", a mic for "hands-free listening is on").
     case notice(String, detail: String?, glyph: Glyph = .micSlash)
     /// VeloDive needs to know something before it acts. The person's next request is the answer
-    /// (the memory keeps the question), so there are no buttons: `hint` says to just answer.
-    case question(String, hint: String)
+    /// (the memory keeps the question): said out loud, or typed in the box under the question.
+    case question(String, heard: String? = nil, steps: PlanProgress? = nil)
 
     var isFinal: Bool {
         switch self {

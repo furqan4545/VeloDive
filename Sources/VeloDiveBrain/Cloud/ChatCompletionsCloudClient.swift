@@ -39,7 +39,7 @@ final class ChatCompletionsCloudClient: LLMClient {
         let file = CloudStore.read()
         guard let key = (provider == .deepSeek ? file.deepSeekKey : file.openRouterKey), !key.isEmpty else {
             DispatchQueue.global().async {
-                completion(.failure(VeloDiveError("Add a \(provider.title) API key in Settings › Brain first.")))
+                completion(.failure(VeloDiveError("Add a \(provider.title) API key in Settings › AI Model first.")))
             }
             return call
         }

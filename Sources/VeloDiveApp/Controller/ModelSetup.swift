@@ -217,6 +217,7 @@ extension VeloDiveAppController: AppModel {
 
     func startLLMSetup() {
         store.llmScan = .scanning
+        refreshLocalModels()
         lastLLMScan = nowMillis()
         llmScanGeneration += 1
         let generation = llmScanGeneration
@@ -307,13 +308,19 @@ extension VeloDiveAppController: AppModel {
             clickerChanged = true
         }
         // Two models: load the Clicker too, so its first look isn't a cold load.
-        if clickerChanged, let v = visionClient, v !== plannerClient, settings.useVisionFallback { v.warmUp() }
+        // Not while Muse Glimmer, the saved choice, is still starting: what stands in for it would take
+        // the memory Glimmer needs. It still answers when asked.
+        let standIn = settings.plannerModelID?.lowercased().contains("glimmer") == true && planner?.isMuseGlimmer != true
+            && planner?.isCloud != true && store.localModels.contains(.glimmer)
+        if clickerChanged, !standIn, let v = visionClient, v !== plannerClient, settings.useVisionFallback { v.warmUp() }
         store.planner = planner
         store.vision = vision
         applyAgentModels()
         if plannerChanged, let p = plannerClient {
-            lastWarmUp = nowMillis()
-            p.warmUp()
+            if !standIn {
+                lastWarmUp = nowMillis()
+                p.warmUp()
+            }
             Log.info("planner \(p.model.name), vision \(vision?.name ?? "none")", "brain")
         }
     }
@@ -328,7 +335,7 @@ extension VeloDiveAppController: AppModel {
         setLLMs(planner: planner, vision: vision)
     }
 
-    /// Switches `model` in for the job it is good for (Settings › Brain's main button, the CLI).
+    /// Switches `model` in for the job it is good for (Settings › AI Model's main button, the CLI).
     func useModel(_ model: LLMModelInfo) {
         useModel(model, for: ModelRoles.goodFor(model))
     }
@@ -489,7 +496,7 @@ extension VeloDiveAppController: AppModel {
             self?.store.switchNote = nil
         }
         Log.info("switched to \(m.name) after its download", "brain")
-        showHUD(.notice(note, detail: "Its runs show in Settings › Brain, next to the others.", glyph: .check),
+        showHUD(.notice(note, detail: "Its runs show in Settings › AI Model, next to the others.", glyph: .check),
                 hideAfter: 4)
     }
 
@@ -572,14 +579,14 @@ extension VeloDiveAppController: AppModel {
 
     /// Starts Muse Glimmer's server in the background when Glimmer is meant to be the brain (it is
     /// saved, nothing is saved, or the saved model is gone) and no llama.cpp server answers, then
-    /// rescans until Glimmer is listed (it loads in about 10 s; up to 90 s). The server keeps
+    /// rescans until Glimmer is listed (it loads in about 10 s; up to 5 minutes from a slow disk). The server keeps
     /// running after VeloDive quits, so opencode can use it too. Its log:
     /// ~/Library/Logs/VeloDive/glimmer-server.log. A server that is still loading doesn't answer the
     /// scan, so a running one is looked for by name first: two copies don't fit in memory.
     private func startGlimmerIfNeeded(_ report: LLMScanReport) {
         guard !store.startingGlimmer, ModelRoles.glimmer(report) == nil,
               nowMillis() - store.glimmerGaveUpAt > 600_000,   // a failed start: wait 10 minutes
-              !report.servers.contains(where: { $0.kind == .llamaCpp && $0.running }) else { return }
+              glimmerAsked || !report.servers.contains(where: { $0.kind == .llamaCpp && $0.running }) else { return }
         let saved = settings.plannerModelID
         guard saved != noModelID else { return }
         // Glimmer is meant: saved, nothing saved, or the saved model is gone. A model whose own
@@ -597,17 +604,34 @@ extension VeloDiveAppController: AppModel {
         let script = glimmerServerScript
         guard wanted, FileManager.default.isExecutableFile(atPath: script) else { return }
         store.startingGlimmer = true
+        glimmerAsked = false
+        var loaded = [store.planner, store.vision].compactMap { $0 }.filter { $0.server == .ollama }
+        if loaded.count == 2, loaded[0] == loaded[1] { loaded.removeLast() }
+        let unload = loaded
         DispatchQueue.global().async { [weak self] in
+            // Ollama keeps the model VeloDive used so far in memory for half an hour: Glimmer needs the room.
+            for m in unload {
+                guard let url = URL(string: m.baseURL + "/api/generate") else { continue }
+                var r = URLRequest(url: url, timeoutInterval: 3)
+                r.httpMethod = "POST"
+                r.httpBody = try? JSONSerialization.data(withJSONObject: ["model": m.name, "keep_alive": 0])
+                let done = DispatchSemaphore(value: 0)
+                URLSession.shared.dataTask(with: r) { _, _, _ in done.signal() }.resume()
+                _ = done.wait(timeout: .now() + 3)
+            }
             let pgrep = Process()
             pgrep.executableURL = URL(fileURLWithPath: "/usr/bin/pgrep")
-            pgrep.arguments = ["-f", "llama-server.*Muse-Glimmer"]
-            pgrep.standardOutput = FileHandle.nullDevice
+            pgrep.arguments = ["-f", "^[^ ]*llama-server .*Muse-Glimmer"]     // the server itself, not a command that names it
+            let found = Pipe()
+            pgrep.standardOutput = found
             pgrep.standardError = FileHandle.nullDevice
-            var alreadyRunning = false
+            var running: pid_t?
             if (try? pgrep.run()) != nil {
+                let out = String(decoding: found.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
                 pgrep.waitUntilExit()
-                alreadyRunning = pgrep.terminationStatus == 0
+                running = out.split(separator: "\n").first.flatMap { pid_t($0) }
             }
+            let alreadyRunning = running != nil
             var server: Process?
             if !alreadyRunning {
                 let logPath = Paths.logs.appendingPathComponent("glimmer-server.log").path
@@ -616,7 +640,7 @@ extension VeloDiveAppController: AppModel {
                 }
                 let p = Process()
                 p.executableURL = URL(fileURLWithPath: "/bin/zsh")
-                p.arguments = [script]
+                p.arguments = ["-f", script]        // without the person's own ~/.zshenv
                 p.standardInput = FileHandle.nullDevice
                 // Appended, so an earlier failure stays readable.
                 if let log = FileHandle(forWritingAtPath: logPath) {
@@ -638,6 +662,7 @@ extension VeloDiveAppController: AppModel {
                 guard launched != nil || alreadyRunning else {
                     self.store.startingGlimmer = false
                     self.store.glimmerGaveUpAt = nowMillis()
+                    self.glimmerSettled(here: false)
                     return
                 }
                 Log.info(alreadyRunning ? "Muse Glimmer's server is still loading; waiting for it"
@@ -648,14 +673,24 @@ extension VeloDiveAppController: AppModel {
                     tries += 1
                     let here = self.store.llmReport.flatMap { ModelRoles.glimmer($0) } != nil
                     let exited = launched.map { !$0.isRunning } ?? false
-                    if here || exited || tries > 45 {
+                    if !here, let pid = running, kill(pid, 0) != 0 {
+                        // It wasn't loading, it was on its way out (22 Dec 2026): start a new one.
+                        timer.invalidate()
+                        Log.info("the Muse Glimmer server that was running is gone; starting one", "brain")
+                        self.store.startingGlimmer = false
+                        self.glimmerAsked = true
+                        if let r = self.store.llmReport { self.startGlimmerIfNeeded(r) }
+                        return
+                    }
+                    if here || exited || tries > 150 {
                         timer.invalidate()
                         self.store.startingGlimmer = false
                         if !here {
                             // A later scan (warmPlannerIfNeeded) still picks up a server that loads slowly.
                             self.store.glimmerGaveUpAt = nowMillis()
-                            Log.error("Muse Glimmer's server \(exited ? "stopped" : "didn't answer within 90 s"); see ~/Library/Logs/VeloDive/glimmer-server.log", "brain")
+                            Log.error("Muse Glimmer's server \(exited ? "stopped" : "didn't answer within 5 minutes"); see ~/Library/Logs/VeloDive/glimmer-server.log", "brain")
                         }
+                        self.glimmerSettled(here: here)
                         return
                     }
                     self.rescanLLMs()

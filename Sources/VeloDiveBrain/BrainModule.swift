@@ -30,6 +30,55 @@ public enum BrainModule {
         set { AgentRun.snapProvider = newValue }
     }
 
+    /// What to say when a request needs a model and none can answer: still downloading, starting,
+    /// stopped … (set from main.swift). nil = the usual words (AgentRun.noBrainMessage).
+    public static var noModelMessage: (() -> String?)?
+    /// A model on this Mac couldn't answer, and why. The app starts Muse Glimmer again when its server
+    /// is gone or stuck and returns what to tell the person; nil = the usual words. Main queue.
+    public static var modelFailed: ((LLMModelInfo, String) -> String?)?
+    /// Kinglet's helper stopped by itself (true) or answers again (false). Main queue.
+    public static var quickPicksFailed: ((Bool) -> Void)?
+
+    /// Risky steps ask in this process whatever the setting says (velodive-cli --confirm no: a test
+    /// must never send anything).
+    public static var alwaysAskRisky = false
+
+    /// The named controls under a point right now (set from main.swift: ControlModule.controlsUnder), so
+    /// a click on "Send" asks first even when the list didn't have the button.
+    public static var underPointProvider: ((CGPoint, pid_t?) -> [(role: String, title: String)])? {
+        get { AgentRun.underPointProvider }
+        set { AgentRun.underPointProvider = newValue }
+    }
+
+    /// What the app in front offers, for short commands (set from main.swift: ControlModule.quickScreen).
+    public static var quickScreenProvider: ((pid_t, @escaping (QuickScreen?) -> Void) -> Void)? {
+        get { QuickPicker.screenProvider }
+        set { QuickPicker.screenProvider = newValue }
+    }
+    /// Starts and stops the quick model's helper (QuickPick.swift); nothing without its files.
+    public static func startQuickPicks() { QuickPicker.shared.start() }
+    public static func stopQuickPicks() { QuickPicker.shared.stop() }
+    /// velodive-cli plan --quick: dry runs try the quick way too.
+    public static func quickDryRuns(_ on: Bool) { Agent.quickDryRuns = on }
+
+    /// velodive-cli quick: what the quick way would do with these words, without doing it.
+    public struct QuickReport {
+        public var best = "", sure = 0.0, notYet = 0.0, other = 0.0, acts = false, option = "", why = "", action = "", pickMillis = 0.0
+    }
+    public static func quickReport(_ words: String, screen: QuickScreen, completion: @escaping (QuickReport) -> Void) {
+        QuickPicker.shared.consider(words, pid: screen.snapshot.pid, screen: screen) { verdict, _, answer in
+            var r = QuickReport()
+            r.best = answer?.best ?? ""; r.sure = answer?.p ?? 0; r.pickMillis = answer?.millis ?? 0
+            r.notYet = answer?.fixed["@not_yet"] ?? 0; r.other = max(answer?.fixed["@handoff"] ?? 0, answer?.fixed["@none"] ?? 0)
+            switch verdict {
+            case .act(let o, _): r.acts = true; r.option = o.id; r.action = AgentRun.commandLine(o.action)
+            case .ask(let o, _): r.option = o.id; r.action = AgentRun.commandLine(o.action); r.why = "asks first"
+            case .pass(let why): r.why = why
+            }
+            completion(r)
+        }
+    }
+
     /// Finds local model servers and models (parallel probes, < 1.5 s).
     public static func makeLLMScanner() -> LLMScanning {
         return LLMScanner()
@@ -102,9 +151,10 @@ public enum BrainModule {
     /// `{ ControlModule.screenChangedSinceLastAction() }` (true = the screen changed anywhere after the
     /// last action, false = it didn't, nil = unknown). Used for "That click changed nothing" feedback.
     public static func makeAgent(screen: ScreenReading, executor: ActionExecuting, settings: Settings,
-                                 settler: VisualSettling?, screenChanged: @escaping () -> Bool?) -> AgentRunning {
+                                 settler: VisualSettling?, screenChanged: @escaping () -> Bool?,
+                                 nothingMoved: @escaping (Double) -> Bool = { _ in false }) -> AgentRunning {
         return Agent(screen: screen, executor: executor, settings: settings, settler: settler,
-                     changes: ScreenChangeClosure(screenChanged))
+                     changes: ScreenChangeClosure(screenChanged, still: nothingMoved))
     }
 
     /// The default planner ("thinking model") among installed models: the biggest general model that
@@ -142,6 +192,28 @@ public enum BrainModule {
     }
 
     /// One planner line. nil = blank, a fence, or not a valid command.
+    /// A run's file book (FileBook.swift) without a run, for `velodive-cli shell --run --asked …`.
+    public final class FileTrail {
+        private var book = FileBook()
+        private let request: String
+        public init(request: String) { self.request = request }
+        /// What the model is told after this command.
+        public func ran(_ command: String, ok: Bool, changes: FileChanges?) -> String? {
+            book.note(command: command, label: StepLabel.of(.shell(command), nil), ok: ok)
+            guard let c = changes else { return nil }
+            book.note(c.moved)
+            let left = book.left().seen
+            return FileFacts.about(c, left: left, forgotten: book.forgotten(request, left), programs: ShellGuard.programsIn(command), ok: ok)?.text
+        }
+        /// Why a done isn't accepted yet.
+        public func holds() -> String? { book.question(request) }
+        /// What the person reads at the end.
+        public func closing(_ said: String) -> String { book.closing(said, request: request) }
+    }
+
+    /// What the window calls a step (StepLabel.swift).
+    public static func stepLabel(_ a: Action) -> String { StepLabel.of(a, nil) }
+
     /// How one reply line is split into lines ("check ok | run ls | grep x" → 2), for velodive-cli parse.
     public static func replyParts(_ line: String) -> [String] { AgentRun.joinedParts(line) }
     /// After a `say` line: whether this next line is more of the answer (velodive-cli parse --answer).

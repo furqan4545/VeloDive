@@ -16,14 +16,21 @@ import VeloDiveBrain
 import VeloDiveControl
 
 enum PlanCommand {
+    /// --still: the live view of the screen says "nothing changed" after every action (tests the
+    /// pointer fallback; the command line has no live view of its own).
+    private static var seesNothing = false
     /// --after: the cut-off request the run starts after.
     private static var pendingCutOff: (words: String, meant: String?, done: [String], resumable: Bool)?
 
     static func run(_ raw: [String]) {
-        let args = Args(raw, flags: ["--run", "--understand", "--stopped"],
+        let args = Args(raw, flags: ["--run", "--understand", "--stopped", "--quick", "--no-quick", "--still"],
                         values: ["--mode", "--planner", "--vision", "--front", "--confirm", "--timeout",
                                  "--after", "--after-meant", "--after-done"])
         if args.has("--understand") { BrainModule.understandDryRuns(true) }
+        if args.has("--still") { seesNothing = true }
+        if args.has("--quick") { BrainModule.quickDryRuns(true) }
+        BrainModule.underPointProvider = { ControlModule.controlsUnder($0, pid: $1) }
+        if !args.has("--no-quick") { BrainModule.quickScreenProvider = { ControlModule.quickScreen(pid: $0, completion: $1) } }
         if let words = args.value("--after"), !words.isEmpty {
             let done = (args.value("--after-done") ?? "").components(separatedBy: " | ")
                 .map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
@@ -42,6 +49,7 @@ enum PlanCommand {
         }
         let confirm = (args.value("--confirm") ?? (live ? "ask" : "yes")).lowercased()
         guard ["yes", "no", "ask"].contains(confirm) else { CLI.usageError("--confirm must be yes, no or ask") }
+        if confirm == "no" { BrainModule.alwaysAskRisky = true }
         let timeout = args.double("--timeout", in: 1...3600) ?? 120
 
         CLI.note(live
@@ -84,7 +92,9 @@ enum PlanCommand {
 
         let screen = ControlModule.makeScreenReader()
         let executor: ActionExecuting = live ? ControlModule.makeExecutor() : DryRunExecutor()
-        let agent = BrainModule.makeAgent(screen: screen, executor: executor, settings: Settings.shared)
+        let agent = seesNothing
+            ? BrainModule.makeAgent(screen: screen, executor: executor, settings: Settings.shared, settler: nil, screenChanged: { false }, nothingMoved: { _ in true })
+            : BrainModule.makeAgent(screen: screen, executor: executor, settings: Settings.shared)
         agent.setModels(planner: plannerClient, vision: visionClient)
         if let c = pendingCutOff {
             BrainModule.pretendCutOff(agent, words: c.words, meant: c.meant, done: c.done, resumable: c.resumable)

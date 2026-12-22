@@ -148,6 +148,7 @@ final class Executor: ActionExecuting {
         case .mouse(let phase, let point): return mouse(phase, point, s)
         case .watch(let seconds): return watch(seconds, s)
         case .shell(let command): return shell(command, s)
+        case .menu(let path): return menu(path, s)
         }
     }
 
@@ -167,6 +168,14 @@ final class Executor: ActionExecuting {
         case .volumeUp: return SystemControls.changeVolume(up: true, dryRun: s.dryRun)
         case .volumeDown: return SystemControls.changeVolume(up: false, dryRun: s.dryRun)
         case .mute: return SystemControls.toggleMute(dryRun: s.dryRun)
+        case .soundOff: return SystemControls.toggleMute(to: true, dryRun: s.dryRun)
+        case .soundOn: return SystemControls.toggleMute(to: false, dryRun: s.dryRun)
+        case .pause:
+            // Only one key for both: with nothing playing it would start the music.
+            guard SystemControls.isPlaying() == true else {
+                return ActionResult(ok: false, message: "no app is playing sound on this Mac as far as VeloDive can tell; it may play on another speaker. Press play/pause only if the screen shows something playing")
+            }
+            return system(.playPause, s)
         case .playPause, .nextTrack, .previousTrack:
             let (key, what) = a == .playPause ? (16, "play/pause") : a == .nextTrack ? (17, "next track") : (18, "previous track")
             if s.dryRun { return ActionResult(ok: true, message: "Would press the \(what) media key.") }

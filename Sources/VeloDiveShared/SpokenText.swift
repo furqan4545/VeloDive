@@ -8,6 +8,7 @@
 // Text only, so velodive-cli can check it (velodive-cli spoken "<text>").
 
 import Foundation
+import UniformTypeIdentifiers
 
 public enum SpokenText {
     /// English replies with the digits and signs written as words. Other languages keep their digits
@@ -38,7 +39,11 @@ public enum SpokenText {
     /// Signs the voice stumbles on: dashes end the sentence, brackets become commas, list marks,
     /// quotes and Markdown stars go.
     private static func plainMarks(_ s: String) -> String {
-        var t = s
+        // Hidden direction marks (web pages put them round shortcuts), a shortcut in brackets, key signs.
+        var t = s.replacingOccurrences(of: #"[\u200E\u200F\u202A-\u202E\u2066-\u2069]"#, with: "", options: .regularExpression)
+        t = t.replacingOccurrences(of: #"\s*\([⌘⌥⌃⇧]+[^()]{0,12}\)"#, with: "", options: .regularExpression)
+        for (sign, name) in ["⌘": "Command ", "⌥": "Option ", "⌃": "Control ", "⇧": "Shift "] { t = t.replacingOccurrences(of: sign, with: name) }
+        t = replace(t, #"(?<![\w./@:-])([\w-]*[A-Za-z][\w-]*)\.([A-Za-z][A-Za-z0-9]{1,4})(?![\w/@:-]|\.\w)"#, fileName)
         t = replace(t, #"(?m)^\s*(?:[-*•]|\d{1,2}[.)])\s+"#) { _ in "" }
         t = replace(t, #"(?m)([^\s.!?:;,])[ \t]*\n+"#) { "\($0[1]). " }
         t = t.replacingOccurrences(of: "\n", with: " ")
@@ -50,6 +55,19 @@ public enum SpokenText {
         t = t.replacingOccurrences(of: #"\s&\s"#, with: " and ", options: .regularExpression)
         t = replace(t, #"(\d)\s?[×x]\s?(\d)"#) { "\($0[1]) times \($0[2])" }
         return t
+    }
+
+    /// "phone.pdf" was read as "phone bitf": the name, then its ending in capitals, as in "PDF files".
+    /// Only endings the Mac knows as a kind of file, so web addresses stay whole.
+    private static func fileName(_ g: [String]) -> String {
+        guard g[2].lowercased() != "com", isFileEnding(g[2].lowercased()) else { return g[0] }
+        return "\(g[1].replacingOccurrences(of: "_", with: " ")) \(g[2].uppercased())"
+    }
+
+    private static func isFileEnding(_ e: String) -> Bool {
+        if #available(macOS 11.0, *) { return UTType(filenameExtension: e).map { !$0.isDynamic } ?? false }
+        return ["pdf", "txt", "rtf", "doc", "docx", "xls", "xlsx", "csv", "ppt", "pptx", "pages", "numbers", "key", "md", "html",
+                "png", "jpg", "jpeg", "heic", "gif", "svg", "mov", "mp4", "mp3", "wav", "m4a", "zip", "dmg", "app", "json"].contains(e)
     }
 
     private static func money(_ g: [String]) -> String {

@@ -12,13 +12,18 @@ import AppKit
 import VeloDiveShared
 
 final class HUDPanel: NSPanel {
-    /// Only a long reply may take the keyboard, and only when its text is clicked (to select and
-    /// copy, or Esc to close). The app underneath stays the active one.
+    /// Only a long reply and a question's answer box may take the keyboard, and only when clicked
+    /// (to select and copy, to type, or Esc to close). The app underneath stays the active one.
     var allowsKey = false
     var onEscape: (() -> Void)?
     override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onEscape?() }
+    /// Cmd+C, Cmd+V … : VeloDive has no Edit menu in front to route them (as in CommandPanel).
+    override func performKeyEquivalent(with event: NSEvent) -> Bool {
+        if CommandPanel.edit(event, from: self) { return true }
+        return super.performKeyEquivalent(with: event)
+    }
 }
 
 final class HUDController {
@@ -85,7 +90,10 @@ final class HUDController {
         }
         view.makeMenu = { [weak self] in self?.makeMenu() }
         view.onCloseReply = { [weak self] in self?.hide() }
-        panel.onEscape = { [weak self] in if self?.view.isReading == true { self?.hide() } }
+        panel.onEscape = { [weak self] in
+            guard let self = self else { return }
+            if self.view.isReading { self.hide() } else if self.takesKeyboard { self.view.onCloseQuestion?() }
+        }
 
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: A11y.displayOptionsChanged, object: nil, queue: .main) { [weak self] _ in
@@ -97,6 +105,12 @@ final class HUDController {
         if let o = displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
     }
 
+    /// A long reply (to select its text) or a question (to type the answer) is on show.
+    private var takesKeyboard: Bool {
+        if case .question? = view.state { return true }
+        return view.isReading
+    }
+
     /// Shows `state`. `hideAfter` (seconds) schedules a fade-out; hovering pauses it.
     func show(_ state: HUDState, hideAfter: TimeInterval? = nil, announce: Bool = true) {
         let wasShowing = view.state
@@ -105,7 +119,14 @@ final class HUDController {
         // The text of a long reply: at most ~60 % of the screen, the rest scrolls.
         view.maxReplyHeight = min(620, max(200, (screen ?? HUDController.pointerScreen()).visibleFrame.height * 0.6))
         view.show(state)
-        panel.allowsKey = view.isReading
+        panel.allowsKey = takesKeyboard
+        // The answer was sent (or something else took its place): the keyboard goes back to the app
+        // the person was in, before VeloDive types or presses anything there.
+        if !takesKeyboard, panel.isKeyWindow {
+            panel.makeFirstResponder(nil)
+            panel.orderOut(nil)
+            panel.orderFrontRegardless()
+        }
         applyMouseHandling()
         layoutAndPlace(animated: !appearing)
         fadeGeneration += 1            // cancels a fade-out in progress
@@ -141,7 +162,10 @@ final class HUDController {
 
     private func applyMouseHandling() {
         var ignore = passesClicksThrough
-        if case .confirming? = view.state { ignore = false }   // Confirm / Cancel must work
+        switch view.state {      // Confirm / Cancel and the answer box must work
+        case .confirming?, .question?: ignore = false
+        default: break
+        }
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
     }
 
@@ -210,7 +234,8 @@ final class HUDController {
         guard let d = delay, !hovering else { return }
         hideTimer = Timer.scheduledTimer(withTimeInterval: d, repeats: false) { [weak self] _ in
             guard let self = self else { return }
-            if self.holdsOpen?() == true { self.scheduleHide(1.5) } else { self.hide() }
+            // Nor while the person types an answer in it.
+            if self.holdsOpen?() == true || self.panel.isKeyWindow || self.view.hasDraft { self.scheduleHide(1.5) } else { self.hide() }
         }
     }
 

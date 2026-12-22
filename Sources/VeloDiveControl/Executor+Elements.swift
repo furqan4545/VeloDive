@@ -72,6 +72,12 @@ extension Executor {
             return ActionResult(ok: false, message: why)
         }
         let name = Executor.describe(el)
+        // The last resort after a press that changed nothing: found again just now, and only while its
+        // app is still in front (the person may have moved on).
+        if s.context.realPointer {
+            guard s.dryRun || RunningApps.isActive(el.pid) else { return ActionResult(ok: false, message: "\(RunningApps.name(of: el.pid)) isn't in front any more.") }
+            return realPointerClick(visibleCenter(el, s), button: .left, count: 1, s)
+        }
         let isText = el.role.hasSuffix("field") || el.role == "textarea" || el.role == "combobox"
         // An element from agent-desktop's list: press it by its ref (exact, the pointer stays put).
         if !s.dryRun, el.ax == nil, let ref = AgentDesktopBridge.shared.ref(index: n, pid: el.pid) {
@@ -102,13 +108,20 @@ extension Executor {
                 }
             } else {
                 let acts = AX.actions(ax)
+                let page = RunningApps.isChromiumFamily(el.pid) || Executor.inWebPage(ax)     // asked before: it may be gone after
                 for a in [kAXPressAction, kAXConfirmAction, kAXPickAction] where acts.contains(a) {
                     let err = AX.perform(ax, a)
-                    if err == .success { return ActionResult(ok: true, message: "Pressed \(name).") }
+                    if err == .success {
+                        var r = ActionResult(ok: true, message: "Pressed \(name).")
+                        r.late = page
+                        return r
+                    }
                     if err == .cannotComplete {
                         // The app blocked while handling the press (it opened a modal
                         // dialog, for example). It most likely happened: never press again.
-                        return ActionResult(ok: true, message: "Pressed \(name); the app is busy (it may be showing a dialog).")
+                        var r = ActionResult(ok: true, message: "Pressed \(name); the app is busy (it may be showing a dialog).")
+                        r.late = true
+                        return r
                     }
                 }
                 if let row = AXActions.selectableAncestor(ax), AX.set(row, kAXSelectedAttribute, kCFBooleanTrue) == .success {

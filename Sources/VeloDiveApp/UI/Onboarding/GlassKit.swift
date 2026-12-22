@@ -53,6 +53,17 @@ enum Brand {
     static let heardFill = NSColor(name: nil) { a in
         isDark(a) ? rgb(0x72B5EC, 0.26) : rgb(0x72B5EC, 0.30)
     }
+    /// The listening window's ground, over the glass: firm enough that its words read the same over a
+    /// white page and a dark one (22 Dec 2026: over Gmail they were white on pale grey, 1.9:1).
+    /// Worst case now, over pure white or black: text 9:1, secondary text 4.6:1.
+    static let hudGround = NSColor(name: nil) { a in
+        isDark(a) ? rgb(0x131A25, 0.86) : rgb(0xF8FBFE, 0.88)
+    }
+    static let answerFill = NSColor(name: nil) { a in isDark(a) ? NSColor(white: 1, alpha: 0.10) : NSColor(white: 1, alpha: 0.95) }
+    static let answerRim = NSColor(name: nil) { a in
+        if increaseContrast { return isDark(a) ? NSColor(white: 1, alpha: 0.7) : NSColor(white: 0, alpha: 0.6) }
+        return isDark(a) ? NSColor(white: 1, alpha: 0.34) : NSColor(white: 0, alpha: 0.30)
+    }
     /// Solid ground behind everything when Reduce Transparency is on (and in --render-ui).
     static let solidGround = NSColor(name: nil) { a in
         isDark(a) ? rgb(0x161C26) : rgb(0xF7F6F3)

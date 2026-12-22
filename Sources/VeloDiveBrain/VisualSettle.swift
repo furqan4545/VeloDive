@@ -220,8 +220,13 @@ enum BrowserScreen {
     }
 
     /// "https://www.instagram.com/" and "instagram.com" are the same page; nil for an app name.
+    /// On this Mac, on the home network or with a port number, http:// is its own page: live 22 Dec, https://localhost:8765
+    /// showed a network error, and the right http:// address was refused as "already open" until the
+    /// run gave up. (With no scheme, AppLauncher opens an address on this Mac as http://.)
     static func pageKey(_ target: String) -> String? {
         var s = target.trimmingCharacters(in: .whitespaces).lowercased()
+        let plain = s.hasPrefix("http://")
+        let bare = !s.contains("://")
         let web = s.contains("://") || (!s.contains(" ") && !s.hasPrefix("/") && !s.hasPrefix("~") && s.contains(".")
                                        && !s.hasSuffix(".app"))
         guard web else { return nil }
@@ -229,7 +234,13 @@ enum BrowserScreen {
         if s.hasPrefix("www.") { s.removeFirst(4) }
         if let h = s.firstIndex(of: "#") { s = String(s[..<h]) }
         while s.hasSuffix("/") { s.removeLast() }
-        return s.isEmpty ? nil : s
+        guard !s.isEmpty else { return nil }
+        let site = s.prefix { $0 != "/" && $0 != "?" }
+        let host = site.prefix { $0 != ":" }
+        let onThisMac = host == "localhost" || host == "127.0.0.1"
+        // A router or another machine at home (192.168.1.1, nas.local) often has no https either.
+        let nearby = site.contains(":") || host.hasSuffix(".local") || host.allSatisfy { $0.isNumber || $0 == "." }
+        return (plain && (onThisMac || nearby)) || (bare && onThisMac) ? "http://" + s : s
     }
 
     /// The screen shows a login form: a password field, or a control, text or window title

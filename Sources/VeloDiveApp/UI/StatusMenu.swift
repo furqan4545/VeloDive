@@ -2,7 +2,7 @@
 // popover — when people click your menu bar extra"), and always the same items: anything
 // unusable right now is disabled, never hidden ("Always show the same set of menu items").
 // No status line, Stop or model choice (the user, 21 Dec 2026): the HUD pill shows what VeloDive
-// is doing and stops it, and Settings › Brain picks the model.
+// is doing and stops it, and Settings › AI Model picks the model.
 // Updates (Updates/Updater.swift): "Update to VeloDive 1.0.1…" heads the menu while one is known
 // (like the problem line, it only exists while there is something to say), and "Check for
 // Updates…" sits just above Settings…. Rows never come or go while the menu is open.
@@ -109,7 +109,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         handsFreeItem.state = store.handsFreeListening ? .on : .off
         handsFreeItem.isEnabled = store.handsFreeAvailable
         updateIcon(handsFree: store.handsFreeListening)
-        let download = StatusMenuController.downloadLine(store.pull)
+        let download = StatusMenuController.downloadLine(store.pull) ?? StatusMenuController.downloadLine(store.modelInstalls, starting: store.startingGlimmer)
         downloadItem.title = download ?? ""
         downloadItem.isHidden = download == nil
         var value = store.handsFreeListening ? "\(store.statusLine), hands-free listening on" : store.statusLine
@@ -129,6 +129,18 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         if p.finished { return "Switching to \(p.name)…" }
         let pct = Int((max(0, min(1, p.fraction)) * 100).rounded(.down))
         return "Downloading \(p.name) — \(pct)%"
+    }
+
+    /// Muse Glimmer and Kinglet: "Downloading Muse Glimmer 1.5 — 42%", "Can't reach huggingface.co. Trying
+    /// again…", "Muse Glimmer 1.5 didn't download", "Starting Muse Glimmer 1.5…".
+    static func downloadLine(_ installs: [LocalModel: ModelStore.ModelInstall], starting: Bool) -> String? {
+        let running = LocalModel.allCases.first { installs[$0]?.active == true }
+        guard let m = running ?? LocalModel.allCases.first(where: { installs[$0] != nil }), let i = installs[m] else {
+            return starting ? "Starting \(LocalModel.glimmer.name)…" : nil
+        }
+        if i.error != nil { return "\(m.name) didn't download" }
+        if i.waitingFor != nil { return i.caption }
+        return "Downloading \(m.name)" + (i.fraction.map { " — \(Int($0 * 100))%" } ?? "…")
     }
 
     func setBusy(_ isBusy: Bool) {

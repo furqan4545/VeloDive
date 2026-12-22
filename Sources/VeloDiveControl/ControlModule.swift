@@ -112,6 +112,9 @@ public enum ControlModule {
         return ScreenChange.changedSinceLastAction()
     }
 
+    /// Nothing at all moved on the screen for `millis` after the last action (ScreenChange.nothingMoved).
+    public static func nothingMovedSinceLastAction(for millis: Double) -> Bool { return ScreenChange.nothingMoved(for: millis) }
+
     /// One line about that check (changed or not, when, how many grid cells), for logs and diagnostics.
     public static var screenChangeStatus: String { return ScreenChange.status() }
 

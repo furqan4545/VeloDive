@@ -19,7 +19,7 @@ import VeloDiveShared
 final class HUDView: NSView {
     /// The pill (listening, transcribing, notices) and the card (everything else).
     static let pillWidth: CGFloat = 320
-    static let cardWidth: CGFloat = 360
+    static let cardWidth: CGFloat = 400
     /// A long reply opens to this width: ~62 characters a line at 14 pt.
     static let readingWidth: CGFloat = 484
     /// The most lines a reply may take in the card before it opens the reading size.
@@ -45,6 +45,16 @@ final class HUDView: NSView {
     private(set) var isDragging = false
     /// Copy and Close on a long reply.
     var onCloseReply: (() -> Void)?
+    /// The answer typed under a question, and closing the question.
+    var onAnswer: ((String) -> Void)?
+    var onCloseQuestion: (() -> Void)?
+    /// What is typed so far, kept for its question while something else shows for a moment.
+    private var draft: (question: String, text: String) = ("", "")
+    /// Something is typed under the question on show.
+    var hasDraft: Bool {
+        if case .question(let q, _, _)? = state { return draft.question == q && !draft.text.isEmpty }
+        return false
+    }
     /// The tallest a long reply's text may be on this screen (HUDController sets it).
     var maxReplyHeight: CGFloat = 420
     /// A long reply is open at the reading size: it stays until it is closed.
@@ -160,7 +170,9 @@ final class HUDView: NSView {
             UI.pin(sheen, in: fill)
             bg = fill
         } else {
-            bg = GlassBackdrop(cornerRadius: 0)
+            bg = NSView()
+            UI.pin(GlassBackdrop(cornerRadius: 0), in: bg)
+            UI.pin(FillView(fill: Brand.hudGround, radius: 0), in: bg)
         }
         bg.translatesAutoresizingMaskIntoConstraints = false
         addSubview(bg, positioned: .below, relativeTo: subviews.first)
@@ -213,6 +225,7 @@ final class HUDView: NSView {
         case (.listening, .listening), (.transcribing, .transcribing): return true
         case (.acting(_, let h1), .acting(_, let h2)): return h1 == h2
         case (.confirming(let p1, _), .confirming(let p2, _)): return p1 == p2
+        case (.question, .question): return a == b      // shown again: what is typed stays
         default: return false
         }
     }
@@ -225,9 +238,15 @@ final class HUDView: NSView {
             secondary?.stringValue = detail ?? ""
             secondary?.isHidden = detail == nil
         case .acting(let step, _):
-            primary?.stringValue = step
+            // A line that needs a second row (or gives it back) is laid out afresh.
+            guard let p = primary, let f = p.font else { return false }
+            let fits = { (t: String) in (t as NSString).size(withAttributes: [.font: f]).width < p.preferredMaxLayoutWidth - 4 }
+            guard fits(step), fits(p.stringValue) else { return p.stringValue == step }
+            p.stringValue = step
         case .confirming(_, let left):
             secondary?.stringValue = HUDView.confirmHint(left)
+        case .question:
+            break
         default:
             return false
         }
@@ -245,7 +264,7 @@ final class HUDView: NSView {
         }
         isReading = false
         replyView = nil
-        if case .done(let reply, _) = s { isReading = HUDView.needsReading(reply) }
+        if case .done(let reply, _, _) = s { isReading = HUDView.needsReading(reply) }
         w = isPill ? HUDView.pillWidth : isReading ? HUDView.readingWidth : HUDView.cardWidth
         inset = isPill ? HUDView.pillInset : HUDView.cardInset
         widthConstraint.constant = w
@@ -269,8 +288,8 @@ final class HUDView: NSView {
             stop.setAccessibilityLabel("Stop VeloDive")
             stop.alphaValue = hovering ? 1 : 0
             stopButton = stop
-            addHeard(heard, lines: 3)
-            addRow(visual: makeSpinner(), title: step, subtitle: nil, trailing: stop)
+            addHeard(heard, lines: 4)
+            addRow(visual: makeSpinner(), title: step, subtitle: nil, trailing: stop, titleLines: 3)
             stepRow = content.arrangedSubviews.last
             if let r = roleNote { addRoleRow(r) }
             if let p = plan, p.showsChecklist { addPlanRow(p) }
@@ -286,9 +305,10 @@ final class HUDView: NSView {
             cancel.setAccessibilityHelp("Or press Esc, or say no")
             confirm.setAccessibilityHelp("Or say yes")
             content.addFullWidth(buttonRow([cancel, confirm]))
-        case .done(let summary, let heard):
+        case .done(let summary, let heard, let steps):
             addHeard(heard, lines: isReading ? 6 : 4)
-            if isReading { addLongReply(summary) } else { addReply(summary) }
+            addDoneSteps(steps)
+            if isReading { addLongReply(summary, below: steps) } else { addReply(summary) }
         case .problem(let p):
             let icon = UI.symbol(.warning, size: 18, weight: .medium, tint: Palette.warning, label: "Problem")
             addRow(visual: icon, title: p.message, subtitle: p.fix, trailing: nil, titleLines: 6, subtitleLines: 6)
@@ -299,10 +319,21 @@ final class HUDView: NSView {
         case .notice(let text, let detail, let glyph):
             let icon = UI.symbol(glyph, size: 16, weight: .regular, tint: .secondaryLabelColor, label: nil)
             addRow(visual: icon, title: text, subtitle: detail, trailing: nil, titleLines: 2, subtitleLines: 2, quiet: true)
-        case .question(let text, let hint):
+        case .question(let text, let heard, let steps):
+            addHeard(heard, lines: 4)
+            addDoneSteps(steps)
             // The accent, not the warning colour: a question is not a problem.
             let icon = UI.symbol(.question, size: 18, weight: .medium, tint: Brand.skyDeep, label: "Question")
-            addRow(visual: icon, title: text, subtitle: hint, trailing: nil, titleLines: 8)
+            let close = GlassButton("Close", style: .plain, small: true) { [weak self] in self?.onCloseQuestion?() }
+            close.setAccessibilityLabel("Close the question")
+            addRow(visual: icon, title: text, subtitle: nil, trailing: close, titleLines: 8)
+            if draft.question != text { draft = (text, "") }
+            content.addFullWidth(AnswerField(draft: draft.text, onChange: { [weak self] in self?.draft = (text, $0) },
+                                             onEscape: { [weak self] in self?.onCloseQuestion?() },
+                                             onSend: { [weak self] in
+                self?.draft = ("", "")
+                self?.onAnswer?($0)
+            }))
         }
         setAccessibilityLabel(HUDView.spokenText(s))
     }
@@ -314,6 +345,14 @@ final class HUDView: NSView {
         guard let h = heard?.trimmingCharacters(in: .whitespacesAndNewlines), !h.isEmpty else { return }
         let bubble = HeardBubble(h, width: (w - inset.left - inset.right) * 0.86, lines: lines)
         content.addFullWidth(UI.hstack([UI.spacer(), bubble], spacing: 0, alignment: .top))
+    }
+
+    /// The steps it took, above the answer or the question.
+    private func addDoneSteps(_ steps: PlanProgress?) {
+        guard let p = steps, p.showsChecklist else { return }
+        let v = PlanChecklistView(width: w - inset.left - inset.right)
+        v.show(p)
+        content.addFullWidth(v)
     }
 
     /// The text column of a short reply in the card.
@@ -343,8 +382,9 @@ final class HUDView: NSView {
 
     /// A long reply: the whole width, scrolling when it is taller than the screen allows, and a
     /// button row like the other cards'.
-    private func addLongReply(_ reply: String) {
-        let text = ReplyTextView(ReplyText.attributed(reply), width: w - inset.left - inset.right, maxHeight: maxReplyHeight)
+    private func addLongReply(_ reply: String, below steps: PlanProgress?) {
+        let taken = steps.map { $0.showsChecklist ? CGFloat(min($0.steps.count, PlanChecklistView.maxSteps + 1)) * 21 + Space.m : 0 } ?? 0
+        let text = ReplyTextView(ReplyText.attributed(reply), width: w - inset.left - inset.right, maxHeight: max(180, maxReplyHeight - taken))
         content.addFullWidth(text)
         replyView = text
         let copy = GlassButton("Copy", style: .secondary, small: true)
@@ -365,7 +405,7 @@ final class HUDView: NSView {
     }
 
     /// The reply on show, for Copy Reply in the right-click menu.
-    var shownReply: String? { if case .done(let r, _)? = state { return r }; return nil }
+    var shownReply: String? { if case .done(let r, _, _)? = state { return r }; return nil }
 
     /// The long reply's words appear from the top down while the window opens.
     func revealReply() { if isReading { replyView?.reveal() } }
@@ -382,7 +422,7 @@ final class HUDView: NSView {
         t.font = .systemFont(ofSize: 13, weight: .semibold)
         if quiet { t.font = .systemFont(ofSize: 13, weight: .medium); t.textColor = .secondaryLabelColor }
         let s = HUDView.text(subtitle ?? "", .secondary, width: textWidth, lines: subtitleLines)
-        s.font = .systemFont(ofSize: 11.5)
+        s.font = .systemFont(ofSize: 12)
         s.isHidden = subtitle == nil || subtitle?.isEmpty == true
 
         let text = UI.vstack([t, s], spacing: 2, alignment: .leading)
@@ -430,7 +470,11 @@ final class HUDView: NSView {
         plan = p
         guard case .acting? = state else { return false }
         if let p = p, p.showsChecklist {
-            if let v = planView { return v.show(p) }
+            if let v = planView {
+                if v.plan?.trail == p.trail { return v.show(p) }
+                content.removeArrangedSubview(v)      // the brain's steps take the place of the done ones
+                v.removeFromSuperview()
+            }
             addPlanRow(p)
             return true
         }
@@ -449,7 +493,7 @@ final class HUDView: NSView {
             content.setCustomSpacing(Space.xs, after: step)
             content.setCustomSpacing(Space.s, after: r)
         } else {
-            content.setCustomSpacing(planView != nil ? Space.s : NSStackView.useDefaultSpacing, after: step)
+            content.setCustomSpacing(planView != nil && planView?.plan?.trail == false ? Space.s : NSStackView.useDefaultSpacing, after: step)
         }
     }
 
@@ -503,7 +547,7 @@ final class HUDView: NSView {
     private static func styleRole(_ l: NSTextField, _ n: ModelRoleNote) {
         if l.stringValue != n.line { l.stringValue = n.line }
         l.textColor = n.isInterruption ? .labelColor : .secondaryLabelColor
-        l.font = .systemFont(ofSize: 11, weight: n.isInterruption ? .medium : .regular)
+        l.font = .systemFont(ofSize: 12, weight: n.isInterruption ? .medium : .regular)
         l.setAccessibilityLabel(n.line)
     }
 
@@ -511,7 +555,11 @@ final class HUDView: NSView {
     private func addPlanRow(_ p: PlanProgress) {
         let v = PlanChecklistView(width: w - inset.left - inset.right)
         v.show(p)
-        if let row = aiRow, let i = content.arrangedSubviews.firstIndex(of: row) {
+        if p.trail, let step = stepRow, let i = content.arrangedSubviews.firstIndex(of: step) {
+            content.insertArrangedSubview(v, at: i)       // what is done comes before what it is on
+            v.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
+            content.setCustomSpacing(Space.xs, after: v)
+        } else if let row = aiRow, let i = content.arrangedSubviews.firstIndex(of: row) {
             content.insertArrangedSubview(v, at: i)
             v.widthAnchor.constraint(equalTo: content.widthAnchor).isActive = true
         } else {
@@ -591,10 +639,10 @@ final class HUDView: NSView {
         case .transcribing: return "Transcribing"
         case .acting(let step, _): return step
         case .confirming(let prompt, _): return "\(prompt). Say yes or no, or choose Confirm or Cancel."
-        case .done(let reply, _): return reply
+        case .done(let reply, _, _): return reply
         case .problem(let p): return [p.message, p.fix].compactMap { $0 }.joined(separator: " ")
         case .notice(let t, let d, _): return [t, d].compactMap { $0 }.joined(separator: ". ")
-        case .question(let q, let hint): return "VeloDive asks: \(q) \(hint)"
+        case .question(let q, _, _): return "VeloDive asks: \(q) Say your answer, or type it in the window."
         }
     }
 }

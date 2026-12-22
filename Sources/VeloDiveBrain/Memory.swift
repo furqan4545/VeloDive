@@ -47,7 +47,12 @@ struct MemoryFile: Codable {
 
 /// Main queue only (the file is written on a background queue).
 final class ConversationMemory {
-    static let shared = ConversationMemory(url: Paths.appSupport.appendingPathComponent("memory.json"))
+    /// VELODIVE_MEMORY (a file, for tests) keeps test jobs out of the person's memory, and their
+    /// answers out of the next test.
+    static let shared: ConversationMemory = {
+        if let p = ProcessInfo.processInfo.environment["VELODIVE_MEMORY"], !p.isEmpty { return ConversationMemory(url: URL(fileURLWithPath: p)) }
+        return ConversationMemory(url: Paths.appSupport.appendingPathComponent("memory.json"))
+    }()
 
     /// Prompt budget in characters for the recent requests kept word for word.
     static let recentBudget = 5000
@@ -168,6 +173,13 @@ final class ConversationMemory {
             if i % 2 == 1 { let x = v * 2; sum += x > 9 ? x - 9 : x } else { sum += v }
         }
         return sum % 10 == 0
+    }
+
+    /// The last request ended with VeloDive asking something: the next words are probably the answer.
+    var askedJustNow: Bool {
+        refreshFromDisk()
+        guard let e = file.entries.last, e.asked != nil else { return false }
+        return Date().timeIntervalSince1970 - e.at < 180
     }
 
     func add(_ e: MemoryEntry) {
@@ -339,11 +351,19 @@ final class ConversationMemory {
         }
         var lines: [String] = []
         var used = 0
-        for e in file.entries.reversed() {
-            let s = ConversationMemory.line(e, now: now)
+        // The model server keeps what it read, up to the first change: so the last few requests say
+        // "3 min ago", the older ones their date, and the list starts at every sixth request only.
+        // (22 Dec 2026: read afresh each time, this took Muse Glimmer 8-9 s per request.)
+        for (i, e) in file.entries.enumerated().reversed() {
+            let s = ConversationMemory.line(e, now: now, absolute: i < file.entries.count - 3)
             if !lines.isEmpty, used + s.count > ConversationMemory.recentBudget { break }
             lines.append(s)
             used += s.count
+        }
+        let first = file.entries.count - lines.count
+        if first > 0 {
+            let extra = (6 - (file.summarized + first) % 6) % 6
+            if lines.count - extra >= 6 { lines.removeLast(extra) }
         }
         if !lines.isEmpty {
             let left = file.entries.count - lines.count

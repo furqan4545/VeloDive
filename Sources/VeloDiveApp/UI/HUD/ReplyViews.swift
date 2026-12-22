@@ -10,7 +10,7 @@ import VeloDiveShared
 
 /// What the person said: a sky-tinted bubble against the trailing edge.
 final class HeardBubble: NSView {
-    static let font = NSFont.systemFont(ofSize: 12.5)
+    static let font = NSFont.systemFont(ofSize: 13)
     private static let pad = NSEdgeInsets(top: 6, left: 11, bottom: 7, right: 11)
 
     /// `width`: the most the bubble may take. It hugs shorter words. `lines`: 0 = all of them.
@@ -41,6 +41,106 @@ final class HeardBubble: NSView {
     }
     required init?(coder: NSCoder) { fatalError("not used") }
     override func hitTest(_ point: NSPoint) -> NSView? { nil }     // dragging the window works on it
+}
+
+/// The answer box under a question: click it and type, Return or Send sends, Esc closes the
+/// question. It never takes the keyboard by itself: the person may be typing in their own app.
+final class AnswerField: NSView, NSTextFieldDelegate {
+    static let placeholder = "Type your answer, or just say it"
+    private let field = AnswerTextField()
+    private let send = GlassButton("Send", style: .primary, small: true)
+    private let onSend: (String) -> Void
+    private let onChange: (String) -> Void
+    private let onEscape: () -> Void
+
+    init(draft: String, onChange: @escaping (String) -> Void, onEscape: @escaping () -> Void, onSend: @escaping (String) -> Void) {
+        self.onSend = onSend; self.onChange = onChange; self.onEscape = onEscape
+        super.init(frame: .zero)
+        translatesAutoresizingMaskIntoConstraints = false
+        field.font = .systemFont(ofSize: 13)
+        field.isBordered = false
+        field.drawsBackground = false
+        field.focusRingType = .none           // the box's own rim shows it (AnswerBox)
+        field.lineBreakMode = .byTruncatingHead
+        field.cell?.isScrollable = true
+        field.cell?.wraps = false
+        field.placeholderAttributedString = NSAttributedString(string: AnswerField.placeholder, attributes: [
+            .font: NSFont.systemFont(ofSize: 13), .foregroundColor: NSColor.secondaryLabelColor])
+        field.stringValue = draft
+        field.delegate = self
+        field.translatesAutoresizingMaskIntoConstraints = false
+        field.setAccessibilityLabel("Your answer")
+        field.setAccessibilityHelp("Return sends it. You can also say it.")
+        let box = AnswerBox()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(field)
+        field.onFocus = { [weak box] on in box?.focused = on }
+        box.onClick = { [weak field] in if let f = field { f.window?.makeKey(); f.window?.makeFirstResponder(f) } }
+        send.onPress = { [weak self] in self?.submit() }
+        send.isEnabled = !draft.isEmpty
+        let row = UI.hstack([box, send], spacing: Space.s, alignment: .centerY)
+        UI.pin(row, in: self)
+        NSLayoutConstraint.activate([
+            box.heightAnchor.constraint(equalToConstant: 32),
+            field.leadingAnchor.constraint(equalTo: box.leadingAnchor, constant: 10),
+            field.trailingAnchor.constraint(equalTo: box.trailingAnchor, constant: -10),
+            field.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        ])
+        box.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentHuggingPriority(.defaultLow, for: .horizontal)
+        field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
+    }
+    required init?(coder: NSCoder) { fatalError("not used") }
+
+    private func submit() {
+        let t = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
+        if !t.isEmpty { onSend(t) }
+    }
+
+    func controlTextDidChange(_ obj: Notification) {
+        send.isEnabled = !field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        onChange(field.stringValue)
+    }
+
+    func controlTextDidEndEditing(_ obj: Notification) { field.onFocus?(false) }
+
+    func control(_ control: NSControl, textView: NSTextView, doCommandBy selector: Selector) -> Bool {
+        switch selector {
+        case #selector(NSResponder.insertNewline(_:)): submit(); return true
+        case #selector(NSResponder.cancelOperation(_:)): onEscape(); return true
+        default: return false
+        }
+    }
+}
+
+final class AnswerTextField: NSTextField {
+    var onFocus: ((Bool) -> Void)?
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override var needsPanelToBecomeKey: Bool { true }
+    override func becomeFirstResponder() -> Bool {
+        let ok = super.becomeFirstResponder()
+        if ok { onFocus?(true) }
+        return ok
+    }
+}
+
+/// The box round the answer: a click anywhere in it starts typing; a sky rim while it has the keyboard.
+private final class AnswerBox: NSView {
+    var onClick: (() -> Void)?
+    var focused = false { didSet { needsDisplay = true } }
+    override var needsPanelToBecomeKey: Bool { true }
+    override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+    override func mouseDown(with event: NSEvent) { onClick?() }
+    override func resetCursorRects() { addCursorRect(bounds, cursor: .iBeam) }
+    override func draw(_ dirtyRect: NSRect) {
+        let line: CGFloat = focused ? 2 : 1
+        let p = NSBezierPath(roundedRect: bounds.insetBy(dx: line / 2, dy: line / 2), xRadius: 9, yRadius: 9)
+        Brand.answerFill.setFill()
+        p.fill()
+        p.lineWidth = line
+        (focused ? Brand.selectedRim : Brand.answerRim).setStroke()
+        p.stroke()
+    }
 }
 
 /// A reply as text: paragraphs, "- " and "1. " lists with hanging indents, **bold**, "# " headings.

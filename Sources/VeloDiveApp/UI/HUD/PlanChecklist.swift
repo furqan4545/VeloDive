@@ -14,7 +14,8 @@
 // No steps (or an empty array) clears the checklist. A plan of one step isn't shown: the step
 // line already says it.
 //
-// panels.md › HUD-style panels: "Keep HUDs small" — five lines at most, 11 pt; no colour:
+// panels.md › HUD-style panels: "Keep HUDs small" — five lines at most, 12.5 pt (11 was too small
+// to read from a normal distance and in recordings, 22 Dec 2026); no colour:
 // the current step is in labelColor, the others in secondaryLabelColor, and the marker's shape
 // (not its colour) says done / now / next. Motion: the checklist updates in place; a 0.15 s
 // crossfade when the current step moves, none with Reduce Motion (motion.md › "make motion
@@ -28,9 +29,14 @@ struct PlanProgress: Equatable {
     var steps: [String]
     /// 0-based index of the step being worked on; == steps.count when every step is done.
     var current: Int
+    /// Not a plan but what was done so far (the brain gave no steps): each line is a done one.
+    var trail = false
 
     /// Worth a checklist: two steps or more (one step is just the step line again).
-    var showsChecklist: Bool { steps.count >= 2 }
+    var showsChecklist: Bool { steps.count >= (trail ? 1 : 2) }
+
+    /// The same steps, all done.
+    var finished: PlanProgress { PlanProgress(steps: steps, current: steps.count, trail: trail) }
 
     /// Reads a `VeloDivePlan` notification's userInfo; nil = no plan (clear the checklist).
     static func parse(_ info: [AnyHashable: Any]?) -> PlanProgress? {
@@ -141,7 +147,7 @@ final class PlanChecklistView: NSView {
     /// The marker column is the HUD's visual column (22 pt), so markers sit under the spinner.
     static let markerColumn: CGFloat = 22
 
-    private let stack = UI.vstack([], spacing: 3, alignment: .leading)
+    private let stack = UI.vstack([], spacing: 5, alignment: .leading)
     private let textWidth: CGFloat
     private var lines: [(marker: PlanMarker, label: NSTextField)] = []
     private var summary: NSTextField?
@@ -174,12 +180,12 @@ final class PlanChecklistView: NSView {
             line.marker.state = state
             line.label.stringValue = p.steps[i]
             line.label.textColor = state == .current ? .labelColor : .secondaryLabelColor
-            line.label.font = .systemFont(ofSize: 11, weight: state == .current ? .medium : .regular)
+            line.label.font = .systemFont(ofSize: 12.5, weight: state == .current ? .semibold : .regular)
             line.label.setAccessibilityLabel("\(PlanChecklistView.spokenState(state)): \(p.steps[i])")
         }
         summary?.stringValue = summaryText ?? ""
         let shown = min(p.current + 1, p.steps.count)
-        setAccessibilityLabel("Plan, step \(shown) of \(p.steps.count)")
+        setAccessibilityLabel(p.current >= p.steps.count ? "\(p.steps.count) steps, all done" : "Steps, on \(shown) of \(p.steps.count)")
         // The step moved on: a short crossfade, so the change reads as progress (none with
         // Reduce Motion, and none when the lines were just built).
         if !reshape, let o = old, o != p, !A11y.reduceMotion {
@@ -230,6 +236,7 @@ final class PlanChecklistView: NSView {
 
     private static func line(width: CGFloat) -> NSTextField {
         let l = UI.label("", .secondary)
+        l.font = .systemFont(ofSize: 12.5)
         l.maximumNumberOfLines = 1
         l.lineBreakMode = .byTruncatingTail
         l.cell?.truncatesLastVisibleLine = true

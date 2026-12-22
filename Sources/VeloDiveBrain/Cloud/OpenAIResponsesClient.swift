@@ -70,7 +70,7 @@ final class OpenAIResponsesClient: LLMClient {
             let key = CloudStore.read().openAIKey
             DispatchQueue.global().async {
                 if let k = key, !k.isEmpty { done(.success(k)) }
-                else { done(.failure(VeloDiveError("Add an OpenAI API key in Settings › Brain first."))) }
+                else { done(.failure(VeloDiveError("Add an OpenAI API key in Settings › AI Model first."))) }
             }
         } else {
             ChatGPTSignIn.accessToken(force: forceRenew, completion: done)

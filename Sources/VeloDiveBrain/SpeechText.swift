@@ -89,6 +89,14 @@ enum SpeechText {
                                                   withTemplate: "$1 ")
     }
 
+    /// The words without "uh" and "um", everything else kept. (Live 22 Dec 2026: "Uh, turn the volume
+    /// down" went to the big model, 12 seconds instead of 0.3.)
+    static func withoutHesitations(_ raw: String) -> String {
+        let s = midFillers.stringByReplacingMatches(in: raw, range: NSRange(location: 0, length: (raw as NSString).length), withTemplate: "")
+            .trimmingCharacters(in: .whitespaces)
+        return s.isEmpty ? raw : s
+    }
+
     /// Curly quotes made straight, line breaks and tabs made spaces, runs of spaces collapsed.
     static func normalized(_ raw: String) -> String {
         let s = raw

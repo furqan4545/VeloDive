@@ -1,4 +1,4 @@
-// Online models in the app (Settings › Brain › Online Models): Sign in with ChatGPT, an OpenAI
+// Online models in the app (Settings › AI Model › Online Models): Sign in with ChatGPT, an OpenAI
 // or Claude API key, Use, Sign Out / Remove Key. Connecting one makes it plan and click; removing
 // the one in use hands both jobs back to the models on this Mac.
 
@@ -331,7 +331,7 @@ extension VeloDiveAppController {
     }
 }
 
-/// Settings keys for Settings › Brain's This Mac / Online choice.
+/// Settings keys for Settings › AI Model's This Mac / Online choice.
 enum BrainModeKeys {
     static let mode = "brain.mode"
     static let lastPlanner = "brain.lastCloudPlanner"

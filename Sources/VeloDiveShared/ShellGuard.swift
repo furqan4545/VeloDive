@@ -63,6 +63,9 @@ public enum ShellGuard {
     /// The command only looks (ls, find, cat, grep, echo, defaults read …): it changes no file.
     public static func onlyReads(_ command: String) -> Bool {
         guard case .allow(_, let used) = check(command), !used.isEmpty else { return false }
+        // `echo … > list.txt` and `cat a b > all.txt` write a file (>/dev/null is its own token).
+        if case .ok(let tokens) = lex(command.trimmingCharacters(in: .whitespacesAndNewlines), home: NSHomeDirectory()),
+           tokens.contains(where: { if case .file(_, .write) = $0 { return true }; return false }) { return false }
         return used.allSatisfy { p in
             switch programs[p] { case .read?, .print?, .defaults?: return p != "say"; default: return false }
         }
@@ -129,7 +132,57 @@ public enum ShellGuard {
             }
             used.append(name)
         }
+        if let why = feedsItself(tokens) { return .refuse(why) }
         return .allow(rebuild(tokens), used)
+    }
+
+    /// A command that eats what it writes never ends and fills the disk: writing into a file it is
+    /// reading (cat a b > b), or copying a folder into itself (cp -R A A/B). Both ran a test disk
+    /// full on 22 Dec 2026.
+    static func feedsItself(_ tokens: [Token]) -> String? {
+        var pipes: [[[Token]]] = [[[]]]
+        for t in tokens {
+            if case .op(let o) = t { if o == "|" { pipes[pipes.count - 1].append([]) } else { pipes.append([[]]) } }
+            else { pipes[pipes.count - 1][pipes[pipes.count - 1].count - 1].append(t) }
+        }
+        for pipe in pipes {
+            var reads: [(path: String, folder: Bool)] = [], writes: [String] = []
+            for cmd in pipe {
+                let (name, args) = parts(cmd), names = args.filter { !$0.text.hasPrefix("-") && !$0.text.isEmpty }
+                for case .file(let w, let how) in cmd {
+                    if how == .write { writes.append(absolute(w.text)) } else { reads.append((absolute(w.text), false)) }
+                }
+                if case .read? = programs[name] {
+                    // Only grep -r reads what is in a folder; ls, du and find only list it.
+                    let deep = name.hasSuffix("grep") && args.contains { $0.text.hasPrefix("-") && !$0.text.hasPrefix("--") && $0.text.lowercased().contains("r") || $0.text == "--recursive" }
+                    reads += names.flatMap { expand($0) }.map { ($0, deep) }
+                }
+                guard ["cp", "ditto"].contains(name), names.count >= 2, let last = names.last else { continue }
+                let dest = real(absolute(last.text))
+                for source in names.dropLast().flatMap({ expand($0) }) where FolderLook.item(source)?.folder == true {
+                    if dest == real(source) || dest.hasPrefix(real(source) + "/") {
+                        return "“\(FolderLook.name(source))” can't be copied into itself: that never ends. Copy it to a place outside that folder."
+                    }
+                }
+            }
+            for out in writes.map({ real($0) }) {
+                if let r = reads.first(where: { let p = real($0.path); return p == out || ($0.folder && out.hasPrefix(p + "/")) }) {
+                    return "That line reads “\(FolderLook.name(r.path))” and writes into it at the same time, which destroys it or never ends. Write to a new file first, then mv -f it over the old one."
+                }
+            }
+        }
+        return nil
+    }
+
+    /// The path without links, in the one spelling a Mac's disk makes of it. Works for what isn't there yet.
+    static func real(_ path: String) -> String {
+        var head = path, tail = ""
+        while head != "/", !head.isEmpty {
+            if let r = realpath(head, nil) { defer { free(r) }; head = String(cString: r); break }
+            tail = "/" + (head as NSString).lastPathComponent + tail
+            head = (head as NSString).deletingLastPathComponent
+        }
+        return (head + tail).precomposedStringWithCanonicalMapping.lowercased()
     }
 
     /// A short hint for a refused program the model is likely to try.

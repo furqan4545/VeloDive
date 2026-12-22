@@ -17,7 +17,7 @@ final class OpenAIClient: LLMClient {
         // Muse Glimmer reads a 1280 px screenshot plus the prompt at ~230 tokens/s on the M5 Pro
         // (6-7 s for 1 500 tokens) before its first token, and a long prompt takes longer.
         if model.isMuseGlimmer {
-            timeouts.firstByte = 120
+            timeouts.firstByte = 240      // as long as Understand.deadline: slower Macs need it
             timeouts.idle = 45
         }
     }
@@ -135,12 +135,17 @@ final class OpenAIClient: LLMClient {
         let session = Loopback.session(requestTimeout: 120)
         let name = model.name
         let t0 = nowMillis()
-        session.dataTask(with: Loopback.request(url, method: "POST", json: body, timeout: 120)) { _, response, error in
+        let info = model
+        session.dataTask(with: Loopback.request(url, method: "POST", json: body, timeout: 120)) { data, response, error in
             let code = (response as? HTTPURLResponse)?.statusCode ?? 0
             if error == nil && code == 200 {
                 Log.info("warmed \(name) in \(Int(nowMillis() - t0)) ms", "brain")
             } else {
                 Log.info("warm-up of \(name) failed (\(error?.localizedDescription ?? "HTTP \(code)"))", "brain")
+                // Its server is gone or stuck: started again now, while the person is still talking.
+                let gone = (error as NSError?)?.code == NSURLErrorCannotConnectToHost
+                let why = gone ? "isn't running" : data.flatMap { Loopback.serverMessage($0) } ?? ""
+                DispatchQueue.main.async { _ = BrainModule.modelFailed?(info, why) }
             }
             session.finishTasksAndInvalidate()
         }.resume()
@@ -190,8 +195,9 @@ final class OpenAIClient: LLMClient {
             "temperature": options.temperature,
             "max_tokens": maxTokens,
             "messages": messages.map { m -> [String: Any] in
-                guard !m.imagesJPEG.isEmpty else { return ["role": m.role.rawValue, "content": m.text] }
-                var parts: [[String: Any]] = m.imagesJPEG.map {
+                guard !m.imagesJPEG.isEmpty else { return ["role": m.role.rawValue, "content": m.lead + m.text] }
+                var parts: [[String: Any]] = m.lead.isEmpty ? [] : [["type": "text", "text": m.lead]]
+                parts += m.imagesJPEG.map {
                     ["type": "image_url", "image_url": ["url": "data:image/jpeg;base64," + $0.base64EncodedString()]]
                 }
                 parts.append(["type": "text", "text": m.text])

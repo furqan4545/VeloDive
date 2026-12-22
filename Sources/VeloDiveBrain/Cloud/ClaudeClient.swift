@@ -35,7 +35,7 @@ final class ClaudeClient: LLMClient {
                 completion: @escaping (Result<LLMUsage, Error>) -> Void) -> Cancellable {
         let call = CloudCall()
         guard let key = CloudStore.read().claudeKey, !key.isEmpty else {
-            DispatchQueue.global().async { completion(.failure(VeloDiveError("Add a Claude API key in Settings › Brain first."))) }
+            DispatchQueue.global().async { completion(.failure(VeloDiveError("Add a Claude API key in Settings › AI Model first."))) }
             return call
         }
         let turns = CloudTurns(messages)
@@ -120,7 +120,7 @@ final class ClaudeClient: LLMClient {
                 echo.finish(emit)
                 if stopReason == "refusal" {
                     Log.info("claude: refused (\(refusalWhy ?? "no reason given"))", "brain")
-                    completion(.failure(VeloDiveError("Claude declined this request. Try saying it another way, or use another model in Settings › Brain.")))
+                    completion(.failure(VeloDiveError("Claude declined this request. Try saying it another way, or use another model in Settings › AI Model.")))
                     return
                 }
                 // Only the reply's text counts (thinking isn't command lines); reaching the

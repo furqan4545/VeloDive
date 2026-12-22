@@ -49,7 +49,7 @@ enum PlannerPrompt {
     rm, rmdir, trash, touch, zip, unzip, tar, sips, textutil, open, echo (and > to write a file), defaults read; pipes work: \
     ls -1 "$HOME/Desktop" | grep -i '^Screenshot' | head -40. Quote \
     paths with spaces and write $HOME, not ~, inside quotes: mv "$HOME/Desktop/a b.png" "$HOME/Desktop/Memes/". mv and \
-    cp never overwrite (add -f to replace). No sudo, $(…), variables other than $HOME, or other programs)
+    cp never overwrite (-f replaces: only when they asked to replace that file, else ask them with say …?). A file that could be anywhere: mdfind -name "lease" | head. No sudo, $(…), variables other than $HOME, or other programs)
     wait <seconds>         (at most 30; for "after 15 seconds" write wait 15)
     waitfor <words> [secs] (wait until a NEW button or text with those words appears, at most 90 s: waitfor Skip 30; \
     it may also be the line right after an action: press #5 then waitfor Saved)
@@ -235,6 +235,8 @@ enum PlannerPrompt {
         var earlier: [String] = []
         /// The run lines since the last turn: "$ command", "(exit N)", then their output.
         var commandOutputs: [String] = []
+        /// The steps the person sees in the window; the reply names the one it is on.
+        var shownSteps: [String] = []
     }
 
     /// "Friday, December 18, 2026, 11:42 PM" in this Mac's language and format.
@@ -297,11 +299,20 @@ enum PlannerPrompt {
                     note = "The web page itself is not in this list: "
                         + (t.screenshot != nil ? "use click x y on the picture." : (t.visionAvailable ? "write look to see it." : "use keys."))
                 }
+                // Finder's sidebar names every row twice, as a row and as the cell in it.
+                var doubles = 0
+                listed.elements = listed.elements.enumerated().filter { i, e in
+                    guard e.role == "cell", !e.title.isEmpty, i > 0 else { return true }
+                    let row = listed.elements[i - 1]
+                    guard ["treeitem", "row"].contains(row.role), row.title == e.title else { return true }
+                    doubles += 1
+                    return false
+                }.map { $0.element }
                 let capped = BrowserScreen.capTabs(listed.elements, request: t.request)
                 listed.elements = capped.kept
                 let picked = pick(listed, request: t.request, screenshot: coordinates,
                                   budget: t.sharing ? sharedElementTokenBudget : elementTokenBudget)
-                let total = s.elements.count
+                let total = s.elements.count - doubles
                 if picked.isEmpty {
                     l.append("Elements: none useful listed.")
                 } else if picked.count < total || s.truncated {
@@ -391,6 +402,10 @@ enum PlannerPrompt {
                   + "Write it as: first line check ok, or check wrong <what is wrong> (did your LAST action do what you wanted?), "
                   + "then done, or the ONE action (or several run lines). If your last action went wrong and the request isn't done, the next step "
                   + "is the one that fixes it (close, go back, undo). Add note <fact> to remember things."))
+            if !t.shownSteps.isEmpty {
+                l.append("The person sees these steps: " + t.shownSteps.enumerated().map { "\($0.offset + 1) \(oneLine($0.element))" }.joined(separator: "; ")
+                    + ". Just before your action write one more line, step <number>: the one the action is for.")
+            }
         }
         return l.joined(separator: "\n")
     }

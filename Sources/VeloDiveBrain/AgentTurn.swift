@@ -214,9 +214,9 @@ extension AgentRun {
         // No turn limit (21 Dec 2026, the user: "there should be no limit"): a run goes on until
         // it's done or the person stops it (Stop, "stop", Esc twice). It stops by itself only when
         // it's stuck: six turns in a row whose actions changed nothing on screen.
-        if lookingTurns >= AgentRun.lookingStop {
+        if lookedEnough {
             Log.info("turn \(turnNumber): only listed files for \(lookingTurns) turns; stopping", "brain")
-            finish(false, "Stopped: I only listed files for \(lookingTurns) steps in a row and moved nothing more.")
+            finish(false, "Stopped: I looked through files for \(lookingTurns) steps in a row and got no further.")
             return
         }
         if turnNumber - lastProgressTurn > AgentRun.stuckTurns {
@@ -224,6 +224,20 @@ extension AgentRun {
             finish(false, "Stopped: nothing changed for \(AgentRun.stuckTurns) steps"
                    + (plan.map { " (stuck at step \(min($0.current + 1, $0.steps.count)) of \($0.steps.count): \(TaskPlan.goal($0.currentStep ?? ""))" } ?? "") + ".")
             return
+        }
+        if circleSteps >= AgentRun.circleLimit {
+            Log.info("turn \(turnNumber): the same steps came round again on the same screens\(circleTold >= 2 ? "; stopping" : "")", "brain")
+            if circleTold >= 2 {
+                finish(false, "Stopped: the same steps kept leading back to the same screen" + (lastActed.map { " (last: \($0.line))" } ?? "") + ".")
+                return
+            }
+            circleTold += 1
+            circleSteps = 0
+            lap = []
+            feedback.append("You are going in a circle: the same steps came round again on exactly the same screens and led back "
+                            + "here. Unless each round really does the next item of the job, that way is closed: don't open or press those again. "
+                            + "Reach the goal another way (another app, the website in the browser, a run line). "
+                            + "If only the person can unblock it, write say with what blocks you in plain words.")
         }
         turnStartedAt = nowMillis()
         let fresh = handoverSnapshot.flatMap { nowMillis() - $0.timestamp < 1500 ? $0 : nil }
@@ -564,7 +578,9 @@ extension AgentRun {
         // went in, whatever the element list and the whole-screen picture say. Live 20 Dec: a
         // YouTube page in Edge, behind another window, scrolled 15 rows; the list (tabs only) and
         // the screen didn't show it, the model was told "Nothing changed" and scrolled twice more.
-        let repeatedRun: Bool = { if case .shell = rec.action { return lastShellRepeated }; return false }()
+        let repeatedRun: Bool = {
+            switch rec.action { case .shell, .lookFiles: return lastShellRepeated; default: return false }
+        }()
         if rec.result.verified == true, !change.changed, !repeatedRun {
             change = ChangeSummary.Result(
                 text: "Your last action went in: VeloDive read its effect back (\(ChangeSummary.clip(rec.result.message, 140))). "
@@ -670,6 +686,10 @@ extension AgentRun {
         let currentFacts = turnFacts ?? (config.dryRun ? [] : (AgentRun.factsProvider?(targetPID ?? snap.pid) ?? []))
         turnFacts = nil
         lastFacts = currentFacts
+        // Muse Glimmer reads again only what comes after the first change, and the picture is new
+        // every turn: the how-to goes ahead of it (22 Dec 2026: about 5 s of reading saved a turn).
+        let about = [config.text, plan?.currentStep ?? "", feedback.joined(separator: " "), history.suffix(2).joined(separator: " ")]
+        let howToLead = Understand.leads(client) ? HowTo.block(for: about, keeping: &howTosRead).map { $0 + "\n\n" } ?? "" : ""
         let user = PlannerPrompt.userMessage(PlannerPrompt.Turn(
             request: config.text, mode: config.mode, snapshot: snap, history: history, feedback: feedback,
             turn: turnNumber, maxTurns: maxTurnsNow, screenshot: shot,
@@ -683,9 +703,9 @@ extension AgentRun {
             facts: currentFacts,
             // What this turn is about decides which how-to entries come along: the request, the
             // step, and the last result ("Nothing moved in Edge" brings the scroll entry).
-            howTo: HowTo.block(for: [config.text, plan?.currentStep ?? "", feedback.joined(separator: " "),
-                                     history.suffix(2).joined(separator: " ")]),
-            earlier: earlier, commandOutputs: commandOutputs))
+            howTo: howToLead.isEmpty ? HowTo.block(for: about) : nil,
+            earlier: earlier, commandOutputs: commandOutputs, shownSteps: plan == nil ? shownSteps?.steps ?? [] : []))
+        if !commandOutputs.isEmpty || pendingSheet != nil { shownOutputs = commandOutputs; shownSheet = pendingSheet }
         commandOutputs = []
         emit(.timing("prompt", nowMillis() - tPrompt))
         feedback = []
@@ -709,7 +729,7 @@ extension AgentRun {
         }
         pendingSheet = nil
         let messages = [ChatMessage(role: .system, text: PlannerPrompt.system),
-                        ChatMessage(role: .user, text: userText, imagesJPEG: images)]
+                        ChatMessage(role: .user, text: userText, imagesJPEG: images, lead: howToLead)]
         emit(.thinking("Asking \(client.model.name)"))
         if let shot = shot {
             Log.info("turn \(t.number): \(shared ? "screen shared" : "looked"), picture \(shot.pixelWidth)x\(shot.pixelHeight) "
@@ -723,7 +743,7 @@ extension AgentRun {
             }
             NotificationCenter.default.post(name: Notification.Name("VeloDiveAIView"), object: nil, userInfo: info)
         }
-        Log.debug("turn \(t.number) prompt:\n\(user)", "brain")
+        Log.debug("turn \(t.number) prompt:\n\(howToLead)\(user)", "brain")
         stream = client.stream(messages: messages, options: options, onDelta: { [weak self, weak t] piece in
             DispatchQueue.main.async {
                 guard let self = self, let t = t else { return }
@@ -948,11 +968,9 @@ extension AgentRun {
         // line joined by " | " (the history format). Each part is its own line, except a shell
         // pipe inside a run line ("run ls -1 x | grep y"): cutting it there ran only `ls` and the
         // model listed the Desktop 14 times (22 Dec).
-        if line.contains(" | ") {
-            for part in AgentRun.joinedParts(line) { acceptOne(part, t) }
-            return
-        }
-        acceptOne(line, t)
+        // "step 1: run ls …": the step mark and the command written as one line. Read as only a mark,
+        // the command was dropped and the turn did nothing (live 22 Dec 2026, photos by month).
+        for part in AgentRun.joinedParts(line) { acceptOne(part, t) }
     }
 
     private func acceptOne(_ line: String, _ t: TurnState) {
@@ -986,6 +1004,11 @@ extension AgentRun {
             t.inThinking = false
             trimmed = String(trimmed[end.upperBound...]).trimmingCharacters(in: .whitespaces)
             if trimmed.isEmpty { return }
+        }
+        // "step 2": which of the steps the person sees this turn is for (the window's marks).
+        if let n = AgentRun.stepNumber(trimmed) {
+            onStep(n)
+            return
         }
         // "check ok" / "check wrong the email is to Brenda": the model's verdict on its last
         // action, from the new picture. A mistake goes into its memory so it fixes it.
@@ -1133,6 +1156,7 @@ extension AgentRun {
                 return
             }
         }
+        if AgentRun.stepNumber(line) != nil { return }
         if AgentRun.memoryLine(line, keyword: "check") != nil || AgentRun.memoryLine(line, keyword: "note") != nil
             || AgentRun.thought(line) != nil {
             let open = t.followUp
@@ -1443,7 +1467,7 @@ extension AgentRun {
             let secs = min(max(s, 0), CommandParser.maxWait)
             t.waited = true
             settledShot = nil       // the next turn needs a picture taken after the wait
-            emit(.step(action))
+            emit(.step(action, action.humanDescription))
             history.append("wait \(secs)")
             DispatchQueue.main.asyncAfter(deadline: .now() + (config.dryRun ? 0 : secs)) { [weak self] in
                 guard let self = self, !self.finished else { return }
@@ -1489,6 +1513,20 @@ extension AgentRun {
             refuseLine(line, why, t)
             next(false)
             return
+        }
+        // Files this run put somewhere itself, about to be moved on: asked once.
+        if case .shell(let c) = action, !filesPut.isEmpty, !filesPutTold, ShellGuard.programsIn(c).contains("mv") {
+            let full = c.replacingOccurrences(of: "$HOME", with: NSHomeDirectory())
+            if let p = filesPut.first(where: { p in
+                let dir = (p as NSString).deletingLastPathComponent
+                return full.contains(p) || full.contains(dir + "/\"*") || full.contains(dir + "/*")
+            }) {
+                filesPutTold = true
+                refuseLine(line, "you put “\((p as NSString).lastPathComponent)” into “\((p as NSString).deletingLastPathComponent)” yourself, in this same task. "
+                           + "If that is the folder they asked for, the job is finished: write done. Only if it is really the wrong place, write the line once more", t)
+                next(false)
+                return
+            }
         }
         // The screen changed between the look and this line (a window or dialog appeared): its
         // #N and x y may point at something else now. Nothing is sent; the next turn sees it.
@@ -1550,7 +1588,12 @@ extension AgentRun {
             watcher.watch(pid: targetPID ?? snap.pid, seconds: 5)
             if case .watch = action { watchAsked = actionStart }
         }
-        perform(action, line: line, fromUser: false, snapshot: view, screenshot: t.screenshot) { [weak self] result in
+        // "click 830 512 Send": the model's own word for it counts too, in an app that lists nothing there.
+        // (As a picture's name, so that the Dock's Trash still opens without a question.)
+        var ask: String?
+        if case .click(_, .left, _) = action, case .command(.labeledClick(_, _, let name, _, _)) = CommandParser.parse(rawLine),
+           case .confirm(let q) = Safety.named(name, role: "image", view) { ask = q }
+        perform(action, line: line, fromUser: false, askFirst: ask, snapshot: view, screenshot: t.screenshot) { [weak self] result in
             guard let self = self, !self.finished else { return }
             self.lastActionEndedAt = nowMillis()
             if AgentRun.isTimeout(result) {
@@ -1573,6 +1616,7 @@ extension AgentRun {
                     self.actionTrail.append((trailKey, sig))
                     if self.actionTrail.count > 6 { self.actionTrail.removeFirst(self.actionTrail.count - 6) }
                 }
+                self.countCircle(action, snap)
                 self.actedSinceBaseline = true
                 if case .click(.global(let x, let y), _, _) = action { self.lastClick = (CGPoint(x: x, y: y), sig) } else { self.lastClick = nil }
                 // Judged next turn against the new screen (judgeLastAction).
@@ -1602,7 +1646,7 @@ extension AgentRun {
                     t.unconfirmed.append(action)
                 }
                 switch action {
-                case .type, .typeInto: t.typed = true
+                case .type(let s), .typeInto(_, let s): t.typed = true; self.lastRunTyped = s
                 default: break
                 }
                 t.noteFocus(after: action)
@@ -1763,7 +1807,7 @@ extension AgentRun {
         t.ended = true
         Log.info("turn \(t.number) model wrote: \(t.modelLines.map { AgentRun.redacted($0, t.current) }.joined(separator: " | "))"
                  + " (\(Int(nowMillis() - turnStartedAt)) ms look-to-act)", "brain")
-        if let e = t.error { finish(false, e); return }
+        if let e = t.error { finish(false, config.planner.flatMap { BrainModule.modelFailed?($0.model, e) } ?? e); return }
         let acted = !t.acted.isEmpty
         if config.dryRun && !t.looked && (acted || !t.said.isEmpty) {
             // Nothing really happened, so the screen won't change: one turn shows the plan.
@@ -1796,6 +1840,16 @@ extension AgentRun {
             Log.info("turn \(t.number): done/next refused — \(why)", "brain")
             feedback.append("Not done yet: \(why)")
             history.append("done -> not accepted: \(PlannerPrompt.clip(why, 120))")
+            DispatchQueue.main.async { [weak self] in self?.nextTurn() }
+            return
+        }
+        // Files it left behind, an ending that got lost, a command that changed nothing: a done written
+        // in the same turn as the command was written before anyone looked. It reads the facts first;
+        // what it decides then counts.
+        if claim != nil, openFactsTurn == t.number, plan.map({ $0.isLastStep || $0.finishedAll }) ?? true {
+            Log.info("turn \(t.number): done waits, the folders show something open", "brain")
+            history.append("done -> not yet: read what VeloDive found in the folders")
+            countProgress(t, acted: acted)
             DispatchQueue.main.async { [weak self] in self?.nextTurn() }
             return
         }
@@ -1833,6 +1887,15 @@ extension AgentRun {
             // A question for the user: the question card, and the next words are the answer.
             if text.trimmingCharacters(in: .whitespacesAndNewlines).hasSuffix("?") {
                 askUser(text)
+                return
+            }
+            // "I moved them all": a spoken answer claims a job done as much as `done` does. Held once.
+            if changedSomething, sayHeldTurn != t.number - 1, !AgentRun.reportsFailure(text), let why = claimProblem() {
+                sayHeldTurn = t.number
+                Log.info("turn \(t.number): the answer waits: \(why)", "brain")
+                feedback.append("Not done yet: \(why)")
+                history.append("say -> not accepted: \(PlannerPrompt.clip(why, 120))")
+                DispatchQueue.main.async { [weak self] in self?.nextTurn() }
                 return
             }
             finish(!AgentRun.reportsFailure(text), text)
@@ -1884,6 +1947,26 @@ extension AgentRun {
                 // of waiting for `next` (live: Qwen wrote check ok, then typed the text again).
                 // The same checks as for `next` (it used to skip them).
                 if !lastActionFailed && actedEver {
+                    // The last thing it did was look at files, so "check ok" may only be about what it
+                    // saw. Live 22 Dec: "check ok, the folder has 12 photos. Next I need to see what each
+                    // shows", no command, and VeloDive said "Done" with nothing renamed. Ask once; a
+                    // second "check ok" means yes, unless nothing was changed in the whole run.
+                    if lookedLast, !(changedSomething && askedIfDoneTurn == t.number - 1) {
+                        askedIfDoneTurn = t.number
+                        if !changedSomething { uselessTurns += 1 }
+                        Log.info("turn \(t.number): bare check ok right after looking; asking if everything is done", "brain")
+                        if uselessTurns >= 3 {
+                            finish(false, "Stopped: it only looked at the files and wrote no next step.")
+                            return
+                        }
+                        feedback.append("You looked at the files, and your reply had no command. Is everything they asked for done? "
+                                        + "If yes, write done with a short summary (or `say` the answer, if they asked a question). "
+                                        + "If not, write the next command now.")
+                        commandOutputs = shownOutputs
+                        pendingSheet = shownSheet
+                        DispatchQueue.main.async { [weak self] in self?.nextTurn() }
+                        return
+                    }
                     if autoTickedTurn == t.number {
                         // An acknowledgment of the action code already ticked off: on to the next turn.
                         DispatchQueue.main.async { [weak self] in self?.nextTurn() }
@@ -2000,9 +2083,10 @@ extension AgentRun {
     private func claimProblem() -> String? {
         if lastActionFailed { return "the last action failed. Look at the screen and fix that first." }
         let lastStep = plan.map { $0.isLastStep || $0.finishedAll } ?? true
+        if lastStep, let open = files.question(config.text) { return open }
         let text = lastStep ? config.text : (plan?.currentGoal ?? config.text)
         let shown = (snapshot?.elements ?? []).flatMap { [$0.title, $0.value ?? ""] }.filter { !$0.isEmpty }
-        if factsRefusals < 2, let why = AgentRun.factsContradict(text, lastFacts, shown: shown) {
+        if factsRefusals < 2, let why = AgentRun.factsContradict(text, lastFacts, shown: shown, typed: lastRunTyped) {
             factsRefusals += 1
             return why
         }
@@ -2318,7 +2402,7 @@ extension AgentRun {
         guard CommandParser.startsCommand(line) else { return true }
         guard let first = line.first, first.isUppercase else { return false }
         let word = line.prefix { $0.isLetter }.lowercased()
-        return !["done", "next", "finish", "finished", "complete", "say", "check", "note", "thought"].contains(word)
+        return !["done", "next", "finish", "finished", "complete", "say", "check", "note", "thought", "step"].contains(word)
     }
 
     /// "check ok | run ls -1 x | grep -i y | done" → ["check ok", "run ls -1 x | grep -i y", "done"].
@@ -2328,16 +2412,27 @@ extension AgentRun {
     static func joinedParts(_ line: String) -> [String] {
         var out: [String] = []
         for part in line.components(separatedBy: " | ") {
-            guard let last = out.last else { out.append(part); continue }
+            guard let last = out.last else { out += splitStep(part); continue }
             let kind = lineKind(last)
             let inQuotes = kind == .run && last.filter { $0 == "\"" }.count % 2 == 1
             if kind != .other && (inQuotes || !CommandParser.startsCommand(part)) {
                 out[out.count - 1] = last + " | " + part
             } else {
-                out.append(part)
+                out += splitStep(part)
             }
         }
         return out
+    }
+
+    /// "step 2: run mkdir x" → ["step 2", "run mkdir x"], and "step 2: Move the files" → ["step 2"]:
+    /// the words of the step itself are not a command. Commands are bare lowercase words, the
+    /// steps' own words start with a capital ("Open Flat lease.txt" must not open an app).
+    static func splitStep(_ part: String) -> [String] {
+        guard let r = part.range(of: #"^\s*\**[Ss]tep\s+\d+\**\s*[:.\-–—)]*\**\s+(?=\S)"#, options: .regularExpression) else { return [part] }
+        let mark = part[r].trimmingCharacters(in: CharacterSet(charactersIn: " :.-–—)*"))
+        let rest = String(part[r.upperBound...])
+        guard rest.first?.isLowercase == true, CommandParser.startsCommand(rest) else { return [mark] }
+        return [mark, rest]
     }
 
     private enum LineKind { case run, text, other }
@@ -2356,6 +2451,12 @@ extension AgentRun {
         guard l.hasPrefix(keyword + ":") || l.hasPrefix(keyword + " ") || l.hasPrefix(keyword + "-") else { return nil }
         let rest = line.dropFirst(keyword.count).trimmingCharacters(in: CharacterSet(charactersIn: " :-"))
         return rest.isEmpty ? nil : rest
+    }
+
+    /// "step 2" (also "Step 2:"), and nothing else on the line.
+    static func stepNumber(_ line: String) -> Int? {
+        guard let r = memoryLine(line, keyword: "step") else { return nil }
+        return Int(r.trimmingCharacters(in: CharacterSet(charactersIn: " .:*")))
     }
 
     /// Adds a fact to the run's memory (no duplicates, the newest 12 kept).
@@ -2382,6 +2483,43 @@ extension AgentRun {
     static func freeKey(_ a: Action) -> String? {
         guard case .key(let k) = a else { return nil }
         return "freekey:" + k.lowercased().replacingOccurrences(of: " ", with: "")
+    }
+
+    /// Counts a step that was done before on exactly the same screen; anything new starts over.
+    /// Only pressing listed controls, opening apps and run lines count. A click on a point or a key
+    /// done before says nothing either way: a page or game that isn't in the list can have moved on.
+    /// The same step twice in a row isn't a circle ("skip five songs").
+    func countCircle(_ action: Action, _ snap: ScreenSnapshot) {
+        // A list that is nearly empty, or cut short, can't tell one screen from the next.
+        guard snap.axAvailable, snap.elements.count >= 3, snap.elements.count < 300 else { return }
+        // Moving on to the next thing in a way the list may not show.
+        var movedOn = false
+        switch action {
+        case .draw, .drag, .mouse(.up, _), .scroll: movedOn = true
+        case .key(let k): movedOn = ["up", "down", "left", "right", "tab", "pageup", "pagedown"].contains(k.lowercased())
+        default: break
+        }
+        if movedOn { lap = []; circleSteps = 0; return }
+        var key: String
+        var counts = true
+        switch action {
+        case .shell(let c): key = "run:" + c
+        case .open(let a), .switchTo(let a): key = "open:" + a.lowercased()
+        default:
+            guard let k = AgentRun.repeatKey(action, in: snap) else { return }
+            key = k
+            if case .press = action {} else { counts = false }
+        }
+        var h = Hasher()
+        h.combine(AgentRun.structureSignature(snap))
+        for e in snap.elements where !e.role.contains("slider") && !e.role.contains("progress") { h.combine(e.value) }
+        key += "|\(h.finalize())"
+        defer { lastStepSeen = key }
+        if stepsSeen.insert(key).inserted {
+            lap = []; circleSteps = 0
+        } else if counts, key != lastStepSeen, !lap.insert(key).inserted {
+            circleSteps = AgentRun.circleLimit
+        }
     }
 
     /// The screen's shape without values: window, roles, labels, focus. A playing video's time and

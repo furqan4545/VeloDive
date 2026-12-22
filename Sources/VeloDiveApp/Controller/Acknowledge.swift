@@ -45,7 +45,7 @@ extension VeloDiveAppController {
             // Other lines ("Asking …", "Planning with …") are progress, not understanding.
             if detail.hasPrefix("Understood:") { sayWaitingAcknowledgement() }
             else if detail.hasPrefix("Going on with:") { ackWaiting = nil }
-        case .step(let action):
+        case .step(let action, _):
             // Its first step (the understanding step is off): work starts, unless the step is a
             // question or answer for the person.
             if case .say = action { ackWaiting = nil } else { sayWaitingAcknowledgement() }

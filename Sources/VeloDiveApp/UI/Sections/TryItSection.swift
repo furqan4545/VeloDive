@@ -40,7 +40,7 @@ final class TryItSection: SectionView {
             example("“open youtube.com”", "Opens a website"),
             example("“new tab”, “scroll down”, “undo”", "Presses the keys for you"),
             example("“search the web for pasta recipes”", "Searches in your browser"),
-            example("“reply to this email saying I'm in”", s.planner == nil ? "Needs a local model (step 3)" : "Plans the steps with \(s.planner!.name)"),
+            example("“reply to this email saying I'm in”", s.planner == nil ? "Needs a model that can see your screen (step 3)" : "Plans the steps with \(s.planner!.name)"),
         ])
         views.append(examples)
         views.append(gap(Space.xs))

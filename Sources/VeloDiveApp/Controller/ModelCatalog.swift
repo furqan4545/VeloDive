@@ -1,4 +1,4 @@
-// The models VeloDive offers in Settings › Brain: name, maker, what each is good at, published
+// The models VeloDive offers in Settings › AI Model: name, maker, what each is good at, published
 // scores, download size and the Ollama name to pull. VeloDiveApp can't import VeloDiveBrain, so the
 // composition root (Sources/VeloDive/main.swift) may hand in the Brain module's own catalog with
 // VeloDiveAppController.setModelCatalog(_:); until it does, `ModelChoice.builtIn` is used.
@@ -131,6 +131,7 @@ enum ModelNames {
             return m.server == .chatGPT ? name + " (ChatGPT plan)" : name
         }
         if let c = choice(for: m, in: catalog) { return c.name }
+        if m.name.lowercased().contains("muse-glimmer-1.5") { return LocalModel.glimmer.name }
         if m.name.lowercased().hasPrefix("hf.co/"), let last = m.name.split(separator: "/").last {
             return String(last)
         }

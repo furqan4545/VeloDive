@@ -38,11 +38,15 @@ enum WindowList {
         return list.first { $0.pid == pid && $0.layer == 0 && $0.alpha > 0 && $0.bounds.contains(p) }?.id
     }
 
+    /// The pointer itself is a window at times (a large one, or while the screen is recorded): resting on
+    /// a button it doesn't cover it (live 22 Dec: "a window covers DeafButton", nothing was clicked).
+    private static let pointerLevel = Int(CGWindowLevelForKey(.cursorWindow))
+
     /// The top-most visible window at `p`, skipping our own windows. Menus, panels and
     /// the menu bar count; click-through overlays do not (recent macOS keeps display-sized
     /// transparent windows of the Dock and MenuBarAgent above everything).
     static func topWindow(at p: CGPoint, in list: [WindowInfo], skipping own: pid_t = RunningApps.ownPID) -> WindowInfo? {
-        return list.first { $0.pid != own && $0.alpha > 0 && $0.bounds.contains(p) && $0.bounds.width > 1 && !isOverlay($0) }
+        return list.first { $0.pid != own && $0.alpha > 0 && $0.bounds.contains(p) && $0.bounds.width > 1 && !isOverlay($0) && $0.layer < pointerLevel }
     }
 
     /// The owner of the top-most normal (layer 0) window at `p`, skipping ours.

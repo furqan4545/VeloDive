@@ -26,7 +26,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // the Brain then diffs its own pictures), so "that click changed nothing" is only said when true.
         let agent = RunHookedAgent(BrainModule.makeAgent(screen: screen, executor: executor, settings: settings,
                                                          settler: ControlSettler(screen),
-                                                         screenChanged: { ControlModule.screenChangedSinceLastAction() }))
+                                                         screenChanged: { ControlModule.screenChangedSinceLastAction() },
+                                                         nothingMoved: { ControlModule.nothingMovedSinceLastAction(for: $0) }))
         let deps = AppDependencies(
             permissions: ControlModule.makePermissions(),
             recorder: SpeechModule.makeRecorder(),
@@ -50,10 +51,18 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BrainModule.factsProvider = { ControlModule.appFacts(pid: $0) }
         BrainModule.waitForProvider = { ControlModule.waitForElement(pid: $0, label: $1, seconds: $2, baseline: $3, completion: $4) }
         BrainModule.backgroundClickIgnored = { ControlModule.backgroundClickIgnored(pid: $0) }
+        BrainModule.underPointProvider = { ControlModule.controlsUnder($0, pid: $1) }
         BrainModule.snapProvider = { ControlModule.snapToLabel(point: $0, label: $1, preferPID: $2, radius: 150) }
+        BrainModule.quickScreenProvider = { ControlModule.quickScreen(pid: $0, completion: $1) }
+        // --render-ui draws PNGs and exits, --install-model checks one download (ModelInstallCheck.swift).
+        let checking = CommandLine.arguments.contains("--render-ui") || CommandLine.arguments.contains("--install-model")
+        if !checking { BrainModule.startQuickPicks() }
         let c = VeloDiveAppController(deps: deps, settings: settings)
         controller = c
         executor.onWaiting = { [weak c] waiting in c?.waitingForUser(waiting) }
+        BrainModule.noModelMessage = { [weak c] in c?.noModelMessage }
+        BrainModule.modelFailed = { [weak c] in c?.modelFailed($0, $1) }
+        BrainModule.quickPicksFailed = { [weak c] in c?.quickPicksFailed($0) }
         c.setModelCatalog(appModelCatalog())
         // status.json (--allow-cli) also says whether the live view of the screen is running.
         c.statusExtras = {
@@ -62,8 +71,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         c.start(arguments: CommandLine.arguments)
         // Live view of the app VeloDive works in (macOS 12.3+, nothing before): pictures for the AI
         // are its newest frame. It follows Screen Recording and the Screen sharing setting by
-        // itself and stops when VeloDive quits. Not while --render-ui draws PNGs and exits.
-        if !CommandLine.arguments.contains("--render-ui") { ControlModule.startLiveStream() }
+        // itself and stops when VeloDive quits.
+        if !checking { ControlModule.startLiveStream() }
     }
 
     /// The Brain's model list (VisionModelCatalog) in the app's own type: VeloDiveApp can't import
@@ -84,6 +93,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     /// willTerminate observer stops the agent, mic and keys.)
     func applicationWillTerminate(_ notification: Notification) {
         SpeechModule.prepareForExit()
+        BrainModule.stopQuickPicks()
     }
 
     /// Closing the last window (Settings, the setup guide) must not quit a menu bar app.
@@ -131,6 +141,8 @@ final class RunHookedAgent: AgentRunning {
 
     func cancel() { inner.cancel() }
     func cancelForNewWords() { inner.cancelForNewWords() }
+    func prepare() { inner.prepare() }
+    func quickPicksChanged() { inner.quickPicksChanged() }
     func setModels(planner: LLMClient?, vision: LLMClient?) { inner.setModels(planner: planner, vision: vision) }
     var memoryStatus: String { return inner.memoryStatus }
     func memoryReadableFile() -> URL? { return inner.memoryReadableFile() }

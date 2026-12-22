@@ -13,7 +13,16 @@ import Darwin
 import VeloDiveShared
 
 extension Executor {
+    /// The command, and what it did to the folders it names (FileChanges.swift).
     func shell(_ command: String, _ s: Step) -> ActionResult {
+        guard !s.dryRun else { return runShell(command, s) }
+        let w = ShellWatch.around(command) { runShell(command, s) }
+        guard var r = w.result else { return ActionResult(ok: false, message: w.refused ?? "It didn't run.", verified: false) }
+        r.changes = w.changes
+        return r
+    }
+
+    private func runShell(_ command: String, _ s: Step) -> ActionResult {
         let line: String, programs: [String]
         switch ShellGuard.check(command) {
         case .refuse(let why):
@@ -57,7 +66,7 @@ extension Executor {
         if !skipped.isEmpty {
             let names = skipped.prefix(3).map { String($0.dropLast(" not overwritten".count)) }.joined(separator: ", ")
             return ActionResult(ok: false, message: "Not moved or copied, because a file with that name is already there: \(names)"
-                                + (skipped.count > 3 ? " and \(skipped.count - 3) more" : "") + ". Rename it, or use -f to replace it.",
+                                + (skipped.count > 3 ? " and \(skipped.count - 3) more" : "") + ". Did they ask to replace it? Then use -f. If not, ask them: say … is already there. Replace it, or use another name?",
                                 verified: false, millis: r.millis, output: out, exitCode: r.exitCode)
         }
         // grep and diff answer "no match" / "they differ" with exit 1.
@@ -73,6 +82,28 @@ extension Executor {
         }
         return ActionResult(ok: true, message: "Ran it (exit 0, \(what)).", verified: true, newTargetPID: opened,
                             millis: r.millis, output: out, exitCode: r.exitCode)
+    }
+}
+
+/// Runs a command with a look at its folders before and after (FileChanges.swift), keeping what it
+/// would destroy (FileRescue.swift). The app and `velodive-cli shell --run` both go through here, so
+/// what is tested is what happens.
+public enum ShellWatch {
+    /// - refused: why nothing was run.
+    public static func around<R>(_ command: String, _ run: () -> R) -> (result: R?, changes: FileChanges?, refused: String?) {
+        let folders = ShellGuard.foldersTouched(command)
+        let before = FolderLook.at(folders)
+        // While macOS still asks about a folder there is nothing to copy from it: the command waits for the answer.
+        let rescue = before.unread.isEmpty || !before.folders.isEmpty ? FileRescue(command) : nil
+        if let why = rescue?.refusal { return (nil, nil, why) }
+        guard !folders.isEmpty || rescue != nil else { return (run(), nil, nil) }
+        let r = run()
+        var c = FileChanges.between(before, FolderLook.at(folders), writes: rescue != nil)
+        rescue?.settle(&c)
+        rescue?.drop()
+        Log.info("run: \(c.moved.count) moved, \(c.renamed.count) renamed, \(c.made.count) new, \(c.gone.count) gone, \(c.replaced.count) replaced, "
+                 + "\(c.trashed.count) kept in the Trash\(c.unread.isEmpty ? "" : ", \(c.unread.count) folders not compared")", "control")
+        return (r, c, nil)
     }
 }
 
@@ -101,6 +132,19 @@ public enum ShellRunner {
 
     /// The folders a command finds programs in (Homebrew first, then the system's).
     static let path = "/opt/homebrew/bin:/opt/homebrew/sbin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+    /// A find through the whole home folder leaves out the Music, TV and Photos libraries and
+    /// ~/Library: macOS asks the person before anything reads those, and the command waited for the
+    /// answer (live 22 Dec: looking for a text file, stuck 138 s on "access your music").
+    static let findEverywhere = """
+    find() {
+      if [[ $# -gt 0 && ( "${1:A}" == "${HOME:A}" || "${1:A}" == / || "${1:A}" == /Users ) ]]; then
+        local from="$1" out=(-print); shift
+        [[ " $* " == *" -print"* || " $* " == *" -ls "* ]] && out=()
+        (( $# )) || set -- -true
+        command find "$from" \\( -path "$HOME/Library" -o -path "$HOME/Music/Music" -o -path "$HOME/Music/iTunes" -o -path "$HOME/Movies/TV" -o -name "*.photoslibrary" -o -name "*.musiclibrary" \\) -prune -o \\( "$@" \\) $out
+      else command find "$@"; fi
+    }; 
+    """
     /// At most this much output is kept (the model gets a shorter cut).
     static let maxOutputBytes = 256 * 1024
 
@@ -146,7 +190,7 @@ public enum ShellRunner {
         let pi = ProcessInfo.processInfo.environment
         for k in ["USER", "LOGNAME", "TMPDIR"] { if let v = pi[k] { env[k] = v } }
         // The home folder first (the script's own cd works on every macOS VeloDive runs on).
-        let script = "cd ~ 2>/dev/null; " + command
+        let script = "cd ~ 2>/dev/null; " + (command.contains("find ") ? findEverywhere : "") + command
         let argv = ["/bin/zsh", "-f", "-c", script]
         let envp = env.map { "\($0.key)=\($0.value)" }
 

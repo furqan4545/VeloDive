@@ -71,7 +71,7 @@ enum ChatGPTSignIn {
             let file = CloudStore.read()
             guard let creds = file.chatGPT, creds.signedIn, let access = creds.accessToken,
                   let refresh = creds.refreshToken else {
-                throw VeloDiveError("Sign in with ChatGPT in Settings › Brain first.")
+                throw VeloDiveError("Sign in with ChatGPT in Settings › AI Model first.")
             }
             let expires = creds.expiresAt ?? 0
             if !force && expires - Date().timeIntervalSince1970 > 60 { return access }
@@ -92,7 +92,7 @@ enum ChatGPTSignIn {
                         f.chatGPT?.idToken = nil
                     }
                     Log.info("chatgpt: refresh refused (\(error.isEmpty ? "HTTP \(code)" : error)), signed out", "brain")
-                    throw VeloDiveError("Your ChatGPT sign-in ended. Sign in with ChatGPT again in Settings › Brain.")
+                    throw VeloDiveError("Your ChatGPT sign-in ended. Sign in with ChatGPT again in Settings › AI Model.")
                 }
                 throw VeloDiveError("ChatGPT sign-in couldn't be renewed (HTTP \(code)). Try again in a moment.")
             }

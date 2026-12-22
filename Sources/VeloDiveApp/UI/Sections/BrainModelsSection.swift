@@ -1,4 +1,4 @@
-// The model list (Settings › Brain and the setup guide's Brain step). Settings starts with the
+// The model list (Settings › AI Model and the setup guide's Brain step). Settings starts with the
 // two jobs — Planner (plans the steps, a big model) and Clicker (looks and clicks, a small fast
 // model) — each with a pop-up of the installed models that can do it, so the user sees which
 // model does what and switches either in one click (pop-up-buttons.md: one choice from a list).

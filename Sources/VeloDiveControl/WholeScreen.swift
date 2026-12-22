@@ -363,6 +363,8 @@ extension Executor {
             let kind = count > 1 ? "double-click" : (button == .right ? "right-click" : "click")
             return ActionResult(ok: true, message: "Would \(kind) at \(at) on \(place) (\(how)).")
         }
+        if s.background, button == .left, count == 2, !dockItem, let owner = hit.elementPID,
+           let r = finderOpen(hit.element, pid: owner, s) { return r }
         indicate(aim, "click", s)
 
         if s.background {

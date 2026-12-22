@@ -115,8 +115,8 @@ scripts/build.sh                            # → build/VeloDive.app and build/v
 
 # 2. The local brain: Muse Glimmer 1.5 in llama.cpp (skip if you use Ollama or an online model)
 scripts/glimmer/build-llama.sh              # builds llama.cpp into ~/models/llama.cpp (3–6 min)
-scripts/glimmer/download.sh                 # 19.2 GB into ~/models/Muse-Glimmer-1.5-30B-GGUF
-mkdir -p ~/models/glimmer-tools && cp scripts/glimmer/glimmer-server.sh ~/models/glimmer-tools/
+scripts/glimmer/download.sh                 # 19.3 GB into ~/models/Muse-Glimmer-1.5-30B-GGUF
+mkdir -p ~/models/glimmer-tools && cp Resources/LocalModels/glimmer-server.sh ~/models/glimmer-tools/
                                             # VeloDive starts it on 127.0.0.1:9931 when needed
 
 # 3. Run
@@ -149,6 +149,7 @@ The setup window walks you through the rest, one step per screen:
 | `build/velodive-cli parse "draw circle 500 500 100"` | How VeloDive reads a model's command |
 | `build/velodive-cli ack "call her"` | Whether it says "On it" at once or waits for the brain |
 | `build/velodive-cli shell "rm -rf ~/x"` | Whether a model's terminal command would run (add `--run` to run an allowed one) |
+| `scripts/check-files.py build/velodive-cli` | 57 file jobs on throwaway folders: is every file kept, and is what VeloDive says about them true? |
 | `build/VeloDive.app/Contents/MacOS/VeloDive --render-ui /tmp/ui` | Draws every screen to PNG with fake data |
 
 Code rules: Swift 5 mode, AppKit only, no async/await, so the same code runs on macOS 10.15.

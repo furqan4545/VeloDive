@@ -94,9 +94,13 @@ extension Executor {
             if s.cancelled { return ActionResult(ok: false, message: "Stopped.") }
             // Nothing was sent (another Space, a busy app): the menu command, skipped above for a
             // web page, is the next best and can't do it twice.
-            if !c.modifiers.isEmpty, let item = MenuShortcuts.find(c, pid: pid), item.enabled,
-               AX.perform(item.element, kAXPressAction) == .success {
-                return ActionResult(ok: true, message: "Chose \(item.path) (\(c.display)) in \(appName).")
+            if !c.modifiers.isEmpty, let item = MenuShortcuts.find(c, pid: pid), item.enabled {
+                let err = AX.perform(item.element, kAXPressAction)
+                if err == .success { return ActionResult(ok: true, message: "Chose \(item.path) (\(c.display)) in \(appName).") }
+                if err == .cannotComplete {      // it most likely ran: never twice
+                    return ActionResult(ok: true, message: "Chose \(item.path) (\(c.display)), but \(appName) is busy; "
+                                        + "it may happen when the app catches up. Read the screen again.", verified: false)
+                }
             }
             return ActionResult(ok: false, message: "\(appName) could not be brought forward to press \(c.display).")
         }
@@ -156,7 +160,13 @@ extension Executor {
     /// The keyboard focus is in the page (an AXWebArea or inside one), not the address bar or the
     /// browser's own controls. Unknown focus counts as the page: that is where it almost always is.
     static func focusInWebPage(_ pid: pid_t) -> Bool {
-        guard var el = AX.element(AX.app(pid), kAXFocusedUIElementAttribute) else { return true }
+        guard let el = AX.element(AX.app(pid), kAXFocusedUIElementAttribute) else { return true }
+        return inWebPage(el)
+    }
+
+    /// Inside a web page, in a browser or an app that shows one. Can't be read = yes.
+    static func inWebPage(_ element: AXUIElement) -> Bool {
+        var el = element
         for _ in 0..<40 {
             let role = AX.role(el)
             if role == "AXWebArea" { return true }

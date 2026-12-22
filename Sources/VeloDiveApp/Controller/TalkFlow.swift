@@ -84,6 +84,7 @@ extension VeloDiveAppController {
             return
         }
         recording = true
+        deps.agent.prepare()      // after the mic: what the app in front offers, for a short command
         talkSource = source
         bargedIn = false
         pauseHandsFreeForTalk()   // the key owns the mic while held
@@ -623,7 +624,17 @@ extension VeloDiveAppController {
         hud.view.onClick = { [weak self] in
             // A click on a long reply is someone reading it: Close (or Esc) closes that one.
             guard let self = self, let s = self.hud.view.state, s.isFinal, !self.hud.view.isReading else { return }
+            if case .question = s { return }     // a click next to the answer box isn't "go away"
             self.hud.hide()
+        }
+        hud.view.onCloseQuestion = { [weak self] in
+            self?.openQuestion = nil      // set aside: a cough doesn't bring it back
+            self?.hud.hide()
+        }
+        hud.view.onAnswer = { [weak self] text in
+            Log.info("question answered in the window", "talk")
+            self?.ignoreUserInputUntil = nowMillis() + 800      // that Return isn't "the person took over"
+            self?.handleRequestText(text, origin: .typed)
         }
         hud.holdsOpen = { [weak self] in self?.isSpeaking ?? false }
         // Right-click › Hide This Window: off until turned on again in Settings › General

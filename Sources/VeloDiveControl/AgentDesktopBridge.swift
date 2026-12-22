@@ -51,7 +51,9 @@ final class AgentDesktopBridge {
     func elements(pid: pid_t) -> [UIElement]? {
         guard let name = NSRunningApplication(processIdentifier: pid)?.localizedName else { return nil }
         let t0 = nowMillis()
-        guard let env = tool("desktop_snapshot", ["app": name, "interactive_only": true, "compact": true,
+        // max_depth: its own 10 stops inside a web app (live 22 Dec: Gmail's To, Subject and Send were
+        // missing, so the model clicked blindly for four turns); 30 costs about 0.04 s more.
+        guard let env = tool("desktop_snapshot", ["app": name, "interactive_only": true, "compact": true, "max_depth": 30,
                                                   "include_bounds": true, "timeout_ms": 2500], timeout: 4),
               env["ok"] as? Bool == true, let data = env["data"] as? [String: Any], let tree = data["tree"] else {
             Log.info("agent-desktop: no snapshot for \(name) (\(Int(nowMillis() - t0)) ms)", "control")

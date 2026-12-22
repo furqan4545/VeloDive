@@ -152,6 +152,9 @@ final class BrainChoicePage: OnboardingPage {
 final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
     private weak var liveBar: NSProgressIndicator?
     private weak var liveCaption: NSTextField?
+    /// Muse Glimmer's and Kinglet's own downloads: both can run at once.
+    private var installBars: [LocalModel: (bar: NSProgressIndicator, caption: NSTextField)] = [:]
+    private var lastInstallErrors: [LocalModel: String] = [:]
     private var activeObserver: NSObjectProtocol?
     /// "Download any model": kept across rebuilds so typing survives store changes.
     private let nameField: GlassKeyField
@@ -180,9 +183,42 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
     required init?(coder: NSCoder) { fatalError("not used") }
     deinit { activeObserver.map { NotificationCenter.default.removeObserver($0) } }
 
-    override var pageTitle: String { "Pick a model" }
+    override var pageTitle: String { pairFits ? "Pick your models" : "Pick a model" }
     override var pageSubtitle: String {
-        "One model does everything, free on this Mac. Use one you have or download one; a download keeps going while you continue."
+        pairFits
+            ? "Kinglet does short commands at once, Muse Glimmer does the longer jobs. Both are free on this Mac; downloads keep going while you continue."
+            : "One model does everything, free on this Mac. Use one you have or download one; a download keeps going while you continue."
+    }
+
+    // MARK: The pair: Muse Glimmer (longer jobs) and Kinglet (short commands)
+
+    private var appleSilicon: Bool { model.store.naturalVoicePossible }
+    /// Muse Glimmer is what does the longer jobs here, or is about to be.
+    private var besideGlimmer: Bool {
+        let s = model.store
+        if s.modelInstalls[.glimmer]?.active == true || s.startingGlimmer { return true }
+        if let p = s.planner, !p.isCloud { return p.isMuseGlimmer }
+        return s.localModels.contains(.glimmer)
+    }
+    /// Why `m` can't run on this Mac, nil when it can.
+    private func tooSmall(_ m: LocalModel) -> String? {
+        guard appleSilicon else { return "Needs Apple silicon" }
+        return m.missingMemory(besideGlimmer: besideGlimmer, memory: model.store.memory).map { "Needs \($0) GB of memory" }
+    }
+    /// Both at once.
+    private var pairFits: Bool {
+        appleSilicon && LocalModel.kinglet.missingMemory(besideGlimmer: true, memory: model.store.memory) == nil
+    }
+    private var glimmerFits: Bool { tooSmall(.glimmer) == nil }
+    /// Kinglet takes the short commands right now.
+    private var kingletOn: Bool {
+        model.store.localModels.contains(.kinglet) && model.settings.quickPicks && tooSmall(.kinglet) == nil
+    }
+    /// Kinglet alone is enough to go on with (22 Dec 2026, the user: "user can only download Kinglet
+    /// without downloading Glimmer and can still use the tool but we will notify the user vision will
+    /// not work"): it is here and on, or on its way.
+    static func kingletServes(_ s: ModelStore, _ settings: Settings) -> Bool {
+        (s.localModels.contains(.kinglet) && settings.quickPicks) || s.modelInstalls[.kinglet]?.active == true
     }
 
     /// Ready: a model on this Mac is at work, or one is downloading or switching over (the last
@@ -190,7 +226,8 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
     private var ready: Bool {
         let s = model.store
         let local = [s.planner, s.vision].contains { $0 != nil && $0?.isCloud == false }
-        return local || s.pullBusy
+        return local || s.pullBusy || s.modelInstalls[.glimmer]?.active == true || s.startingGlimmer
+            || LocalModelsPage.kingletServes(s, model.settings)
     }
     override var primaryEnabled: Bool { ready }
     override var blockedHint: String? {
@@ -209,7 +246,10 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
         let models = s.llmReport?.models.map { "\($0.id)\($0.vision)" }.joined(separator: "|") ?? "-"
         let servers = s.llmReport?.servers.map { "\($0.kind)\($0.running)\($0.installedAppPath ?? "")" }.joined() ?? ""
         let pull = s.pull.map { "\($0.tag)\($0.finished)\($0.error ?? "")\($0.fraction > 0)" } ?? "-"
-        return "\(s.llmScan)#\(models)#\(servers)#\(pull)#\(s.planner?.id ?? "")#\(s.vision?.id ?? "")#\(s.startingOllama)#\(s.modelCatalog.map { $0.id }.joined())#\(nameProblem ?? "")"
+        let pair = LocalModel.allCases.map { m in
+            "\(s.localModels.contains(m))\(s.modelParts[m] ?? 0)\(s.modelInstalls[m].map { "\($0.step)\($0.fraction != nil)\($0.error ?? "")" } ?? "-")"
+        }.joined() + "\(model.settings.quickPicks)\(s.startingGlimmer)\(s.glimmerGaveUpAt)\(s.kingletFailed)"
+        return "\(pair)#\(s.llmScan)#\(models)#\(servers)#\(pull)#\(s.planner?.id ?? "")#\(s.vision?.id ?? "")#\(s.startingOllama)#\(s.modelCatalog.map { $0.id }.joined())#\(nameProblem ?? "")"
     }
 
     override func refresh(force: Bool = false) {
@@ -223,6 +263,15 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
         let err = model.store.pull?.error
         if let e = err, e != lastPullError { A11y.announce("Didn't download: \(e)", high: true) }
         lastPullError = err
+        for m in LocalModel.allCases {
+            let i = model.store.modelInstalls[m]
+            if let e = i?.error, e != lastInstallErrors[m] { A11y.announce("\(m.name) didn't download: \(e)", high: true) }
+            lastInstallErrors[m] = i?.error
+            guard let i = i, let live = installBars[m] else { continue }
+            if let f = i.fraction { live.bar.doubleValue = f }
+            if live.caption.stringValue != i.caption { live.caption.stringValue = i.caption }
+            live.bar.setAccessibilityValueDescription(i.caption)
+        }
         guard let p = model.store.pull, p.active else { return }
         liveBar?.doubleValue = max(0, min(1, p.fraction))
         if liveCaption?.stringValue != p.caption { liveCaption?.stringValue = p.caption }
@@ -301,40 +350,72 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
             return [panel]
         }
         var views: [NSView] = []
-        if !ollamaUp, let step = ollamaStep(report) { views.append(step); views.append(gap(Space.s)) }
+        installBars = [:]
 
-        // One model does every step. 1. The one at work. 2. The others already on this Mac
-        // (Ollama, llama.cpp, LM Studio, Jan). 3. Ones to download.
+        // Two jobs: longer jobs (one model of the person's choice, Muse Glimmer by default) and
+        // short commands (Kinglet, on or off). 1. The models at work. 2. The others already on this
+        // Mac (Ollama, llama.cpp, LM Studio, Jan). 3. Ones to download, what suits this Mac first.
         let here = report.models.filter { !$0.isCloud }
         let inUse = s.planner.flatMap { p in p.isCloud ? nil : here.first { $0.id == p.id } }
         let others = here.filter { $0.id != inUse?.id }.sorted { a, b in
             (a.isMuseGlimmer ? 0 : 1, ModelNames.display(a, catalog: s.modelCatalog).lowercased())
                 < (b.isMuseGlimmer ? 0 : 1, ModelNames.display(b, catalog: s.modelCatalog).lowercased())
         }
-        if let m = inUse {
+        // Muse Glimmer is on this Mac but its server isn't running, so no scan lists it.
+        let glimmerAsleep = s.localModels.contains(.glimmer) && !here.contains { $0.isMuseGlimmer }
+        var working = inUse.map { [installedRow($0, inUse: true)] } ?? []
+        if glimmerAsleep, s.startingGlimmer { working.append(sleepingGlimmerRow()) }
+        if s.localModels.contains(.kinglet) { working.append(kingletRow(bigModel: inUse)) }
+        if !working.isEmpty, !s.seesScreen, !s.startingGlimmer { working.append(cantSeeRow()) }
+        if !working.isEmpty {
             views.append(heading("In Use", again: false))
             let panel = GlassPanel()
-            panel.setRows([installedRow(m, inUse: true)])
+            panel.setRows(working)
             views.append(panel)
             views.append(gap(Space.m))
         }
-        views.append(heading(inUse == nil ? "On This Mac" : "Other Models on This Mac", again: true))
+        views.append(heading(working.isEmpty ? "On This Mac" : "Other Models on This Mac", again: true))
         let herePanel = GlassPanel()
-        if others.isEmpty {
-            let empty = inUse == nil ? "No models on this Mac yet. Download one below." : "No other models on this Mac yet."
-            herePanel.setRows([paddedRow(UI.wrapping(empty, .secondary, width: width - Space.xl), vertical: Space.l)])
-        } else {
-            herePanel.setRows(others.map { installedRow($0, inUse: false) })
+        var rest = others.map { installedRow($0, inUse: false) }
+        if glimmerAsleep, !s.startingGlimmer { rest.insert(sleepingGlimmerRow(), at: 0) }
+        if rest.isEmpty {
+            let empty = working.isEmpty ? "No models on this Mac yet. Download one below." : "No other models on this Mac yet."
+            rest = [paddedRow(UI.wrapping(empty, .secondary, width: width - Space.xl), vertical: Space.l)]
         }
+        herePanel.setRows(rest)
         views.append(herePanel)
 
-        let toGet = s.modelCatalog.filter { s.installed($0) == nil }
-        if !toGet.isEmpty {
+        // VeloDive's own pair needs no other app; the smaller models come through Ollama.
+        let pairToGet = LocalModel.allCases.filter { !s.localModels.contains($0) }
+        let smaller = s.modelCatalog.filter { s.installed($0) == nil }
+        let step = ollamaUp ? nil : ollamaStep(report)
+        let addPair = { (title: String, pair: [LocalModel]) in
+            guard !pair.isEmpty else { return }
             views.append(gap(Space.m))
-            views.append(heading("Download", again: false))
+            views.append(self.heading(title, again: false))
             let panel = GlassPanel()
-            panel.setRows(toGet.map { catalogRow($0) })
+            panel.setRows(pair.map { self.pairDownloadRow($0) })
             views.append(panel)
+        }
+        let addSmaller = { (title: String) in
+            guard !smaller.isEmpty || step != nil else { return }
+            views.append(gap(Space.m))
+            views.append(self.heading(title, again: false))
+            if let step = step { views.append(step) }
+            guard !smaller.isEmpty else { return }
+            let panel = GlassPanel()
+            panel.setRows(smaller.map { self.catalogRow($0) })
+            views.append(panel)
+        }
+        if glimmerFits {
+            addPair("Download", pairToGet)
+            addSmaller("Smaller Models")
+        } else {
+            // Kinglet may fit where Muse Glimmer doesn't; one that sees the screen is among the smaller ones.
+            let fits = pairToGet.filter { self.tooSmall($0) == nil }
+            addSmaller("Download")
+            addPair("For Short Commands", fits)
+            addPair("For a Bigger Mac", pairToGet.filter { !fits.contains($0) })
         }
 
         // 3. Any other model, by name.
@@ -375,7 +456,7 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
         var bits = [BrainModelsSection.serverName(m.server)]
         if let size = m.sizeBytes, size > 0 { bits.append(ModelNames.size(size)) }
         var sub = bits.joined(separator: " · ")
-        if m.isMuseGlimmer { sub += "\nSees the screen and does every step. VeloDive's default." }
+        if m.isMuseGlimmer { sub += "\nSees the screen and does every step, like cleaning up your Desktop." }
         else if let c = s.modelCatalog.first(where: { $0.matches(m) }) { sub += "\n" + c.goodAt }
         let accessory: NSView
         if inUse {
@@ -389,7 +470,117 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
             use.isEnabled = !s.pullBusy
             accessory = use
         }
-        return Glass.row(symbol: m.isMuseGlimmer ? "sparkles" : "cpu", title: name, subtitle: sub, accessory: accessory, width: width)
+        return Glass.row(symbol: m.isMuseGlimmer ? "sparkles" : "cpu", title: name, tag: inUse && kingletOn ? "Longer Jobs" : nil,
+                         subtitle: sub, accessory: accessory, width: width)
+    }
+
+    /// Muse Glimmer's files are here and its server isn't answering: Use starts it.
+    private func sleepingGlimmerRow() -> NSView {
+        let s = model.store
+        let accessory: NSView
+        var lines: [NSView] = []
+        if s.startingGlimmer {
+            accessory = Rows.busy("Starting…")
+        } else if let why = tooSmall(.glimmer) {
+            accessory = UI.label(why, .secondary)
+        } else {
+            let use = GlassButton("Use", style: .secondary, small: true) { [weak self] in self?.model.useGlimmer() }
+            use.setAccessibilityLabel("Use \(LocalModel.glimmer.name) instead")
+            accessory = use
+            if s.glimmerGaveUpAt > 0 {
+                lines.append(Glass.note("It didn't start. Quit big apps and any other llama.cpp server, then try again.", warning: true, width: rowTextWidth))
+            }
+        }
+        return Glass.row(symbol: "sparkles", title: LocalModel.glimmer.name,
+                         subtitle: "Sees the screen and does every step, like cleaning up your Desktop.",
+                         lines: lines, accessory: accessory, width: width)
+    }
+
+    /// Kinglet, on this Mac: its switch.
+    private func kingletRow(bigModel: LLMModelInfo?) -> NSView {
+        guard bigModel != nil || model.store.startingGlimmer || model.store.planner?.isCloud == true else { return kingletAloneRow() }
+        let big = bigModel.map { ModelNames.display($0, catalog: model.store.modelCatalog) } ?? "the bigger model"
+        let why = tooSmall(.kinglet)
+        let sw = BrandSwitch(isOn: kingletOn, label: "\(LocalModel.kinglet.name) for short commands") { [weak self] on in
+            self?.model.setQuickPicks(on)
+        }
+        sw.isEnabled = why == nil
+        let sub = kingletOn
+            ? "Does “new tab” or “open Notes” in under half a second. Longer jobs go to \(big)."
+            : "Does “new tab” or “open Notes” in under half a second. While it's off, \(big) does everything."
+        var lines = why.map { [Glass.note("\($0) to run next to \(big).", width: rowTextWidth)] } ?? []
+        if kingletOn, model.store.kingletFailed {
+            lines.append(Glass.note("It didn't start, so \(big) does everything. Turn it off and on to try again.", warning: true, width: rowTextWidth))
+        }
+        return Glass.row(symbol: "bolt.fill", title: LocalModel.kinglet.name, tag: "Short Commands", subtitle: sub,
+                         lines: lines,
+                         accessory: sw, width: width)
+    }
+
+    /// Kinglet is the only model here.
+    private func kingletAloneRow() -> NSView {
+        let why = tooSmall(.kinglet)
+        let sw = BrandSwitch(isOn: kingletOn, label: "\(LocalModel.kinglet.name) for short commands") { [weak self] on in
+            self?.model.setQuickPicks(on)
+        }
+        sw.isEnabled = why == nil
+        var lines = why.map { [Glass.note("\($0).", width: rowTextWidth)] } ?? []
+        if kingletOn, model.store.kingletFailed {
+            lines.append(Glass.note("It didn't start. Turn it off and on to try again.", warning: true, width: rowTextWidth))
+        }
+        return Glass.row(symbol: "bolt.fill", title: LocalModel.kinglet.name, tag: "Short Commands",
+                         subtitle: "Does “new tab” or “open Notes” in under half a second." + (kingletOn ? "" : " It's off, so only a few fixed phrases work."),
+                         lines: lines, accessory: sw, width: width)
+    }
+
+    /// Nothing at work can look at the screen: what that means, and what fixes it.
+    private func cantSeeRow() -> NSView {
+        let s = model.store
+        let coming = s.modelInstalls[.glimmer]?.active == true
+        let fix = coming ? "That works when Muse Glimmer is here; it is downloading now."
+            : s.localModels.contains(.glimmer) && glimmerFits ? "Turn on Muse Glimmer below for that."
+            : glimmerFits ? "Download Muse Glimmer below for that." : "Add one of the models below for that."
+        return Glass.row(symbol: "eye.slash.fill", title: "VeloDive can't see your screen yet",
+                         subtitle: "Short commands work. Longer jobs, and anything it has to look at, need a model with vision. \(fix)",
+                         accessory: nil, width: width)
+    }
+
+    private var rowTextWidth: CGFloat { width - Space.l * 2 - 34 - Space.m - 150 - Space.m }
+
+    /// Muse Glimmer or Kinglet, not on this Mac yet: VeloDive downloads it itself.
+    private func pairDownloadRow(_ m: LocalModel) -> NSView {
+        let s = model.store
+        let install = s.modelInstalls[m]
+        let why = tooSmall(m)
+        var lines: [NSView] = []
+        let accessory: NSView
+        if let i = install, i.active {
+            let (v, bar, cap) = Glass.progress(fraction: i.fraction ?? 0, caption: i.caption, name: m.name, width: min(rowTextWidth, 260))
+            bar.isIndeterminate = i.fraction == nil
+            if i.fraction == nil { bar.startAnimation(nil) }
+            installBars[m] = (bar, cap)
+            lines.append(v)
+            let cancel = GlassButton("Cancel", style: .secondary, small: true) { [weak self] in self?.model.cancelLocalModelInstall(m) }
+            cancel.setAccessibilityLabel("Cancel downloading \(m.name)")
+            accessory = cancel
+        } else if let w = why {
+            accessory = UI.label(w, .secondary)
+        } else {
+            let part = s.modelParts[m] ?? 0
+            let b = GlassButton(install?.error != nil ? "Try Again" : part > 50_000_000 ? "Continue" : "Download", style: .secondary, small: true) {
+                [weak self] in self?.model.installLocalModel(m)
+            }
+            b.setAccessibilityLabel("Download \(m.name), \(m.sizeText)")
+            accessory = b
+            if let e = install?.error { lines.append(Glass.note(e, warning: true, width: rowTextWidth)) }
+            else if part > 50_000_000 { lines.append(Glass.note("Stopped at \(ModelNames.size(part)). It goes on from there.", width: rowTextWidth)) }
+        }
+        let does = m == .glimmer
+            ? "For longer jobs: sees the screen and does every step."
+            : "For short commands: does “new tab” or “open Notes” in under half a second. Works alone, but can't see your screen. Free unless your company earns over $10 million a year."
+        let recommended = why == nil && (m == .glimmer || pairFits || s.planner?.isCloud == false)
+        return Glass.row(symbol: m == .glimmer ? "sparkles" : "bolt.fill", title: m.name, tag: recommended ? "Recommended" : nil,
+                         subtitle: "\(m.maker) · \(m.sizeText)\n\(does)", lines: lines, accessory: accessory, width: width)
     }
 
     private func catalogRow(_ c: ModelChoice) -> NSView {
@@ -419,7 +610,7 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
             if let err = pull?.error { lines.append(Glass.note("Didn't download: \(err)", warning: true, width: textWidth)) }
         }
         let sub = "\(c.maker) · \(ModelNames.size(c.sizeBytes)) · \(c.speed)\n\(c.goodAt)"
-        return Glass.row(symbol: "arrow.down.circle", title: c.name, tag: c.isDefault ? "Recommended" : nil,
+        return Glass.row(symbol: "arrow.down.circle", title: c.name, tag: c.isDefault && !glimmerFits ? "Recommended" : nil,
                          subtitle: sub, lines: lines, accessory: accessory, width: width)
     }
 
@@ -467,14 +658,14 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
                 ? Rows.busy("Starting…")
                 : GlassButton("Start Ollama", style: .secondary, small: true) { [weak self] in self?.model.startOllama() }
             panel.setRows([Glass.row(symbol: "power", title: "Ollama is installed but not running",
-                                     subtitle: "Start it to download models.", accessory: accessory, width: width)])
+                                     subtitle: "Start it to download these.", accessory: accessory, width: width)])
             return panel
         }
         let get = GlassButton("Get Ollama", style: .secondary, small: true) {
             NSWorkspace.shared.open(URL(string: "https://ollama.com/download")!)
         }
         get.toolTip = "Opens ollama.com in your browser."
-        panel.setRows([Glass.row(symbol: "shippingbox", title: "To download models, get Ollama",
+        panel.setRows([Glass.row(symbol: "shippingbox", title: "To download these, get Ollama",
                                  subtitle: "A free app that runs models on this Mac. Install it, open it, then come back here.",
                                  accessory: get, width: width)])
         return panel
@@ -493,7 +684,7 @@ final class ChatGPTPage: OnboardingPage {
 
     override var pageTitle: String { connected ? "You're signed in" : "Sign in with ChatGPT" }
     override var pageSubtitle: String {
-        connected ? "VeloDive uses your ChatGPT plan for longer requests. You can sign out anytime in Settings › Brain."
+        connected ? "VeloDive uses your ChatGPT plan for longer requests. You can sign out anytime in Settings › AI Model."
                   : "VeloDive uses your ChatGPT plan for longer requests. Your browser opens to sign in; VeloDive never sees your password."
     }
     // The button says what it does; while waiting it keeps its words and is dimmed (the page
@@ -582,7 +773,7 @@ final class ChatGPTPage: OnboardingPage {
             views.append(UI.hstack([l, UI.spacer(), other]))
         }
         views.append(gap(Space.xs))
-        views.append(Glass.note("Requests count toward your ChatGPT plan's limits. Sign out anytime in Settings › Brain.", width: width))
+        views.append(Glass.note("Requests count toward your ChatGPT plan's limits. Sign out anytime in Settings › AI Model.", width: width))
         return views
     }
 
@@ -1300,6 +1491,8 @@ final class ReadyPage: OnboardingPage {
     private var missing: OnboardingWindowController.Page? {
         let s = model.store
         let brain = s.planner != nil || s.vision != nil || s.pullBusy
+            || s.modelInstalls[.glimmer]?.active == true || s.startingGlimmer
+            || LocalModelsPage.kingletServes(s, model.settings)
         if !brain { return .setup }
         if !OnboardingPermissionsPage.missing(model).isEmpty { return .permissions }
         if !OnboardingVoicePage.ready(model) { return .voice }
@@ -1333,7 +1526,7 @@ final class ReadyPage: OnboardingPage {
             switch step {
             case .setup:
                 title = "Set up an AI model first"
-                text = s.pull?.error.map { "The download didn't finish: \($0)" } ?? "VeloDive has no model to plan with."
+                text = (s.pull?.error ?? s.modelInstalls[.glimmer]?.error).map { "The download didn't finish: \($0)" } ?? "VeloDive has no model to plan with."
                 button = "Go to Model Step"
             case .permissions:
                 title = "Turn on the permissions first"
@@ -1376,7 +1569,7 @@ final class ReadyPage: OnboardingPage {
         examples.setRows([
             example("“open youtube.com”", "Opens a website"),
             example("“new tab”, “scroll down”, “undo”", "Presses the keys for you"),
-            example("“reply to this email saying I'm in”", brain.map { "Plans it with \($0)" } ?? "Needs an AI model (step 1)"),
+            example("“reply to this email saying I'm in”", brain.map { "Plans it with \($0)" } ?? "Needs a model that sees your screen"),
             example("\(KeyCombo.commandPanel.display)  ·  Esc Esc", "Type a command  ·  Stop VeloDive"),
         ])
         return [hero, gap(Space.s), examples]

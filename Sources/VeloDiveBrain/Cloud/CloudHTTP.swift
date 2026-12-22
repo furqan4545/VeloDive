@@ -89,20 +89,20 @@ enum CloudErrors {
         switch p {
         case .chatGPT:
             if c == "subscription_sharing_usage_limit_exceeded" {
-                return "You've reached your ChatGPT plan's limit for other apps for now. See ChatGPT › Settings › Usage, or switch to a local model in Settings › Brain."
+                return "You've reached your ChatGPT plan's limit for other apps for now. See ChatGPT › Settings › Usage, or switch to a local model in Settings › AI Model."
             }
             if c == "subscription_sharing_user_not_eligible" {
-                return "Your ChatGPT plan can't be used in other apps. Use an OpenAI API key or a local model in Settings › Brain."
+                return "Your ChatGPT plan can't be used in other apps. Use an OpenAI API key or a local model in Settings › AI Model."
             }
             if c == "subscription_sharing_usage_unavailable" {
                 return "ChatGPT couldn't check your plan's usage just now. Try again in a minute."
             }
-            if status == 401 { return "Your ChatGPT sign-in ended. Sign in with ChatGPT again in Settings › Brain." }
+            if status == 401 { return "Your ChatGPT sign-in ended. Sign in with ChatGPT again in Settings › AI Model." }
         case .openAI:
-            if status == 401 { return "OpenAI didn't accept the API key. Add a new one in Settings › Brain." }
-            if c == "insufficient_quota" { return "Your OpenAI account is out of credit. Add credit at platform.openai.com, or switch models in Settings › Brain." }
+            if status == 401 { return "OpenAI didn't accept the API key. Add a new one in Settings › AI Model." }
+            if c == "insufficient_quota" { return "Your OpenAI account is out of credit. Add credit at platform.openai.com, or switch models in Settings › AI Model." }
         case .claude:
-            if status == 401 || c == "authentication_error" { return "Claude didn't accept the API key. Add a new one in Settings › Brain." }
+            if status == 401 || c == "authentication_error" { return "Claude didn't accept the API key. Add a new one in Settings › AI Model." }
             if low.contains("credit balance") { return "Your Claude Console account has no credit left. Add credit at platform.claude.com (Max, Ultra and Team plans include monthly API credits you can claim on claude.ai)." }
             if status == 529 || c == "overloaded_error" { return "Claude is busy right now. Try again in a moment." }
         case .openRouter:
@@ -110,22 +110,22 @@ enum CloudErrors {
                 return "OpenRouter's privacy settings block \(model). Allow its providers at openrouter.ai/settings/privacy, or pick another model."
             }
             if status == 404 && low.contains("no endpoints") {
-                return "No OpenRouter provider can run \(model) for this request (\(PlannerPrompt.clip(text, 120))). Pick another model in Settings › Brain."
+                return "No OpenRouter provider can run \(model) for this request (\(PlannerPrompt.clip(text, 120))). Pick another model in Settings › AI Model."
             }
-            if status == 401 { return "OpenRouter didn't accept the API key. Add a new one in Settings › Brain." }
+            if status == 401 { return "OpenRouter didn't accept the API key. Add a new one in Settings › AI Model." }
             if status == 402 { return "Your OpenRouter account is out of credits. Add credits at openrouter.ai/credits, or pick a free model." }
             if status == 403 { return "OpenRouter blocked this request (a moderation check or your key's limit). Try another model, or check your key at openrouter.ai/keys." }
-            if status == 502 || status == 503 { return "OpenRouter couldn't reach \(model) right now. Try again, or pick another model in Settings › Brain." }
+            if status == 502 || status == 503 { return "OpenRouter couldn't reach \(model) right now. Try again, or pick another model in Settings › AI Model." }
             if status == 408 { return "\(model) took too long on OpenRouter. Try again." }
         case .deepSeek:
-            if status == 401 { return "DeepSeek didn't accept the API key. Add a new one in Settings › Brain." }
+            if status == 401 { return "DeepSeek didn't accept the API key. Add a new one in Settings › AI Model." }
             if status == 402 { return "Your DeepSeek balance is empty. Top up at platform.deepseek.com." }
             if status == 422 || status == 400 { return "DeepSeek refused the request: \(PlannerPrompt.clip(text, 160))" }
             if status == 503 { return "DeepSeek is overloaded right now. Try again in a moment." }
         }
         if status == 429 || c.contains("rate_limit") { return "\(p.title) says too many requests right now. Wait a moment, then try again." }
         if status == 404 || (low.contains("model") && (low.contains("not found") || low.contains("does not exist"))) {
-            return "\(p.title) doesn't offer \(model) to this account. Pick another model in Settings › Brain."
+            return "\(p.title) doesn't offer \(model) to this account. Pick another model in Settings › AI Model."
         }
         if status >= 500 { return "\(p.title) had a problem (HTTP \(status)). Try again in a moment." }
         return "\(p.title) answered with an error: \(PlannerPrompt.clip(text, 200))"

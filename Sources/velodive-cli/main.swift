@@ -41,7 +41,7 @@ With the running app (start it with: open build/VeloDive.app --args --allow-cli)
   handsfree on|off|toggle [--timeout S]     Hands-free listening: the mic stays on and every
                                             phrase becomes a request.
   model use <name> | model cancel [--timeout S]
-                                            Switch models as Settings › Brain does: an installed
+                                            Switch models as Settings › AI Model does: an installed
                                             one at once, a listed one after its download
                                             (progress in status). cancel stops the download.
 
@@ -95,6 +95,7 @@ case "instant": InstantCommand.run(rest)
 case "voice": VoiceCommand.run(rest)
 case "ax": AxCommand.run(rest)
 case "plan": PlanCommand.run(rest)
+case "quick": QuickCommand.run(rest)
 case "send": RemoteCommand.send(rest)
 case "say-file", "sayfile": RemoteCommand.sayFile(rest)
 case "status": RemoteCommand.status(rest)

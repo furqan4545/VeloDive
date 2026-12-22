@@ -27,7 +27,7 @@ enum CheckCommand {
           if parts.count > 1 { print("\(whole)\n  splits into \(parts.count) lines:") }
           for line in parts {
             if let a = BrainModule.parseLine(line) {
-                print("\(line)\n  -> \(Fmt.command(a))   [\(a.humanDescription)]")
+                print("\(line)\n  -> \(Fmt.command(a))   [\(BrainModule.stepLabel(a))]")
             } else {
                 print("\(line)\n  -> not a command")
             }
@@ -68,8 +68,10 @@ enum CheckCommand {
     }
 
     static func shell(_ raw: [String]) {
-        let live = raw.contains("--run")
-        let lines = raw.filter { $0 != "--run" }
+        // --asked "<request>" --said "<closing words>": the lines as one job, and how its end is judged.
+        let args = Args(raw, flags: ["--run"], values: ["--asked", "--said"])
+        let live = args.has("--run"), lines = args.positional
+        let trail = BrainModule.FileTrail(request: args.value("--asked") ?? "")
         guard !lines.isEmpty else { CLI.usageError("shell needs a command, e.g. velodive-cli shell \"ls -1 ~/Desktop\" --run") }
         var refused = 0
         for c in lines {
@@ -79,11 +81,20 @@ enum CheckCommand {
                 continue
             }
             guard live else { print("✓ \(c)\n  -> would run: \(line)"); continue }
-            let r = ShellRunner.run(line, timeout: ShellGuard.timeoutSeconds)
+            let w = ShellWatch.around(c) { ShellRunner.run(line, timeout: ShellGuard.timeoutSeconds) }
+            guard let r = w.result else { print("✗ \(c)\n  -> not run: \(w.refused ?? "")"); continue }
             let state = r.timedOut ? "timed out" : (r.launchError.map { "didn't start: \($0)" } ?? "exit \(r.exitCode)")
             print("✓ \(c)\n  -> \(state) in \(Int(r.millis)) ms")
             let out = ShellGuard.clipOutput(r.output)
             if !out.isEmpty { print(out.split(separator: "\n", omittingEmptySubsequences: false).map { "     " + $0 }.joined(separator: "\n")) }
+            let ok = r.exitCode == 0 && !r.output.contains(" not overwritten")
+            let told = trail.ran(c, ok: ok, changes: w.changes)
+            if w.changes != nil { print("  -> " + (told ?? "no file changed")) }
+        }
+        if live, let said = args.value("--said") {
+            print("done -> " + (trail.holds().map { "HELD: \($0)" } ?? "accepted"))
+            print("done again -> " + (trail.holds().map { "HELD: \($0)" } ?? "accepted"))
+            print("the person reads: \(trail.closing(said))")
         }
         exit(refused == lines.count ? 1 : 0)
     }
