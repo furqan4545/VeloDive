@@ -1,7 +1,7 @@
 // Talking to the running app (started with --allow-cli) through distributed notifications:
 //   velodive-cli send "<text>" [--run] [--speak] [--timeout S]   com.velodive.mac.command {text, id, dryRun, speak}
 //     (--speak: the reply is spoken out loud like a voice request's, when Speak replies is on)
-//   velodive-cli say-file <audio> [--run] [--timeout S]  com.velodive.mac.say-file {path, id, dryRun}
+//   velodive-cli say-file <audio> [--run] [--speak] [--timeout S]  com.velodive.mac.say-file {path, id, dryRun, speak}
 //   velodive-cli status [--timeout S]                    com.velodive.mac.status   {id}
 //   velodive-cli handsfree on|off|toggle [--timeout S]   com.velodive.mac.handsfree {state, id}
 //   velodive-cli model use <name> | model cancel         com.velodive.mac.model {action, model, id}
@@ -35,7 +35,7 @@ enum RemoteCommand {
     // MARK: say-file
 
     static func sayFile(_ raw: [String]) {
-        let args = Args(raw, flags: ["--run"], values: ["--timeout"])
+        let args = Args(raw, flags: ["--run", "--speak"], values: ["--timeout"])
         guard args.positional.count == 1 else {
             CLI.usageError("say-file needs one audio file, e.g. velodive-cli say-file request.wav")
         }
@@ -64,7 +64,7 @@ enum RemoteCommand {
         }
 
         let waiter = ResultWaiter(file: Env.resultsFile, id: id)
-        Env.post(Env.Note.sayFile, ["path": path, "id": id, "dryRun": live ? "0" : "1"])
+        Env.post(Env.Note.sayFile, ["path": path, "id": id, "dryRun": live ? "0" : "1", "speak": args.has("--speak") ? "1" : "0"])
         CLI.note("Sent \(URL(fileURLWithPath: source).lastPathComponent) to VeloDive (pid \(app.processIdentifier), id \(id)\(live ? "" : ", dry run")). Waiting up to \(Fmt.num(timeout)) s…")
         waiter.wait(timeout: timeout) { result in
             report(result, id: id, live: live) {

@@ -36,7 +36,7 @@ extension Executor {
         if let why = PowerGuard.refusal(pid: pid) { return ActionResult(ok: false, message: why) }
         if s.dryRun {
             var how = ""
-            if s.background, let item = MenuShortcuts.find(combo, pid: pid) {
+            if s.background, !Executor.pageGetsKeys(combo, pid: pid), let item = MenuShortcuts.find(combo, pid: pid) {
                 how = " (as the menu command \(item.path)\(item.enabled ? "" : ", which is greyed out now"))"
             }
             return ActionResult(ok: true, message: "Would press \(combo.display) in \(RunningApps.name(of: pid))\(how).")
@@ -62,8 +62,9 @@ extension Executor {
             return ActionResult(ok: true, message: "Pressed \(c.display).")
         }
 
-        // 1. The menu command that owns this shortcut.
-        if !c.modifiers.isEmpty, c.stroke != nil, let item = MenuShortcuts.find(c, pid: pid), item.enabled {
+        // 1. The menu command that owns this shortcut, except for a web page (see pageGetsKeys).
+        if !c.modifiers.isEmpty, c.stroke != nil, !Executor.pageGetsKeys(c, pid: pid),
+           let item = MenuShortcuts.find(c, pid: pid), item.enabled {
             let err = AX.perform(item.element, kAXPressAction)
             if err == .success {
                 return ActionResult(ok: true, message: "Chose \(item.path) (\(c.display)) in \(appName).")
@@ -91,10 +92,79 @@ extension Executor {
         let step = oneStepInFront(pid, s) { self.poster.keyCombo(c, to: .hid, cancelled: { s.cancelled }) }
         guard step.ok else {
             if s.cancelled { return ActionResult(ok: false, message: "Stopped.") }
+            // Nothing was sent (another Space, a busy app): the menu command, skipped above for a
+            // web page, is the next best and can't do it twice.
+            if !c.modifiers.isEmpty, let item = MenuShortcuts.find(c, pid: pid), item.enabled,
+               AX.perform(item.element, kAXPressAction) == .success {
+                return ActionResult(ok: true, message: "Chose \(item.path) (\(c.display)) in \(appName).")
+            }
             return ActionResult(ok: false, message: "\(appName) could not be brought forward to press \(c.display).")
         }
         let why = chromium && step.fallback != nil ? " (\(appName) ignores keys sent in the background, so it came forward for this one key)" : ""
         return ActionResult(ok: true, message: "Pressed \(c.display) in \(appName)\(why).", fallback: step.fallback)
+    }
+
+    /// A web page in a browser handles its own shortcuts: Excalidraw's ⌘A selects the drawing,
+    /// ⌘Z undoes a stroke, Google Docs' ⌘S saves. The browser's menu command for the same keys
+    /// never reaches the page (live 22 Dec: ⌘A became Edit › Select All in Edge and the board stayed
+    /// as it was), so there the page gets real keys. Not for copy, cut and paste (the menu fires
+    /// the page's clipboard events and works in the background) or the browser's own tab, window and
+    /// Back / Forward shortcuts (browserOwns).
+    static func pageGetsKeys(_ c: KeyCombo, pid: pid_t) -> Bool {
+        guard c.has(.command) || c.has(.control), RunningApps.isBrowser(pid) else { return false }
+        if browserOwns(c) || isClipboard(c) { return false }
+        // Behind the person's own work, real keys mean bringing the browser forward for a moment. Never
+        // for a text box: after a real ⌘A there, the person's next letter would replace the whole
+        // draft. Find, save and print need the page's answer first, longer than that moment. The
+        // menu command does all of these silently.
+        if !RunningApps.isActive(pid) {
+            if RunningApps.app(pid)?.isHidden == true || focusMayBeText(pid) { return false }
+            if ["f", "s", "p"].contains((c.keyName ?? "").lowercased()) { return false }
+        }
+        return focusInWebPage(pid)
+    }
+
+    /// Shortcuts meant for the browser: tabs, windows, address bar, reload, full screen, quit. Also
+    /// ⌘[ and ⌘]: a few pages use them, but here they nearly always mean Back and Forward, which the
+    /// menu does without bringing the browser to the front.
+    static func browserOwns(_ c: KeyCombo) -> Bool {
+        let k = (c.keyName ?? "").lowercased()
+        if c.has(.control) && !c.has(.command) { return k == "tab" }      // next / previous tab
+        guard c.has(.command) else { return false }
+        if c.has(.control) { return k == "f" }                               // full screen
+        if c.has(.option) { return ["left", "right", "i", "j"].contains(k) }   // tabs, developer tools
+        if c.has(.shift) { return ["t", "n", "w", "r"].contains(k) }          // reopen tab, private window, close window, hard reload
+        return ["t", "n", "w", "q", "l", "r", "h", "m", "[", "]",
+                "1", "2", "3", "4", "5", "6", "7", "8", "9"].contains(k)
+    }
+
+    static func isClipboard(_ c: KeyCombo) -> Bool {
+        let k = (c.keyName ?? "").lowercased()
+        if k == "v" { return c.has(.command) && !c.has(.control) }            // also paste as plain text (⇧⌘V, ⌥⇧⌘V)
+        return c.modifiers == [.command] && ["c", "x"].contains(k)
+    }
+
+    /// The focus is in something the person can type in (a field, a password field, a rich editor like
+    /// Gmail's), or can't be read: then no real keys while the browser is behind other work.
+    static func focusMayBeText(_ pid: pid_t) -> Bool {
+        guard let f = AX.element(AX.app(pid), kAXFocusedUIElementAttribute),
+              let v = AX.batch(f, [kAXRoleAttribute, "AXEditableAncestor"]).values else { return true }
+        let role = AX.stringValue(v[0]) ?? ""
+        return role.isEmpty || v[1] != nil || ["AXTextArea", "AXTextField", "AXComboBox", "AXSearchField"].contains(role)
+    }
+
+    /// The keyboard focus is in the page (an AXWebArea or inside one), not the address bar or the
+    /// browser's own controls. Unknown focus counts as the page: that is where it almost always is.
+    static func focusInWebPage(_ pid: pid_t) -> Bool {
+        guard var el = AX.element(AX.app(pid), kAXFocusedUIElementAttribute) else { return true }
+        for _ in 0..<40 {
+            let role = AX.role(el)
+            if role == "AXWebArea" { return true }
+            if role == "AXWindow" || role == "AXApplication" || role == "AXToolbar" { return false }
+            guard let up = AX.element(el, kAXParentAttribute) else { return true }   // couldn't read on: the page
+            el = up
+        }
+        return true
     }
 
     /// Return: AXConfirm on the focused element, else the default button of the sheet or

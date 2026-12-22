@@ -14,8 +14,16 @@ import VeloDiveShared
 
 public enum ContactSheet {
     public static let perSheet = 26
-    static let columns = 6
-    static let tile = 240          // pixels per thumbnail cell (the label sits under the picture)
+    /// Columns and pixels per thumbnail cell (the label sits under the picture). Fewer pictures get
+    /// bigger cells, so the words on a receipt or a page can be read; the sheet stays ~1440 wide.
+    static func grid(_ count: Int) -> (columns: Int, tile: Int) {
+        switch count {
+        case ...2: return (2, 720)
+        case ...6: return (3, 480)
+        case ...12: return (4, 360)
+        default: return (6, 240)
+        }
+    }
     static let label = 30
     static let imageExtensions: Set<String> = ["png", "jpg", "jpeg", "heic", "heif", "gif", "webp", "tif", "tiff", "bmp"]
 
@@ -68,6 +76,7 @@ public enum ContactSheet {
         let start = max(0, from - 1)
         guard start < all.count else { return (nil, "there are only \(all.count) pictures at \(spec)") }
         let page = Array(all[start..<min(all.count, start + perSheet)])
+        let (columns, tile) = grid(page.count)
         let rows = (page.count + columns - 1) / columns
         let cellH = tile + label
         let w = columns * tile, h = rows * cellH

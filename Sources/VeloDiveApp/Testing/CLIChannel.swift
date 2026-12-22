@@ -24,7 +24,7 @@ final class CLIChannel {
     static let handsFree = Notification.Name("com.velodive.mac.handsfree")
     static let model = Notification.Name("com.velodive.mac.model")
     static let onboarding = Notification.Name("com.velodive.mac.onboarding")
-    private static let timeoutSeconds: TimeInterval = 180
+    private static let timeoutSeconds: TimeInterval = 600
 
     private weak var controller: VeloDiveAppController?
     private var observers: [NSObjectProtocol] = []
@@ -143,7 +143,7 @@ final class CLIChannel {
                 record.add("transcribed", "\(Int(nowMillis() - t0)) ms")
                 guard !text.isEmpty else { record.finish(ok: false, summary: "Didn’t catch that"); return }
                 c.store.lastHeard = text
-                c.cliSpeaks = false
+                c.cliSpeaks = (info["speak"] as? String) == "1"      // velodive-cli say-file --speak
                 self?.run(text, record: record, dryRun: record.dryRun)
             }
         }
