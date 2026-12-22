@@ -110,14 +110,32 @@ extension VeloDiveAppController {
         speakReply(prompt)
     }
 
-    /// The end of a run, out loud: the question, the answer, the result, or what went wrong. Always all of it
-    /// (23 Dec 2026, the user: "voice model should take full text regardless of any condition"); the talk key or Esc stops it.
+    /// The longest answer about files that is read out.
+    static let longestFileAnswer = 200
+
+    /// What is said of an answer. One about files that is longer than that stays on the screen (23 Dec
+    /// 2026, the user: "if the text is above a certain number of characters it should not read all of it. It should
+    /// just say here's what I found"); the files' names are never read out. Everything else is said whole.
+    /// `offer`: what VeloDive offers to do about the answer. It waits for a yes, so it is always heard, whole. It
+    /// comes from the agent apart: cut out of the text, "Should I email Dr. Lee?" would become "Lee?".
+    static func spokenPart(of text: String, aboutFiles: Bool, offer: String? = nil) -> String {
+        let said = aboutFiles && text.count > longestFileAnswer ? "Here's what I found." : text
+        // On a line of its own, as on the screen: a list needn't end in a full stop.
+        return offer.map { said + "\n" + $0 } ?? said
+    }
+
+    /// The end of a run, out loud: the question, the answer, the result, or what went wrong. All of it, except long
+    /// answers about files (23 Dec 2026, the user: "voice model should take full text regardless of any condition");
+    /// the talk key or Esc stops it.
     func speakRunResult(success: Bool, summary: String) {
         guard mayTalkBack else { return }
+        let aboutFiles = currentFiles != nil
+        if success, let a = lastAnswer, let offer = lastAsked { speakReply(VeloDiveAppController.spokenPart(of: a, aboutFiles: true, offer: offer)); return }
+        // Only a question: it waits for an answer, so it is said whole, however long.
         if success, let q = lastAsked, !q.isEmpty { speakReply(q); return }
         if success {
             let reply = summary.isEmpty ? (lastSaid ?? "Done.") : summary
-            speakReply(reply)
+            speakReply(VeloDiveAppController.spokenPart(of: reply, aboutFiles: aboutFiles))
             return
         }
         speakReply(summary.isEmpty ? "That didn't work." : summary)

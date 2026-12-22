@@ -110,20 +110,27 @@ public final class VeloDiveAppController: NSObject {
     var lastSaid: String?
     /// The question this run ended with (shown until the person answers or 30 s pass).
     var lastAsked: String?
-    /// The clarifying question on screen and until when it is open: the person's next words
-    /// answer it, so one-word and yes/no answers count, and a press that brings no request
-    /// gives the screen back to it.
-    var openQuestion: (state: HUDState, until: Double)?
+    /// What a file says, above that question (AgentEvent.answered); nil = the run only asked, or said something.
+    var lastAnswer: String?
+    /// The files this run answers or asks about (AgentEvent.files); nil = it sent none.
+    var currentFiles: FileList?
+    /// The file "this one" means: the row the pointer is on, or was on a moment ago (Controller/FilePicks.swift).
+    let pointing = FilePointing()
+    /// The clarifying question on screen (or an answer with files under it: the next words are often about them)
+    /// and from when until when it is open: the person's next words answer it, so one-word and yes/no answers count,
+    /// and a press that brings no request gives the screen back to it.
+    var openQuestion: (state: HUDState, since: Double, until: Double)?
     /// How long it stays on screen to be answered; it doesn't close while an answer is being typed.
     static let questionSeconds: Double = 120
     var questionIsOpen: Bool {
         guard let q = openQuestion else { return false }
         return nowMillis() < q.until
     }
-    /// Hands-free hears the whole room: only in the first 30 s does a bare "yes" count as the answer.
+    /// Hands-free hears the whole room: only in the first 30 s does a bare "yes" count as the answer. And only when
+    /// something was asked: files under a result ask nothing, so what is said near them needs the wake word as ever.
     var questionIsFresh: Bool {
-        guard let q = openQuestion else { return false }
-        return nowMillis() < q.until - (VeloDiveAppController.questionSeconds - 30) * 1000
+        guard let q = openQuestion, case .question = q.state else { return false }
+        return nowMillis() < q.since + 30_000
     }
 
     /// Shows the open question again (after a cough, a tap or a press with nothing said).

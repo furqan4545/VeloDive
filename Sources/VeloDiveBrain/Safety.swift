@@ -5,7 +5,11 @@
 //    word; ⌘⌫, ⇧⌘⌫, ⌘Q, Mail's ⇧⌘D; Return or a typed line ending in a newline in a terminal
 //    app, a chat compose field, or a messaging app where focus is unknown (in an email app
 //    Return never sends; ⌘Return still asks); Delete/Forward Delete outside a text field.
-//    Questions about a message name the open chat ("chat with “Mom”").
+//    Questions about a message name the open chat ("chat with “Mom”"). And opening something that runs
+//    or installs when it is opened (RunsCode), never an app, a folder or a document.
+//  - With the setting off, a request that has a file's own words in it (AgentRun.alwaysAsk) still asks before
+//    it sends, pays, deletes, or opens something that runs or an address the person didn't say. Not before
+//    every command line, and not before it quits an app.
 //  - What the user said explicitly runs without asking (except never-send).
 // Risk-word list and the "_" as space trick adapted from Freefall (MIT): src/freefall/decide/local.py
 
@@ -60,11 +64,21 @@ enum Safety {
     /// `snapshot` is the element table the action refers to, with focus as it stands now:
     /// the agent marks the element it typed into as focused, and clears every focus flag
     /// when focus may have moved (after pressing a button or a key) - "focus unknown".
+    /// `fileWords`: words from inside a file are in this request. `said`: all the person said, for the
+    /// addresses that are theirs.
     static func check(_ action: Action, snapshot: ScreenSnapshot?, fromUser: Bool,
-                      confirmRisky: Bool) -> SafetyVerdict {
+                      confirmRisky: Bool, fileWords: Bool = false, said: String = "") -> SafetyVerdict {
         if case .key(let combo) = action, let why = neverSendReason(combo) { return .deny(why) }
         if case .shell(let command) = action, let why = ShellGuard.refusal(command) { return .deny(why) }
-        if fromUser || !confirmRisky { return .allow }
+        if fromUser || !confirmRisky && !fileWords { return .allow }
+        if !confirmRisky {
+            switch action {
+            case .shell(let command) where !ShellGuard.deletes(command): return .allow
+            case .quit: return .allow
+            case .key(let combo) where KeyCombo.parts(combo).contains("q"): return .allow
+            default: break
+            }
+        }
         if case .shell(let command) = action {
             // Long lines: the start, the end and every program in it, so nothing runs unseen.
             let one = command.replacingOccurrences(of: "\n", with: " ")
@@ -83,6 +97,9 @@ enum Safety {
             if let b = snapshot?.bundleID?.lowercased(), let chords = appSendChords[b], chords.contains(keys) {
                 return .confirm("Press \(pretty(combo)) in \(appName(snapshot))? It sends the message.")
             }
+            // An address written into the browser's address bar opens like any other.
+            if keys == ["enter"], fileWords, let a = focused(snapshot), isAddressBar(a, snapshot),
+               case .confirm(let q) = opening(a.value ?? "", fileWords: true, said: said) { return .confirm(q) }
             // Return or Space on a button that has the focus presses it (Tab from an email's text goes to Send).
             if keys == ["enter"] || keys == ["cmd", "enter"] || keys == ["space"], let f = focused(snapshot),
                ["button", "menuitem", "link"].contains(where: { f.role.lowercased().contains($0) }),
@@ -134,6 +151,8 @@ enum Safety {
             return .allow
         case .typeInto(let n, let text):
             let el = snapshot?.element(n)
+            if text.hasSuffix("\n"), fileWords, let e = el, isAddressBar(e, snapshot),
+               case .confirm(let q) = opening(text, fileWords: true, said: said) { return .confirm(q) }
             if el?.isSecure == true { return .confirm("Type into the password field “\(el?.title ?? "")”?") }
             if text.hasSuffix("\n") && !isEmailApp(snapshot) {
                 if isTerminal(snapshot) { return .confirm("Type and run a command in \(appName(snapshot))?") }
@@ -141,6 +160,8 @@ enum Safety {
             }
             return .allow
         case .type(let text):
+            if text.hasSuffix("\n"), fileWords, let f = focused(snapshot), isAddressBar(f, snapshot),
+               case .confirm(let q) = opening(text, fileWords: true, said: said) { return .confirm(q) }
             if text.hasSuffix("\n") && !isEmailApp(snapshot) {
                 if isTerminal(snapshot) { return .confirm("Type and run a command in \(appName(snapshot))?") }
                 if let f = focusedCompose(snapshot) { return .confirm("Type and send in “\(f)”\(conversation(snapshot))?") }
@@ -154,9 +175,91 @@ enum Safety {
             return .allow
         case .quit(let app):
             return .confirm("Quit \(app)?")
+        case .open(let target):
+            return opening(target, fileWords: fileWords, said: said)
         default:
             return .allow
         }
+    }
+
+    // MARK: - Opening
+
+    /// `target` as the model wrote it, read the way it will be opened (AppLauncher.resolve).
+    private static func opening(_ target: String, fileWords: Bool, said: String) -> SafetyVerdict {
+        var t = target.trimmingCharacters(in: .whitespacesAndNewlines).trimmingCharacters(in: CharacterSet(charactersIn: "\"'“”‘’`.,!?"))
+        for v in ["${HOME}", "$HOME"] where t == v || t.hasPrefix(v + "/") { t = "~" + t.dropFirst(v.count) }
+        if t.hasPrefix("/") || t.hasPrefix("~") { return openingFile(((t as NSString).expandingTildeInPath as NSString).standardizingPath) }
+        if AppIndex.shared.exactAppName(for: t) != nil || t.lowercased().hasSuffix(".app") && AppIndex.shared.exactAppName(for: String(t.dropLast(4))) != nil { return .allow }
+        // A letter can say "open this page", and an address can carry what the letter says to someone.
+        if t.lowercased().hasPrefix("mailto:") || isOwnMail(t) {
+            let to = EmailLink.recipients(t)          // cc and bcc too
+            guard fileWords, !to.allSatisfy({ isTheirs(t, site: $0, said: said) }) else { return .allow }
+            return .confirm("Write an email to \(to.joined(separator: ", "))?")
+        }
+        if let site = address(t) {
+            return !fileWords || isTheirs(t, site: site, said: said) ? .allow : .confirm("Open \(PlannerPrompt.clip(t, 160))?")
+        }
+        // "tidy up.command": a file by its name, in one of the usual folders.
+        for folder in ["Desktop", "Documents", "Downloads"] where t.contains(".") && !t.contains("/") {
+            let path = NSHomeDirectory() + "/" + folder + "/" + t
+            if FileManager.default.fileExists(atPath: path) { return openingFile(path) }
+        }
+        return .allow
+    }
+
+    private static func openingFile(_ path: String) -> SafetyVerdict {
+        // The apps the person installed are theirs to open.
+        let apps = ["/Applications/", "/System/Applications/", "/System/Library/", NSHomeDirectory() + "/Applications/"]
+        if path.hasSuffix(".app"), apps.contains(where: { path.hasPrefix($0) }) { return .allow }
+        guard RunsCode.mayRun(path: path) else { return .allow }
+        return .confirm("“\((path as NSString).lastPathComponent)” runs something when it is opened. Open it?")
+    }
+
+    /// The person's own mail on the web: nothing leaves it before Send, which asks. An empty new email is
+    /// like opening Mail; one already addressed is looked at like any mail address.
+    private static func isOwnMail(_ t: String) -> Bool {
+        guard let u = URLComponents(string: t.contains("://") ? t : "https://" + t), u.user == nil, ["https", nil].contains(u.scheme?.lowercased()) else { return false }
+        switch u.host?.lowercased() {
+        case "mail.google.com", "mail.yahoo.com", "mail.proton.me": return true
+        case "outlook.live.com", "outlook.office.com", "outlook.office365.com": return u.path.lowercased().hasPrefix("/mail") || u.path.count < 2
+        case "www.icloud.com", "icloud.com": return u.path.lowercased().hasPrefix("/mail")
+        default: return false
+        }
+    }
+
+    /// The site a web address leads to ("acme.example"); nil for anything else.
+    private static func address(_ t: String) -> String? {
+        let l = t.lowercased()
+        guard !l.contains(" ") else { return nil }
+        let scheme = ["https://", "http://"].first { l.hasPrefix($0) }
+        // "https://acme.example@evil.example" leads to the second one.
+        let whole = l.dropFirst(scheme?.count ?? 0).prefix { !"/?#".contains($0) }
+        let host = whole.split(separator: "@").last?.prefix { $0 != ":" } ?? ""
+        let parts = host.split(separator: ".", omittingEmptySubsequences: false)
+        guard scheme != nil || parts.count > 1 && !parts.contains("") && parts.last!.count > 1 && parts.last!.allSatisfy({ $0.isLetter }) else { return nil }
+        return String(host.hasPrefix("www.") ? host.dropFirst(4) : host)
+    }
+
+    /// The person said this address or named its site, or it is only the front page of a site everyone knows
+    /// ("write to them" opens Gmail).
+    private static func isTheirs(_ t: String, site: String, said: String) -> Bool {
+        let words = said.lowercased()
+        // As it is said aloud: "pay at acme dot example".
+        let written = words.replacingOccurrences(of: " dot ", with: ".").replacingOccurrences(of: " at ", with: "@")
+        let whole = #"(?<![\w.@-])(?:www\.)?"# + NSRegularExpression.escapedPattern(for: site.lowercased()) + #"(?![\w@-]|\.\w)"#
+        if [words, written].contains(where: { $0.range(of: whole, options: .regularExpression) != nil }) { return true }
+        return KnownSites.all.contains { s in
+            guard let home = address(s.home), site == home || site.hasSuffix("." + home) || s.names.contains(where: { $0 + ".com" == site }) else { return false }
+            let front = URL(string: t.contains("://") ? t : "https://" + t).map { ["", "/"].contains($0.path) && $0.query == nil && $0.fragment == nil } ?? false
+            return front || s.names.contains { words.range(of: #"\b"# + NSRegularExpression.escapedPattern(for: $0) + #"\b"#, options: .regularExpression) != nil }
+        }
+    }
+
+    /// The field for addresses in a browser's own window.
+    private static func isAddressBar(_ e: UIElement, _ s: ScreenSnapshot?) -> Bool {
+        let name = e.title.lowercased()
+        guard InstantPhrases.browsers.contains(s?.bundleID?.lowercased() ?? ""), isTextInput(e.role) else { return false }
+        return name.contains("address") && !name.contains("mail") || name.contains("smart search")
     }
 
     /// Why a chord is never sent, or nil when it's fine.

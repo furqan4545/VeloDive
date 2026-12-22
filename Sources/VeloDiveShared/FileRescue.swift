@@ -101,7 +101,7 @@ public final class FileRescue {
                     continue
                 }
                 last.insert(old.disk)
-                Log.info("run: “\(FolderLook.name(old.path))” was written over; its old version is in \(rooms[old.disk]?.path ?? "?")", "control")
+                Log.info("run: a file was written over; its old version is in the Trash", "control")
                 if !replaced.contains(FileRescue.key(old.path)), !gone.contains(FileRescue.key(old.path)) { replaced.insert(FileRescue.key(old.path)); c.replaced.append(old.path) }
                 continue
             }

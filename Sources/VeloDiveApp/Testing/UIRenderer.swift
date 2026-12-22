@@ -28,6 +28,7 @@ enum UIRenderer {
             count += renderOnboarding(dir, suffix: name, appearance: appearance, suite: suite)
             count += renderSettings(dir, suffix: name, appearance: appearance, suite: suite)
             count += renderHUD(dir, suffix: name, appearance: appearance)
+            count += renderFiles(dir, suffix: name, appearance: appearance)
             count += renderCommandPanel(dir, suffix: name, appearance: appearance)
         }
         NSApp.appearance = nil
@@ -268,7 +269,7 @@ enum UIRenderer {
     The cheapest way out is to give notice now and help them find someone for March 1. If a new tenant starts by then, you only lose the days in between.
     """
 
-    private static func renderHUD(_ dir: URL, suffix: String, appearance: NSAppearance) -> Int {
+    static func renderHUD(_ dir: URL, suffix: String, appearance: NSAppearance) -> Int {
         let states: [(String, HUDState)] = [
             ("hud-1-listening", .listening(hint: "Let go of fn + ⌃ to send")),
             ("hud-2-transcribing", .transcribing(detail: nil)),
@@ -354,6 +355,103 @@ enum UIRenderer {
             hud.setAIView(wide)
             if snapshot(floating: hud, appearance: appearance, to: dir.appendingPathComponent("hud-3c-acting-viewing-wide-\(suffix).png")) { n += 1 }
         }
+        return n
+    }
+
+    // MARK: - Files under an answer or a question (FileRows.swift)
+
+    /// Made-up files; nothing on the disk is looked at.
+    static func sampleFile(_ path: String, days: Double, bytes: Int64 = -1, folder: Bool = false, inside: String? = nil) -> FoundFile {
+        FoundFile(path: NSHomeDirectory() + "/" + path, isFolder: folder, changed: Date().timeIntervalSince1970 - days * 86_400, bytes: bytes, inside: inside)
+    }
+
+    static func fileStates() -> [(String, HUDState)] {
+        let leases = [
+            sampleFile("Documents/Lease 2026.pdf", days: 0, bytes: 482_113),
+            sampleFile("Documents/Old papers/Lease 2025 signed.pdf", days: 1, bytes: 1_204_992),
+            sampleFile("Downloads/lease-draft.docx", days: 39, bytes: 38_400),
+        ]
+        let many = [
+            sampleFile("Desktop/Budget.numbers", days: 2, bytes: 212_000),
+            sampleFile("Documents/Travel/Packing list.txt", days: 3, bytes: 1_200),
+            sampleFile("Documents/Kitchen plan.key", days: 5, bytes: 18_400_000),
+            sampleFile("Documents/Garden", days: 9, folder: true),
+            sampleFile("Movies/Kitchen walkthrough.mov", days: 12, bytes: 1_840_000_000),
+            sampleFile("Pictures/Tiles.png", days: 20, bytes: 3_100_000),
+            sampleFile("Downloads/Offer for the kitchen.pdf", days: 31, bytes: 96_000),
+            sampleFile("Documents/Kitchen costs.xlsx", days: 400, bytes: 44_000),
+        ]
+        let long = [
+            sampleFile("Documents/Projects/Harbour bridge/Reports/2026/Final versions for the committee/Harbour_bridge_quarterly_progress_report_with_all_appendices_v12_really_final (3).pdf", days: 700, bytes: 128_000_000),
+            sampleFile("Downloads/Supercalifragilisticexpialidocious.pages", days: 0, bytes: 9),
+            sampleFile("a.c", days: 4000, bytes: 0),
+        ]
+        let scripts = [
+            sampleFile("Documents/عقد الإيجار ٢٠٢٦.pdf", days: 6, bytes: 512_000),
+            sampleFile("Documents/מסמכים/חוזה.docx", days: 8, bytes: 40_000),
+            sampleFile("Desktop/🎂 Birthday 🎉 plan 👨‍👩‍👧‍👦.txt", days: 1, bytes: 2_048),
+            sampleFile("Documents/請求書/契約書の写し 2026年11月.pdf", days: 39, bytes: 77_000),
+        ]
+        let read = sampleFile("Documents/Lease 2026.pdf", days: 21, bytes: 482_113,
+                              inside: "… between the parties named above. The tenant pays a monthly rent of $1,450, due on the first day of each month, by bank …")
+        // Two files of one name, and one that was made in the month that was asked for but changed since.
+        let twins = [
+            sampleFile("Documents/Clients/Ann/Invoices/Invoice 07.pdf", days: 3, bytes: 48_000),
+            sampleFile("Documents/Clients/Old/Invoices/Invoice 07.pdf", days: 40, bytes: 51_000),
+        ]
+        var made = sampleFile("Documents/Garden plan.pages", days: 0, bytes: 77_000)
+        made.made = Date().timeIntervalSince1970 - 41 * 86_400
+        made.madeThen = true
+        let german = sampleFile("Documents/Verträge/Kraftfahrzeughaftpflichtversicherungsbedingungen Änderungsvereinbarung.pdf", days: 12, bytes: 912_000)
+        let notes = sampleFile("Documents/Trip notes.txt", days: 2, bytes: 2_100,
+                               inside: "… the dentist moved the appointment to January 6 at 10 …")
+        let offer = "Should I put January 6 in the calendar?"
+        let scans = (1...24).map { sampleFile("Documents/Scans/Scan \($0).pdf", days: Double($0), bytes: Int64($0) * 31_000) }
+        return [
+            ("hud-9-files-question", .question("Which one do you mean?", heard: "open my lease", files: FileList(files: leases))),
+            ("hud-9b-files-many", .done(summary: "20 files from the last month have “kitchen” in them or near them.", heard: "show me the kitchen files from last month",
+                                        files: FileList(files: many, more: 12))),
+            ("hud-9c-file-one", .done(summary: "Opened it.", heard: "open my lease", files: FileList(files: [leases[0]]))),
+            ("hud-9d-file-one-question", .question("There is no “lease contract”. Did you mean this one?", heard: "open the lease contract", files: FileList(files: [leases[1]]))),
+            ("hud-9e-files-long-names", .question("I found three. Which one?", heard: "open the report", files: FileList(files: long))),
+            ("hud-9f-files-scripts", .question("Which one do you mean?", heard: "افتح عقد الإيجار", files: FileList(files: scripts))),
+            ("hud-9g-file-inside", .done(summary: "Your rent is $1,450 a month, due on the first.", heard: "how much is my rent", files: FileList(files: [read]))),
+            ("hud-9h-files-inside", .question("Two files talk about rent. Which one?", heard: "find the file about rent", files: FileList(files: [read, leases[1]], more: 1))),
+            ("hud-9i-files-long-answer", .done(summary: UIRenderer.longReply, heard: "what does my lease say about leaving early", files: FileList(files: [read]))),
+            ("hud-9j-files-very-long-answer", .done(summary: (1...4).map { _ in UIRenderer.longReply }.joined(separator: "\n"), heard: "compare my leases", files: FileList(files: many, more: 1))),
+            ("hud-9l-answer-offer", .question(offer, heard: "when is my dentist appointment", files: FileList(files: [notes]),
+                                              answer: "Your dentist appointment is on January 6 at 10 in the morning.")),
+            ("hud-9m-long-answer-offer", .question(offer, heard: "what do my trip notes say", files: FileList(files: [notes]), answer: UIRenderer.longReply)),
+            ("hud-9n-very-long-answer-offer", .question("Soll ich den Termin am 6. Januar in den Kalender eintragen und danach die Werkstatt anrufen?", heard: "fass die Unterlagen zusammen",
+                                                        files: FileList(files: [german]), answer: (1...4).map { _ in UIRenderer.longReply }.joined(separator: "\n"))),
+            ("hud-9o-files-24", .question("Which one do you mean?", heard: "open the scan", files: FileList(files: scans))),
+            ("hud-9p-files-twins", .question("Which one do you mean?", heard: "open invoice 7", files: FileList(files: twins))),
+            ("hud-9q-file-made", .done(summary: "This one was made in the week of November 9.", heard: "find the file from the second week of November", files: FileList(files: [made]))),
+            ("hud-9r-file-german", .question("Meinst du diese Datei?", heard: "öffne die Versicherungsbedingungen", files: FileList(files: [german]))),
+        ]
+    }
+
+    static func renderFiles(_ dir: URL, suffix: String, appearance: NSAppearance) -> Int {
+        FileIcons.atOnce = true
+        PressableRow.alwaysShowsFocus = true
+        defer { FileIcons.atOnce = false; PressableRow.alwaysShowsFocus = false }
+        var n = 0
+        for (name, state) in fileStates() {
+            let hud = HUDView()
+            hud.solidBackground = true
+            hud.show(state)
+            if snapshot(floating: hud, appearance: appearance, to: dir.appendingPathComponent("\(name)-\(suffix).png")) { n += 1 }
+        }
+        // The rows as the pointer and the keyboard leave them: under the pointer, still meant, with the keyboard.
+        let hud = HUDView()
+        hud.solidBackground = true
+        hud.show(fileStates()[0].1)
+        if let rows = hud.fileRows?.rows, rows.count == 3 {
+            rows[0].hovering = true
+            rows[1].meant = true
+            rows[2].focused = true
+        }
+        if snapshot(floating: hud, appearance: appearance, to: dir.appendingPathComponent("hud-9k-files-states-\(suffix).png")) { n += 1 }
         return n
     }
 

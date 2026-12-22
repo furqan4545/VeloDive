@@ -32,7 +32,8 @@ enum PlannerPrompt {
     click <x> <y> [name]   (a point on the picture, 0-1000 grid; add what is there, e.g. click 412 603 Pause button, \
     and VeloDive clicks that exact control; also rightclick, doubleclick)
     press #N               (element N of the list)
-    type #N <text>         (REPLACES what field N holds with this text; type #N alone clears it)
+    type #N <text>         (REPLACES what field N holds with this text; type #N alone clears it. The WHOLE text in one \
+    go, also a long one, with \\n where a new line goes: type #7 Hi Sam,\\n\\nSee you on Monday.\\n\\nThanks)
     type <text>            (types into the focused element)
     key <combo>            (key cmd+t, key enter, key esc, key cmd+shift+4)
     scroll <up|down|left|right> [amount] [#N]
@@ -45,11 +46,16 @@ enum PlannerPrompt {
     the button stays down until mouseup)
     watch [seconds]        (1-8, default 5: next turn you also see those seconds, two pictures a second)
     run <command line>     (a command line on this Mac, in the home folder, at most 20 s; next turn you read its exact \
-    output under Command output. Programs: ls, find, mdfind, mdls, file, du, cat, head, grep, sort, wc, mkdir, mv, cp, \
+    output under Command output. Programs: ls, mdls, file, du, cat, head, grep, sort, wc, mkdir, mv, cp, \
     rm, rmdir, trash, touch, zip, unzip, tar, sips, textutil, open, echo (and > to write a file), defaults read; pipes work: \
     ls -1 "$HOME/Desktop" | grep -i '^Screenshot' | head -40. Quote \
     paths with spaces and write $HOME, not ~, inside quotes: mv "$HOME/Desktop/a b.png" "$HOME/Desktop/Memes/". mv and \
-    cp never overwrite (-f replaces: only when they asked to replace that file, else ask them with say …?). A file that could be anywhere: mdfind -name "lease" | head. No sudo, $(…), variables other than $HOME, or other programs)
+    cp never overwrite (-f replaces: only when they asked to replace that file, else ask them with say …?). No sudo, $(…), variables other than $HOME, or other programs)
+    find <words>           (finds a file anywhere on this Mac at once, by its name, kind, folder or time: find lease pdf, \
+    find screenshots from last week in downloads; next turn you read the full paths under Command output. Never search with \
+    run find or mdfind)
+    read <file path>       (what is written inside a PDF, Word, Excel, scanned or text file, also one that is open: read \
+    "$HOME/Downloads/lease.pdf"; next turn you read it under Command output. Never scroll through a document to read it)
     wait <seconds>         (at most 30; for "after 15 seconds" write wait 15)
     waitfor <words> [secs] (wait until a NEW button or text with those words appears, at most 90 s: waitfor Skip 30; \
     it may also be the line right after an action: press #5 then waitfor Saved)

@@ -271,11 +271,11 @@ enum AppFacts {
         return v
     }
 
-    private static func string(_ el: AXUIElement, _ name: String) -> String? {
+    static func string(_ el: AXUIElement, _ name: String) -> String? {
         return value(el, name) as? String
     }
 
-    private static func element(_ el: AXUIElement, _ name: String) -> AXUIElement? {
+    static func element(_ el: AXUIElement, _ name: String) -> AXUIElement? {
         guard let v = value(el, name), CFGetTypeID(v) == AXUIElementGetTypeID() else { return nil }
         return (v as! AXUIElement)
     }

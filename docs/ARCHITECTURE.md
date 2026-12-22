@@ -38,6 +38,7 @@ in your report. Delete the `Placeholder.swift` in your target.
 | Target | Owner | Public entry point (exact names) |
 |---|---|---|
 | `CTranscribe` + `VeloDiveSpeech` | Speech builder | `public enum SpeechModule` |
+| `VeloDiveFiles` | Files builder | `FileFinder`, `FileReader`, `FileInside`, `FileRequest`, `FilePick` |
 | `VeloDiveBrain` | Brain builder | `public enum BrainModule` |
 | `VeloDiveControl` | Control builder | `public enum ControlModule` |
 | `VeloDiveApp` + `Sources/VeloDive/main.swift` | App builder | `public final class VeloDiveAppController` |
@@ -139,6 +140,8 @@ drag <x1> <y1> <x2> <y2> [<x3> <y3> …]  press, move through the points, let go
 draw circle <cx> <cy> <r>              one stroke with the button held; also ellipse cx cy rx ry,
 draw rect|line|curve <points…>          rect x1 y1 x2 y2, line (sharp corners), curve (smooth)
 mousedown|mousemove|mouseup <x> <y>    a stroke by hand; the button stays down until mouseup or Stop
+find <words>                           any file on this Mac by name, kind, folder or time; paths next turn
+read <file path>                       the text inside a PDF, Word, Excel, scanned or text file; next turn
 watch [seconds]                        1-8 (default 5): next turn also gets a grid of pictures, 2 a second
 wait <seconds>                         max 5
 look                                   I need a screenshot next turn
@@ -148,6 +151,19 @@ done [short summary]
 Parser rules: case-insensitive verbs; strip ``` fences, list bullets ("- ", "1. ") and trailing
 punctuation; reject anything else (report the rejected line back to the model as feedback and stop
 the rest of that turn). A half line cut at the token limit is dropped.
+
+Files (23 Dec 2026): a request about a file never waits for the big model. `AgentRun.startWithFiles`
+(FileJob.swift) runs before anything else: `FileRequest.parse` turns the words into a search (name,
+kind, folder, any time phrase), `FileFinder` answers from its list of every file name on the Mac
+(kept up to date by file events), and `FileReader` reads the text from the file itself. One clear match
+opens at once; several, or only close names, go to the window as `AgentEvent.files` with a question,
+and `FilePick.parse` understands the answer ("the second one"). The AI gets short text-only questions
+(FileBrain.swift): which of these files are meant, when words are left that code can't place, and what
+a file says. `FileTalk` keeps the files talked about for ten minutes; a bare "it" or "this" counts only
+while the window shows them (`AgentRunning.filesOnShow`) or the app that opened the file is in front. An
+answer with an offer ("Should I write to them?") is `AgentEvent.answered`, so the window can show the two
+apart. A request that builds on a file's words asks before anything risky, whatever the setting. Tests without a model: `velodive-cli
+file-words scripts/file-word-cases.tsv`, `scripts/check-finder.py`.
 
 Drawing and watching (21 Dec 2026): one click-then-look per turn can't draw, so strokes are real
 mouse-down / drag / mouse-up events along a path (Executor+Draw.swift, EventPoster strokes): shapes
@@ -201,6 +217,13 @@ Ollama: native `/api/chat` streaming, `think: false`, `keep_alive: "30m"`, `opti
   post, publish, tweet, sign out, log out, uninstall, empty, format, reset); presses ⌘⌫, ⇧⌘⌫, ⌘Q;
   or presses Return / types a line ending in a newline in a terminal app (Terminal, iTerm2, Ghostty,
   Warp, WezTerm, Alacritty, kitty) or in a mail/message compose field.
+- **Opening** something that runs (RunsCode.mayRun: scripts, installers, disk images, programs outside the
+  Applications folders) asks too. Apps by name never do.
+- **A file's words in the request** (AgentRun.Config.fileWords, set by `alwaysAsk()`) make every rule above hold
+  with `confirmRisky` off as well, and add web and mail addresses the person didn't say. The mark goes along
+  with a cut-off request, a question in between, and later requests that use an address, amount or name out of
+  the file (`ConversationMemory.takesFromFile`).
+- **The log** holds lengths, never a file's name or words, and never what is typed.
 - Things the user said explicitly ("quit Safari", "close this tab") run without asking.
 - A confirmation that times out (15 s) is a NO. Our own synthetic events never answer it.
 

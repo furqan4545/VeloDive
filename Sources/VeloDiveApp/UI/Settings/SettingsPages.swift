@@ -459,8 +459,8 @@ final class BrainSettingsPage: OnboardingPage {
         let where_: String
         switch choice {
         case .local: where_ = "Free and private: models run on this Mac and nothing leaves it."
-        case .chatGPT: where_ = "Uses the ChatGPT plan you already pay for. Your words and screenshots go to OpenAI."
-        case .apiKey: where_ = "Uses a key from OpenAI, Claude, OpenRouter or DeepSeek; they bill you for what you use."
+        case .chatGPT: where_ = "Uses the ChatGPT plan you already pay for. " + OnlineWords.sent(to: "OpenAI")
+        case .apiKey: where_ = "Uses a key from OpenAI, Claude, OpenRouter or DeepSeek; they bill you for what you use. " + OnlineWords.sent(to: "that company")
         }
         let whereNote = UI.wrapping(where_, .secondary, width: width - Space.s)
         whereNote.font = .systemFont(ofSize: 12)

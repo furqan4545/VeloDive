@@ -28,6 +28,11 @@ struct MemoryEntry: Codable, Equatable {
     var asked: String?
     /// The app in front when it was said.
     var app: String?
+    /// A file was part of it (nil: none, and in memories from before 23 Dec 2026).
+    var file: FromFile? = nil
+
+    /// Its name only, or words from inside it: those can hold an address or an amount someone else wrote.
+    enum FromFile: String, Codable { case name, words }
 }
 
 struct MemoryFact: Codable, Equatable {
@@ -43,6 +48,8 @@ struct MemoryFile: Codable {
     var summarized = 0
     var facts: [MemoryFact] = []
     var entries: [MemoryEntry] = []
+    /// Addresses, amounts and names out of files, from requests that are in the summary now.
+    var fromFiles: [String]? = nil
 }
 
 /// Main queue only (the file is written on a background queue).
@@ -82,7 +89,7 @@ final class ConversationMemory {
     }
 
     let url: URL
-    private(set) var file = MemoryFile()
+    private(set) var file = MemoryFile() { didSet { taken = nil } }
     /// Bumped by forgetAll(): a summary on its way for the old memory is dropped, and a run that
     /// began before the forget doesn't write the forgotten memory back.
     private(set) var generation = 0
@@ -279,6 +286,106 @@ final class ConversationMemory {
         default: list = parts.dropLast().joined(separator: ", ") + " and " + parts.last!
         }
         return "Remembers " + list + "."
+    }
+
+    // MARK: - What came out of a file
+
+    /// `text` uses an address, an amount or a name that an earlier request (or the one just cut off) took out of
+    /// a file, and that the person never said themselves: it is still the file's word, not theirs.
+    func takesFromFile(_ text: String, said: String, cutOff: CutOffRequest? = nil) -> Bool {
+        var there = fromFiles
+        if let c = cutOff, c.fileWords {
+            there.formUnion(ConversationMemory.pieces(([c.meant ?? ""] + c.doneParts + c.history + c.notes).joined(separator: "\n"), all: false))
+        }
+        guard !there.isEmpty else { return false }
+        let used = there.intersection(ConversationMemory.pieces(text, all: true))
+        guard !used.isEmpty else { return false }
+        let own = said + "\n" + file.entries.map(\.said).joined(separator: "\n") + "\n" + file.facts.map(\.text).joined(separator: "\n")
+        return !used.isSubset(of: ConversationMemory.pieces(own, all: true))
+    }
+
+    /// Some of the requests in the prompt were about files.
+    var hasFiles: Bool { file.fromFiles != nil || file.entries.contains { $0.file != nil } }
+
+    /// `text` says something out of a file, or a file's name, from an earlier request.
+    func tellsOfFile(_ text: String) -> Bool {
+        guard hasFiles else { return false }
+        if !fromFiles.isDisjoint(with: ConversationMemory.pieces(text, all: true)) { return true }
+        let l = text.lowercased()
+        return file.entries.contains { e in
+            guard e.file != nil else { return false }
+            return ConversationMemory.found(#"“([^”]{4,}?)(?:\.\w{1,8})?”"#, in: ConversationMemory.written(e)).contains { l.contains($0.lowercased()) }
+        }
+    }
+
+    private var taken: Set<String>?
+    private var fromFiles: Set<String> {
+        if let t = taken { return t }
+        let read = file.entries.filter { $0.file == .words }.map(ConversationMemory.written).joined(separator: "\n")
+        let t = ConversationMemory.pieces(read, all: false).union(file.fromFiles ?? [])
+        taken = t
+        return t
+    }
+
+    /// What VeloDive wrote in an entry (not what the person said).
+    private static func written(_ e: MemoryEntry) -> String { [e.meant, e.outcome, e.asked ?? ""].joined(separator: "\n") }
+
+    /// The addresses, amounts and names in a text, in one spelling: "pay@acme.example", "4580" for $45.80,
+    /// "keller". `all`: every word and number counts (to look something up in it), not only what stands out.
+    static func pieces(_ text: String, all: Bool) -> Set<String> {
+        // "pay at acme dot example", as it is said aloud. A file's own name and place aren't written in it.
+        let t = all ? text + "\n" + text.lowercased().replacingOccurrences(of: " dot ", with: ".").replacingOccurrences(of: " at ", with: "@")
+            : text.replacingOccurrences(of: #"“[^”]*\.\w{1,8}”|(?<![\w/:.])(?:~|\$HOME)?/[^\s/][^\s“”"]*"#, with: "", options: .regularExpression)
+        var out = Set<String>()
+        // Addresses: mail, and web pages by their site.
+        out.formUnion(found(#"([\w.+-]+@[\w-]+(?:\.[\w-]+)+)"#, in: t).map { $0.lowercased() })
+        out.formUnion(found(#"(?<![\w@.-])(?:www\.)?((?:[a-z0-9-]+\.)+[a-z]{2,24})\b(?!@)"#, in: t).map { $0.lowercased() })
+        // Amounts and long numbers. A bare 1 or 2 digits, or a year, is no amount.
+        for n in found(#"([$€£¥]?\d(?:[\d.,]*\d)?(?: ?(?:[€£¥]|(?:dollars|euros|pounds|usd|eur|gbp)\b))?)"#, in: t) {
+            let digits = n.replacingOccurrences(of: #"[.,]00(?=\D*$)"#, with: "", options: .regularExpression).filter { $0.isNumber }
+            let plain = n.allSatisfy { $0.isNumber }
+            if all || !plain || digits.count > 2 && !(digits.count == 4 && ["19", "20"].contains(digits.prefix(2))) { out.insert(digits) }
+        }
+        // Names: a capital letter inside a sentence.
+        for w in all ? found(#"(\p{L}[\p{L}'’-]+)"#, in: t) : found(#"(?<=[\p{L}\p{N},;)] )(\p{Lu}\p{L}[\p{L}'’-]+)"#, in: t, options: []) {
+            let word = w.replacingOccurrences(of: #"['’]s?$"#, with: "", options: .regularExpression)
+            if all || !calendarWords.contains(word.lowercased()) && !AgentRun.isAppOrSite(word) { out.insert(word.lowercased()) }
+        }
+        // "Telekom wants $45 by Friday": a name can be the first word too, where every word has a capital.
+        if !all {
+            for w in found(#"(?:^|[.!?:\n]\s*)(\p{Lu}\p{L}[\p{L}'’-]+)"#, in: t, options: []) {
+                let word = w.lowercased().replacingOccurrences(of: #"['’]\w{0,2}$"#, with: "", options: .regularExpression)
+                if !openers.contains(word), !calendarWords.contains(word), !AgentRun.isAppOrSite(word) { out.insert(word) }
+            }
+        }
+        return out
+    }
+
+    /// Words sentences begin with that are no names.
+    private static let openers = Set("""
+        the this that these those its it they their there then he she his her him we our you your who what when where which why how \
+        and but not yes yeah for from with without about after before because since until while during over under into onto out off \
+        all any both each every some none one two three first second last next also only just still here now today tomorrow yesterday \
+        would should could can may must will shall have has had are was were been being did does \
+        please thanks thank hello dear regards sorry sure okay good great \
+        send sent write wrote written read tell told say says said ask asked answer reply email emails mail mails message call called pay paid pays \
+        open opened close closed find found show showed look looked move moved copy copied delete deleted make made create created save saved add added \
+        get got give given take taken put set turn start started stop stopped finish finished press pressed click clicked type typed go went come play search searched \
+        invoice invoices bill bills receipt receipts letter letters contract contracts agreement file files folder document documents page pages pdf picture \
+        payment payments amount total due date number price cost costs account order name address subject note notes text nothing something everything
+        """.split { " \n".contains($0) }.map(String.init))
+
+    private static let calendarWords: Set<String> = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "en_US_POSIX")
+        return Set((f.monthSymbols + f.shortMonthSymbols + f.weekdaySymbols + f.shortWeekdaySymbols).map { $0.lowercased() })
+    }()
+
+    /// The first group of every match.
+    static func found(_ pattern: String, in text: String, options: NSRegularExpression.Options = [.caseInsensitive]) -> [String] {
+        guard let re = try? NSRegularExpression(pattern: pattern, options: options) else { return [] }
+        let ns = text as NSString
+        return re.matches(in: text, range: NSRange(location: 0, length: ns.length)).map { ns.substring(with: $0.range(at: 1)) }
     }
 
     // MARK: - For the model
@@ -576,6 +683,11 @@ final class ConversationMemory {
                     // (also after reading back a copy another process saved).
                     self.refreshFromDisk()
                     guard self.file.entries.count >= count, self.file.entries[0].at == firstAt else { return }
+                    // What those had out of files is still in the summary, and still nobody's own words.
+                    let own = ConversationMemory.pieces(self.file.entries.map(\.said).joined(separator: "\n"), all: true)
+                    let read = self.file.entries.prefix(count).filter { $0.file == .words }.map(ConversationMemory.written).joined(separator: "\n")
+                    let kept = (self.file.fromFiles ?? []) + ConversationMemory.pieces(read, all: false).subtracting(own).sorted()
+                    self.file.fromFiles = kept.isEmpty ? nil : Array(kept.suffix(80))
                     self.file.entries.removeFirst(count)
                     self.file.summary = summary
                     self.file.summaryAt = folding.last?.at ?? now
@@ -591,7 +703,7 @@ final class ConversationMemory {
                 if let summary = ConversationMemory.cleanSummary(raw) { apply(summary); return }
                 let text = ConversationMemory.summaryText(raw)
                 guard text.count > ConversationMemory.summaryLimit else {
-                    Log.info("memory: no usable summary in “\(PlannerPrompt.clip(PlannerPrompt.oneLine(raw), 160))”; trying again later", "brain")
+                    Log.info("memory: no usable summary in \(raw.count) letters; trying again later", "brain")
                     return
                 }
                 Log.info("memory: the summary came back \(text.count) chars (limit \(ConversationMemory.summaryLimit)); shortening it", "brain")

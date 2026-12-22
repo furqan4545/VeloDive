@@ -47,8 +47,9 @@ enum Brand {
     static let selectedFill = NSColor(name: nil) { a in
         isDark(a) ? rgb(0x72B5EC, 0.20) : rgb(0x72B5EC, 0.17)
     }
-    /// The rim of a picked card or chip: sky, or a deeper sky under Increase Contrast (4.8:1).
-    static var selectedRim: NSColor { increaseContrast ? rgb(0x2F6FAE) : sky }
+    /// The rim of a picked card, chip or row: sky, or in light under Increase Contrast a deeper sky (4.7:1; in
+    /// dark sky itself is 5.9:1 and the deeper one 2.5:1).
+    static let selectedRim = NSColor(name: nil) { a in increaseContrast && !isDark(a) ? rgb(0x2F6FAE) : sky }
     /// The bubble with the person's own words in the listening window (label text on it: 9:1 or more).
     static let heardFill = NSColor(name: nil) { a in
         isDark(a) ? rgb(0x72B5EC, 0.26) : rgb(0x72B5EC, 0.30)
@@ -63,6 +64,14 @@ enum Brand {
     static let answerRim = NSColor(name: nil) { a in
         if increaseContrast { return isDark(a) ? NSColor(white: 1, alpha: 0.7) : NSColor(white: 0, alpha: 0.6) }
         return isDark(a) ? NSColor(white: 1, alpha: 0.34) : NSColor(white: 0, alpha: 0.30)
+    }
+    /// A file's row in the listening window at rest: enough to read as a button, quieter than the answer box.
+    static let rowFill = NSColor(name: nil) { a in isDark(a) ? NSColor(white: 1, alpha: 0.07) : NSColor(white: 0, alpha: 0.045) }
+    /// A row's second line and its number. Stronger than secondaryLabelColor, which is 3.8:1 on a row (this: 5.2:1
+    /// or more, 4.6:1 on the marked one in dark).
+    static let quietText = NSColor(name: nil) { a in
+        if increaseContrast { return isDark(a) ? NSColor(white: 1, alpha: 0.85) : NSColor(white: 0, alpha: 0.82) }
+        return isDark(a) ? NSColor(white: 1, alpha: 0.66) : NSColor(white: 0, alpha: 0.62)
     }
     /// Solid ground behind everything when Reduce Transparency is on (and in --render-ui).
     static let solidGround = NSColor(name: nil) { a in
@@ -529,7 +538,9 @@ final class GlassButton: NSButton {
     override func updateTrackingAreas() {
         super.updateTrackingAreas()
         if let t = tracking { removeTrackingArea(t) }
-        let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, .activeInKeyWindow, .inVisibleRect], owner: self, userInfo: nil)
+        // The listening window is almost never the key one, and its buttons still answer the pointer.
+        let active: NSTrackingArea.Options = window?.styleMask.contains(.nonactivatingPanel) == true ? .activeAlways : .activeInKeyWindow
+        let t = NSTrackingArea(rect: .zero, options: [.mouseEnteredAndExited, active, .inVisibleRect], owner: self, userInfo: nil)
         addTrackingArea(t)
         tracking = t
     }

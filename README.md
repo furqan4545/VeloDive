@@ -3,10 +3,11 @@
 **Talk to your Mac. It does the work.** Hold a key, say what you want, let go.
 
 > "Open Safari and search for the weather in Tokyo." · "Reply to this email saying I'm in." ·
-> "Draw an apple in the whiteboard." · "Scroll down." · "Undo."
+> "Find the Supabase invoice and tell me how much is due." · "Draw an apple in the whiteboard." · "Undo."
 
-One native Swift app for macOS. Free, open source (MIT), and private by default: your voice
-and screen stay on your Mac unless you choose an online model.
+One native Swift app for macOS. Free, open source (MIT), and private by default: your voice,
+your screen and your files stay on your Mac. If you choose an online model, your words,
+screenshots, and the names and text of files VeloDive looks at go to that company.
 
 **[⬇ Download VeloDive for Mac](https://github.com/furqan4545/VeloDive/releases/latest/download/VeloDive.dmg)**
 (macOS 10.15 or later, Apple silicon and Intel; signed and notarized by Apple). It updates itself.
@@ -26,11 +27,12 @@ and screen stay on your Mac unless you choose an online model.
 | **Hands-free** | **⌃⌥H**: the mic stays on and VeloDive acts when you pause. Optional wake word ("Velo"). **Only listen to my voice**: a voiceprint made on your Mac ignores the TV and other people. |
 | **Uses apps like a person** | Each step it gets a fresh picture of the screen plus the app's list of buttons and fields (`#12 button "Send"`). The model writes one short command per line (`press #12`, `type …`, `key cmd+t`); each runs the moment it is written, and VeloDive reads back what happened. It clears pop-ups first and only says done when it sees the job is done. |
 | **Fastest way first** | Before acting it picks the fastest sure way: a terminal command (`run mkdir -p …`, `run mv -n …`, whose output it reads back exactly), then a keyboard shortcut, then a button, clicking last. Files and folders take seconds instead of minutes of clicking. It makes, moves and deletes files (rm, or the Trash) inside your home folder; it never uses sudo, never touches macOS or your main folders themselves, and can't read your keys or send files off the Mac. |
+| **Finds and reads your files** | "Find last month's invoice for the beauty client", "open the lease", "how much is due?" Any file on the Mac by part of its name, kind, folder, time or what is written in it: 2 to 25 ms over 284,000 names, with no AI for a plain name. Close names come as buttons; click one or say "the second one". Reads PDF, Word, Excel, text files and scans. |
 | **Works in the background** | Acts through macOS accessibility, so your pointer and keyboard stay yours while it works. A glowing AI cursor shows where it acts. Pick **Act in the Foreground** in the menu to watch it use the real mouse. |
 | **Drawing and moving things** | Real held-mouse strokes: `drag` paths and `draw circle / ellipse / rect / line / curve`, up to 12 strokes in one reply. `watch 5` shows the model 10 numbered pictures from 5 seconds, for videos, animations and games. |
 | **Talks back** | Kokoro voice (female or male), made on your Mac; a reply starts in about half a second. Says "On it" the moment it takes a clear request, then the answer or result. |
 | **Asks when unsure** | Unclear words get a question ("Did you mean Stronger by Kanye West?"), never a guess. **Ask Before Risky Actions** confirms sends, deletes, buys and Terminal commands; switch it off to let it work alone. |
-| **Your choice of brain** | Default: **Muse Glimmer 1.5** (30B, sees pictures) in llama.cpp on your Mac. Also Ollama, LM Studio and Jan models, or online: your ChatGPT plan, or an OpenAI, Claude, OpenRouter or DeepSeek key. |
+| **Your choice of brain** | Default: **Muse Glimmer 1.5** (30B, sees pictures) in llama.cpp on your Mac. Also Ollama, LM Studio and Jan models, or online: your ChatGPT plan, or an OpenAI, Claude, OpenRouter or DeepSeek key; then your words, screenshots, and the names and text of files it looks at go to that company. |
 | **Remembers** | Recent requests word for word, plus a summary that keeps people, names and facts. All on your Mac. |
 | **Updates itself** | Checks GitHub for a new version after launch and every hour, tells you once, and installs it with one click. Every update is signed and checked before it replaces the app. |
 | **Always stoppable** | **Esc twice**, say "stop", or press Stop on the bar. A held mouse button is always let go. |

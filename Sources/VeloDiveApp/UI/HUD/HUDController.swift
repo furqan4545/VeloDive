@@ -16,6 +16,8 @@ final class HUDPanel: NSPanel {
     /// (to select and copy, to type, or Esc to close). The app underneath stays the active one.
     var allowsKey = false
     var onEscape: (() -> Void)?
+    /// A row was clicked (not picked with the keyboard or VoiceOver), and where on the screen.
+    var onRowClick: ((NSPoint) -> Void)?
     override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
     override func cancelOperation(_ sender: Any?) { onEscape?() }
@@ -26,6 +28,56 @@ final class HUDPanel: NSPanel {
     }
 }
 
+/// Files are opened with a double click in the Finder, and people do the same here. The first click opens the file and
+/// the window shrinks at once, so the second one would land in whatever is behind it (a link, a button in another
+/// app) or on a button that has just come up there. A clear square under the pointer takes that one click.
+private final class SecondClick {
+    private static let side: CGFloat = 48          // a little more than a row
+    private lazy var panel: HUDPanel = {
+        let p = HUDPanel(contentRect: .zero, styleMask: [.nonactivatingPanel, .borderless], backing: .buffered, defer: true)
+        p.level = NSWindow.Level(rawValue: NSWindow.Level.statusBar.rawValue + 1)      // over the listening window
+        p.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .stationary, .ignoresCycle]
+        p.hidesOnDeactivate = false
+        p.animationBehavior = .none
+        p.isReleasedWhenClosed = false
+        p.hasShadow = false
+        p.isOpaque = false
+        // Too faint to see, but there: a clear window lets clicks through unless it is told not to.
+        p.backgroundColor = NSColor(white: 0.5, alpha: 0.01)
+        p.ignoresMouseEvents = false
+        let v = Taker()
+        v.onTaken = { [weak self] in self?.end() }
+        p.contentView = v
+        p.setAccessibilityElement(false)
+        return p
+    }()
+    private var timer: Timer?
+
+    func wait(at p: NSPoint) {
+        let s = SecondClick.side
+        panel.setFrame(NSRect(x: p.x - s / 2, y: p.y - s / 2, width: s, height: s), display: true)
+        panel.orderFrontRegardless()
+        timer?.invalidate()
+        let t = Timer(timeInterval: NSEvent.doubleClickInterval, repeats: false) { [weak self] _ in self?.end() }
+        RunLoop.main.add(t, forMode: .common)
+        timer = t
+    }
+
+    func end() {
+        guard timer != nil else { return }
+        timer?.invalidate(); timer = nil
+        panel.orderOut(nil)
+    }
+
+    private final class Taker: NSView {
+        var onTaken: (() -> Void)?
+        override func acceptsFirstMouse(for event: NSEvent?) -> Bool { true }
+        override func hitTest(_ point: NSPoint) -> NSView? { self }
+        override func mouseDown(with event: NSEvent) {}
+        override func mouseUp(with event: NSEvent) { onTaken?() }
+    }
+}
+
 final class HUDController {
     let view = HUDView()
     private let panel: HUDPanel
@@ -33,6 +85,11 @@ final class HUDController {
     private var fadeGeneration = 0
     private var hovering = false
     private var pendingHideDelay: TimeInterval?
+    private let secondClick = SecondClick()
+    /// What is on show asked to stay until then (uptime ms): a pointer passing over it never makes it close sooner.
+    private var staysUntil: Double = 0
+    /// The window went away (or is going).
+    var onGone: (() -> Void)?
     private var displayObserver: NSObjectProtocol?
 
     var isVisible: Bool { panel.isVisible && panel.alphaValue > 0 }
@@ -56,7 +113,12 @@ final class HUDController {
     /// to the app below instead of swallowing it. Screenshots and the executor's "is another
     /// window covering that spot" check both skip VeloDive's own windows, so nothing else would
     /// notice. Never on while a question with buttons shows.
-    var passesClicksThrough = false { didSet { applyMouseHandling() } }
+    var passesClicksThrough = false {
+        didSet {
+            applyMouseHandling()
+            if passesClicksThrough { secondClick.end() }
+        }
+    }
 
     init() {
         panel = HUDPanel(contentRect: NSRect(x: 0, y: 0, width: HUDView.pillWidth, height: 48),
@@ -72,6 +134,8 @@ final class HUDController {
         panel.isMovable = true      // dragged by HUDView itself
         panel.isReleasedWhenClosed = false
         panel.title = "VeloDive"
+        panel.allowsToolTipsWhenApplicationIsInactive = true      // a file's whole name (VeloDive is never the active app here)
+        panel.autorecalculatesKeyViewLoop = true                  // Tab: the files, the answer box
         panel.setAccessibilityTitle("VeloDive")
 
         let host = HoverView { [weak self] inside in self?.hoverChanged(inside) }
@@ -89,10 +153,15 @@ final class HUDController {
             }
         }
         view.makeMenu = { [weak self] in self?.makeMenu() }
-        view.onCloseReply = { [weak self] in self?.hide() }
+        // An answer with files is still open for a word about them: closing it sets it aside, like a question.
+        view.onCloseReply = { [weak self] in
+            guard let self = self else { return }
+            if self.view.state?.isOpen == true { self.view.onCloseQuestion?() } else { self.hide() }
+        }
+        panel.onRowClick = { [weak self] in self?.secondClick.wait(at: $0) }
         panel.onEscape = { [weak self] in
             guard let self = self else { return }
-            if self.view.isReading { self.hide() } else if self.takesKeyboard { self.view.onCloseQuestion?() }
+            if self.view.isReading { self.view.onCloseReply?() } else if self.takesKeyboard { self.view.onCloseQuestion?() }
         }
 
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
@@ -105,10 +174,9 @@ final class HUDController {
         if let o = displayObserver { NSWorkspace.shared.notificationCenter.removeObserver(o) }
     }
 
-    /// A long reply (to select its text) or a question (to type the answer) is on show.
+    /// A long reply (to select its text), a question (to type the answer) or files (to go through them) are on show.
     private var takesKeyboard: Bool {
-        if case .question? = view.state { return true }
-        return view.isReading
+        view.state?.isOpen == true || view.isReading
     }
 
     /// Shows `state`. `hideAfter` (seconds) schedules a fade-out; hovering pauses it.
@@ -132,6 +200,8 @@ final class HUDController {
         fadeGeneration += 1            // cancels a fade-out in progress
         if appearing { appear() }
         if view.isReading, wasShowing != state { view.revealReply() }
+        if wasShowing != state { view.revealFiles() }
+        staysUntil = nowMillis() + (hideAfter ?? 0) * 1000
         scheduleHide(view.isReading ? nil : hideAfter)     // reading is never on a timer
         if announce, wasShowing.map({ HUDView.spokenText($0) }) != HUDView.spokenText(state) {
             let high: Bool
@@ -162,10 +232,8 @@ final class HUDController {
 
     private func applyMouseHandling() {
         var ignore = passesClicksThrough
-        switch view.state {      // Confirm / Cancel and the answer box must work
-        case .confirming?, .question?: ignore = false
-        default: break
-        }
+        // Confirm / Cancel, the answer box and the files must work.
+        if case .confirming? = view.state { ignore = false } else if view.state?.isOpen == true { ignore = false }
         if panel.ignoresMouseEvents != ignore { panel.ignoresMouseEvents = ignore }
     }
 
@@ -195,6 +263,7 @@ final class HUDController {
     func hide(animated: Bool = true) {
         hideTimer?.invalidate(); hideTimer = nil
         pendingHideDelay = nil
+        onGone?()       // also when it was off the screen already: with the status display off, talking takes it away
         guard panel.isVisible else { return }
         shown = false
         fadeGeneration += 1
@@ -235,7 +304,9 @@ final class HUDController {
         hideTimer = Timer.scheduledTimer(withTimeInterval: d, repeats: false) { [weak self] _ in
             guard let self = self else { return }
             // Nor while the person types an answer in it.
-            if self.holdsOpen?() == true || self.panel.isKeyWindow || self.view.hasDraft { self.scheduleHide(1.5) } else { self.hide() }
+            // Nor under a pointer that lay still where the files came up (no mouseEntered comes for that one).
+            let pointed = self.view.state?.files != nil && NSMouseInRect(NSEvent.mouseLocation, self.panel.frame, false)
+            if self.holdsOpen?() == true || self.panel.isKeyWindow || self.view.hasDraft || pointed { self.scheduleHide(1.5) } else { self.hide() }
         }
     }
 
@@ -247,7 +318,7 @@ final class HUDController {
         if inside {
             hideTimer?.invalidate(); hideTimer = nil
         } else if let d = pendingHideDelay {
-            scheduleHide(max(1.5, d / 2))
+            scheduleHide(max(1.5, d / 2, (staysUntil - nowMillis()) / 1000))
         }
     }
 

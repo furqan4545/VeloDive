@@ -74,7 +74,7 @@ extension AgentRun {
                 user += "\nThe person was looking at \(app) when they spoke and has switched apps since\(now). "
                     + "Plan on that picture: \(app) is still open as shown. A step that needs \(app) in front says Switch to \(app)."
             }
-            Log.debug("plan prompt:\n\(user)", "brain")
+            self.logPrompt("plan", user)
             let tAsk = nowMillis()
             self.planCall = PlanCall.ask(client, user: user, picture: shot, think: self.config.thinkFirst) { [weak self] reply, error in
                 guard let self = self else { return }
@@ -112,7 +112,7 @@ extension AgentRun {
             waiting.forEach { $0() }
         }
         guard let r = reply, let answer = r.answer else {
-            Log.info("plan: none from \(name) after \(Int(nowMillis() - t0)) ms (\(error ?? "no numbered steps in “\(PlannerPrompt.clip(PlannerPrompt.oneLine(reply?.raw ?? ""), 200))”")); "
+            Log.info("plan: none from \(name) after \(Int(nowMillis() - t0)) ms (\(error ?? "no numbered steps in “\(forLog(PlannerPrompt.clip(PlannerPrompt.oneLine(reply?.raw ?? ""), 200)))”")); "
                      + "the clicker works on the whole request", "brain")
             return
         }
@@ -124,13 +124,13 @@ extension AgentRun {
             plan = p
             p.remember("Planned: " + steps.enumerated().map { "\($0.offset + 1). \(TaskPlan.goal($0.element))" }.joined(separator: "; "))
             Log.info("plan by \(name): \(steps.count) steps in \(Int(r.millis)) ms (first token \(Int(r.firstTokenMillis)) ms, "
-                     + "\(r.outputTokens) tokens, \(Int(nowMillis() - t0)) ms from the request):\n\(p.checklist(markNow: false))", "brain")
+                     + "\(r.outputTokens) tokens, \(Int(nowMillis() - t0)) ms from the request):\n\(forLog(p.checklist(markNow: false)))", "brain")
             p.post()
         case .ask(let q):
-            Log.info("plan: \(name) asks the user first: \(q)", "brain")
+            Log.info("plan: \(name) asks the user first: \(forLog(q))", "brain")
             askUser(q)
         case .stop(let why), .done(let why):
-            Log.info("plan: \(name) answered “\(why)” instead of steps; the clicker works on the whole request", "brain")
+            Log.info("plan: \(name) answered “\(forLog(why))” instead of steps; the clicker works on the whole request", "brain")
         }
     }
 
@@ -211,7 +211,7 @@ extension AgentRun {
         guard let p = plan else { go(shot); return }
         let name = client.model.name
         let handlingPopUp = why.hasPrefix("A ") || why.contains("appeared") || why.contains("came to the front")
-        Log.info("plan: interruption/re-plan — \(why) — asking \(name) with the current screen", "brain")
+        Log.info("plan: interruption/re-plan — \(forLog(why)) — asking \(name) with the current screen", "brain")
         announcedClicking = false
         TaskPlan.postRole("planning", model: name, reason: handlingPopUp ? "Handling a pop-up" : "Re-planning")
         emit(.thinking(handlingPopUp ? "Pop-up appeared — asking \(name) what to do" : "Asking \(name) for a new plan"))
@@ -220,7 +220,7 @@ extension AgentRun {
             let last = self.history.suffix(3).map { $0 }
             let user = PlanPrompt.revise(request: self.config.text, plan: p, what: why, lastActions: last, snapshot: snap,
                                          picture: picture, heard: self.heard)
-            Log.debug("re-plan prompt:\n\(user)", "brain")
+            self.logPrompt("re-plan", user)
             self.planCall = PlanCall.ask(client, user: user, picture: picture, think: self.config.thinkFirst) { [weak self] reply, error in
                 guard let self = self else { return }
                 self.planCall = nil
@@ -239,7 +239,7 @@ extension AgentRun {
                                  snap: ScreenSnapshot, _ go: @escaping () -> Void) {
         guard let p = plan else { go(); return }
         guard let r = reply, let answer = r.answer else {
-            Log.info("plan: no usable revision from \(name) (\(error ?? "“\(PlannerPrompt.clip(PlannerPrompt.oneLine(reply?.raw ?? ""), 160))”")); keeping the plan", "brain")
+            Log.info("plan: no usable revision from \(name) (\(error ?? "“\(forLog(PlannerPrompt.clip(PlannerPrompt.oneLine(reply?.raw ?? ""), 160)))”")); keeping the plan", "brain")
             go()
             return
         }
@@ -257,7 +257,7 @@ extension AgentRun {
             stepConditionAtStart = stepCondition.map { $0.satisfied(snap, turnFacts ?? lastFacts) }
             autoTickedTurn = -1
             p.remember("Revised: " + rest.map(TaskPlan.goal).joined(separator: "; "))
-            Log.info("plan revised by \(name) in \(Int(r.millis)) ms (revision \(p.revisions)):\n\(p.checklist(markNow: false))", "brain")
+            Log.info("plan revised by \(name) in \(Int(r.millis)) ms (revision \(p.revisions)):\n\(forLog(p.checklist(markNow: false)))", "brain")
             p.post()
             // A fresh start for the step: the guards judge the new step, not the old one.
             repeatStreak = 0
@@ -268,14 +268,14 @@ extension AgentRun {
                             + PlannerPrompt.oneLine(p.currentStep ?? ""))
             go()
         case .ask(let q):
-            Log.info("plan: \(name) says to ask the user: \(q)", "brain")
+            Log.info("plan: \(name) says to ask the user: \(forLog(q))", "brain")
             history.append("say \(PlannerPrompt.clip(q, 80))")
             askUser(q)
         case .stop(let reason):
-            Log.info("plan: \(name) says stop: \(reason)", "brain")
+            Log.info("plan: \(name) says stop: \(forLog(reason))", "brain")
             finish(false, reason)
         case .done(let summary):
-            Log.info("plan: \(name) says the request is complete: \(summary)", "brain")
+            Log.info("plan: \(name) says the request is complete: \(forLog(summary))", "brain")
             while !p.finishedAll { p.advance() }
             p.post()
             finish(true, summary)
@@ -301,7 +301,7 @@ extension AgentRun {
         p.advance()
         p.remember("Step done: " + TaskPlan.goal(stepText))
         p.post()
-        Log.info("plan: step \(p.current) done\(summary.map { " (\($0))" } ?? ""); now step \(p.current + 1): \(p.currentStep ?? "")", "brain")
+        Log.info("plan: step \(p.current) done\(summary.map { " (\(forLog($0)))" } ?? ""); now step \(p.current + 1): \(forLog(p.currentStep ?? ""))", "brain")
         pendingDone = nil
         repeatStreak = 0
         previousActed = []
@@ -335,7 +335,7 @@ extension AgentRun {
             stepCondition = StepCondition.parse(step) ?? StepCondition.guess(step)
             stepConditionAtStart = stepCondition.map { $0.satisfied(snap, facts) }
             if let c = stepCondition {
-                Log.info("plan: step \(p.current + 1) end state “\(c.description)”: \(stepConditionAtStart == true ? "already true" : "not yet")", "brain")
+                Log.info("plan: step \(p.current + 1) end state “\(self.forLog(c.description))”: \(stepConditionAtStart == true ? "already true" : "not yet")", "brain")
             }
             // Already done when the step begins, and the end state IS the step (a guessed "Open Safari"
             // → Safari in front, "Type X into the box" → the box holds X): tick it off now instead of
@@ -343,7 +343,7 @@ extension AgentRun {
             // [check: app Preview] that happens to be true (another file open) only marks atStart.
             guard let c = stepCondition, stepConditionAtStart == true, c.kind == .app || c.kind == .field, !p.isLastStep,
                   StepCondition.guess(step) == c else { return false }
-            Log.info("plan: step \(p.current + 1) is already done — \(c.description)", "brain")
+            Log.info("plan: step \(p.current + 1) is already done — \(self.forLog(c.description))", "brain")
             autoTickedTurn = turnNumber
             autoTickedStep = p.current
             stepAdvanced(p, step, "already done: \(c.description)")
@@ -356,7 +356,7 @@ extension AgentRun {
         }
         guard let c = stepCondition, stepConditionAtStart == false, lastActed != nil, !p.isLastStep,
               c.satisfied(snap, facts) else { return false }
-        Log.info("plan: step \(p.current + 1) ticked off by code — \(c.description)", "brain")
+        Log.info("plan: step \(p.current + 1) ticked off by code — \(forLog(c.description))", "brain")
         autoTickedTurn = turnNumber
         autoTickedStep = p.current
         let stepText = step

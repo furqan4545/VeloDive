@@ -107,7 +107,7 @@ final class Executor: ActionExecuting {
             }
             result.millis = nowMillis() - start
             Log.info("\(context.dryRun ? "dry " : "")\(context.mode.rawValue) \(Executor.logName(action)) -> "
-                     + "\(result.ok ? "ok" : "FAILED") \(Int(result.millis)) ms: \(result.message)"
+                     + "\(result.ok ? "ok" : "FAILED") \(Int(result.millis)) ms\(Executor.holdsWords(action) ? "" : ": \(result.message)")"
                      + (result.fallback.map { " [fallback: \($0)]" } ?? ""), "control")
             DispatchQueue.main.async { completion(result) }
         }
@@ -149,6 +149,8 @@ final class Executor: ActionExecuting {
         case .watch(let seconds): return watch(seconds, s)
         case .shell(let command): return shell(command, s)
         case .menu(let path): return menu(path, s)
+        // The brain does these itself (VeloDiveBrain/FileCommands.swift).
+        case .findFiles, .readFile: return ActionResult(ok: false, message: "Files are looked up by the brain.")
         }
     }
 
@@ -280,8 +282,22 @@ final class Executor: ActionExecuting {
     }
 
     /// Action names for the log: never the typed text (it may be private).
+    /// The log never holds the name of a file, or what is typed.
+    static func holdsWords(_ a: Action) -> Bool {
+        switch a {
+        case .open(let x): return x.hasPrefix("$") || x.hasPrefix("file:") || !x.contains("://") && FileKind.of(ending: (x as NSString).pathExtension) != .other || x.hasPrefix("/") || x.hasPrefix("~") || x.hasPrefix("mailto:") || x.contains("://mail.")
+        case .typeInto, .type, .shell, .lookFiles, .findFiles, .readFile: return true
+        default: return false
+        }
+    }
+
     static func logName(_ a: Action) -> String {
         switch a {
+        case .open(let x) where holdsWords(a): return x.hasPrefix("mailto:") || x.contains("://mail.") ? "open an email" : "open a file"
+        case .shell(let l): return "run (\(l.count) chars)"
+        case .lookFiles: return "look at pictures"
+        case .findFiles: return "find files"
+        case .readFile: return "read a file"
         case .typeInto(let n, let t): return "typeInto #\(n) (\(t.count) chars)"
         case .type(let t): return "type (\(t.count) chars)"
         case .say: return "say"

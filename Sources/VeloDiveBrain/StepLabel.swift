@@ -13,6 +13,7 @@ enum StepLabel {
             let title = e.title.trimmingCharacters(in: .whitespacesAndNewlines)
             return title.isEmpty ? "Pressing a button" : "Pressing “\(title)”"
         case .open(let s):
+            if EmailLink.read(s) != nil { return "Writing the email" }
             if let search = AgentRun.searchWords(s) { return "Searching \(search.site) for “\(search.query.replacingOccurrences(of: "+", with: " "))”" }
             if s.hasPrefix("http"), let host = URL(string: s)?.host { return "Opening \(host.replacingOccurrences(of: "www.", with: ""))" }
             if s.hasPrefix("/") || s.hasPrefix("~") { return "Opening \((s as NSString).lastPathComponent)" }
@@ -23,6 +24,7 @@ enum StepLabel {
                          "right": "the right arrow", "home": "Home", "end": "End", "pageup": "Page Up", "pagedown": "Page Down"]
             return "Pressing \(names[k.lowercased()] ?? Safety.pretty(k))"
         case .shell(let c): return files(c)
+        case .findFiles(let what): return "Looking for \(what)"
         default: return a.humanDescription
         }
     }

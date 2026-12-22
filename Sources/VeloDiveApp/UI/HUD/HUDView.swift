@@ -7,7 +7,8 @@
 // While acting, one quiet line under the step says which model is doing what ("Planning with
 // qwen4…", "Clicking with Qwen3.5-4B", "Pop-up appeared — asking qwen4 what to do";
 // ModelRoles.swift), the plan shows under it as a small checklist (PlanChecklist.swift), and
-// a last row shows the picture the AI was last given (AIView.swift).
+// a last row shows the picture the AI was last given (AIView.swift). Files an answer or a question is about
+// stand under it as buttons (FileRows.swift).
 //
 // panels.md › HUD-style panels: "Keep HUDs small", "Use color sparingly in HUDs" — brand sky
 // only in the listening tile and the waveform, green for done and orange for warnings, each
@@ -50,9 +51,17 @@ final class HUDView: NSView {
     var onCloseQuestion: (() -> Void)?
     /// What is typed so far, kept for its question while something else shows for a moment.
     private var draft: (question: String, text: String) = ("", "")
+    /// The person picked a file, asked for the rest of them, or points at one (nil = the pointer left the
+    /// rows, or they went away).
+    var onOpenFile: ((FoundFile) -> Void)?
+    var onMoreFiles: (() -> Void)?
+    var onPointFile: ((String?) -> Void)?
+    /// The file "this one" means right now (Controller/FilePicks.swift): its row stays marked.
+    var pointedFile: String? { didSet { fileRows?.meant = pointedFile } }
+    private(set) var fileRows: FileListView?
     /// Something is typed under the question on show.
     var hasDraft: Bool {
-        if case .question(let q, _, _)? = state { return draft.question == q && !draft.text.isEmpty }
+        if case .question(let q, _, _, _, _)? = state { return draft.question == q && !draft.text.isEmpty }
         return false
     }
     /// The tallest a long reply's text may be on this screen (HUDController sets it).
@@ -264,7 +273,8 @@ final class HUDView: NSView {
         }
         isReading = false
         replyView = nil
-        if case .done(let reply, _, _) = s { isReading = HUDView.needsReading(reply) }
+        fileRows = nil
+        if let reply = s.reply { isReading = HUDView.needsReading(reply) }
         w = isPill ? HUDView.pillWidth : isReading ? HUDView.readingWidth : HUDView.cardWidth
         inset = isPill ? HUDView.pillInset : HUDView.cardInset
         widthConstraint.constant = w
@@ -305,10 +315,10 @@ final class HUDView: NSView {
             cancel.setAccessibilityHelp("Or press Esc, or say no")
             confirm.setAccessibilityHelp("Or say yes")
             content.addFullWidth(buttonRow([cancel, confirm]))
-        case .done(let summary, let heard, let steps):
+        case .done(let summary, let heard, let steps, _):
             addHeard(heard, lines: 0)
             addDoneSteps(steps)
-            if isReading { addLongReply(summary, below: steps) } else { addReply(summary) }
+            if isReading { addLongReply(summary, files: s.files) } else { addReply(summary, files: s.files, closes: s.files != nil) }
         case .problem(let p):
             let icon = UI.symbol(.warning, size: 18, weight: .medium, tint: Palette.warning, label: "Problem")
             addRow(visual: icon, title: p.message, subtitle: p.fix, trailing: nil, titleLines: 0, subtitleLines: 0)
@@ -319,21 +329,31 @@ final class HUDView: NSView {
         case .notice(let text, let detail, let glyph):
             let icon = UI.symbol(glyph, size: 16, weight: .regular, tint: .secondaryLabelColor, label: nil)
             addRow(visual: icon, title: text, subtitle: detail, trailing: nil, titleLines: 2, subtitleLines: 2, quiet: true)
-        case .question(let text, let heard, let steps):
+        case .question(let text, let heard, let steps, _, let answer):
             addHeard(heard, lines: 0)
             addDoneSteps(steps)
-            // The accent, not the warning colour: a question is not a problem.
-            let icon = UI.symbol(.question, size: 18, weight: .medium, tint: Brand.skyDeep, label: "Question")
-            let close = GlassButton("Close", style: .plain, small: true) { [weak self] in self?.onCloseQuestion?() }
-            close.setAccessibilityLabel("Close the question")
-            addRow(visual: icon, title: text, subtitle: nil, trailing: close, titleLines: 0)
             if draft.question != text { draft = (text, "") }
-            content.addFullWidth(AnswerField(draft: draft.text, onChange: { [weak self] in self?.draft = (text, $0) },
-                                             onEscape: { [weak self] in self?.onCloseQuestion?() },
-                                             onSend: { [weak self] in
+            let box = AnswerField(draft: draft.text, onChange: { [weak self] in self?.draft = (text, $0) },
+                                  onEscape: { [weak self] in self?.onCloseQuestion?() },
+                                  onSend: { [weak self] in
                 self?.draft = ("", "")
                 self?.onAnswer?($0)
-            }))
+            })
+            let ask = questionRow(text, copies: isReading ? answer : nil)
+            // What a file says comes first, like any reply, then the file; the offer stands right above the box.
+            if let a = answer, isReading {
+                addLongReply(a, files: s.files, under: [ask, box])
+            } else if let a = answer {
+                addReply(a, files: s.files, closes: false)
+                [ask, box].forEach { content.addFullWidth($0) }
+            } else {
+                content.addFullWidth(ask)
+                if let f = s.files { addFiles(f) }
+                content.addFullWidth(box)
+            }
+            // ↑ from the box to the files, ↓ back to it.
+            box.onUp = fileRows.map { rows in { [weak rows] in rows?.focusLast() } }
+            fileRows?.onLeaveDown = { [weak box] in box?.focus() }
         }
         setAccessibilityLabel(HUDView.spokenText(s))
     }
@@ -355,6 +375,33 @@ final class HUDView: NSView {
         content.addFullWidth(v)
     }
 
+    // MARK: - The files it is about (FileRows.swift)
+
+    /// The files under what stands above them, and the line for the rest. At most `tallest` high, then they scroll.
+    private func addFiles(_ list: FileList, tallest: CGFloat? = nil) {
+        let width = w - inset.left - inset.right
+        if let above = content.arrangedSubviews.last { content.setCustomSpacing(Space.s, after: above) }
+        if !list.files.isEmpty {
+            let rows = FileListView(list, width: width, maxHeight: tallest ?? max(150, maxReplyHeight * 0.8))
+            rows.meant = pointedFile
+            rows.onOpen = { [weak self] in self?.onOpenFile?($0) }
+            rows.onPoint = { [weak self] in self?.onPointFile?($0?.path) }
+            content.addFullWidth(rows)
+            // The space between rows is inside them: half of one is above the next thing already.
+            content.setCustomSpacing(Space.m - PressableRow.gap / 2, after: rows)
+            fileRows = rows
+        }
+        guard list.more > 0 else { return }
+        if let rows = fileRows { content.setCustomSpacing(0, after: rows) }
+        let more = MoreFilesRow(list.more, width: width)
+        more.onPress = { [weak self] in self?.onMoreFiles?() }
+        content.addFullWidth(more)
+        content.setCustomSpacing(Space.s, after: more)
+    }
+
+    /// The rows fade in while the window opens.
+    func revealFiles() { fileRows?.reveal() }
+
     /// The text column of a short reply in the card.
     private static let cardReplyWidth = cardWidth - cardInset.left - cardInset.right - textIndent
 
@@ -364,8 +411,35 @@ final class HUDView: NSView {
         return ReplyText.height(ReplyText.attributed(reply), width: cardReplyWidth) > line * cardReplyLines + 24
     }
 
-    /// A short reply, all of it: [✓] [text].
-    private func addReply(_ reply: String) {
+    /// [?] [the question] [Close]. `copies`: the long answer above it, for the Copy button every long reply has.
+    private func questionRow(_ text: String, copies: String?) -> NSView {
+        // The accent, not the warning colour: a question is not a problem.
+        let icon = UI.symbol(.question, size: 18, weight: .medium, tint: Brand.skyDeep, label: "Question")
+        let close = GlassButton("Close", style: .plain, small: true) { [weak self] in self?.onCloseQuestion?() }
+        close.setAccessibilityLabel("Close the question")
+        guard let reply = copies else { return row(visual: icon, title: text, subtitle: nil, trailing: close, titleLines: 0) }
+        let copy = copyButton(reply, style: .plain)
+        copy.toolTip = "Copies the answer"
+        // As wide as "Copied" from the start, so the question beside it doesn't move.
+        let copied = GlassButton("Copied", style: .plain, small: true)
+        copy.widthAnchor.constraint(equalToConstant: copied.intrinsicContentSize.width).isActive = true
+        return row(visual: icon, title: text, subtitle: nil, trailing: UI.hstack([copy, close], spacing: 0), titleLines: 0)
+    }
+
+    private func copyButton(_ reply: String, style: GlassButton.Style) -> GlassButton {
+        let copy = GlassButton("Copy", style: style, small: true)
+        copy.onPress = { [weak copy] in
+            HUDView.copy(reply)
+            copy?.title = "Copied"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copy?.title = "Copy" }
+        }
+        copy.setAccessibilityLabel("Copy the reply")
+        return copy
+    }
+
+    /// A short reply, all of it: [✓] [text]. `closes`: it stays two minutes (files under it), so it has a way out
+    /// like a question: Close.
+    private func addReply(_ reply: String, files: FileList?, closes: Bool) {
         let icon = UI.symbol(.check, size: 16, weight: .medium, tint: Palette.success, label: "Done")
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
@@ -375,29 +449,41 @@ final class HUDView: NSView {
             box.widthAnchor.constraint(equalToConstant: 22), box.heightAnchor.constraint(equalToConstant: 18),
             icon.centerXAnchor.constraint(equalTo: box.centerXAnchor), icon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
         ])
-        let text = ReplyTextView(ReplyText.attributed(reply), width: HUDView.cardReplyWidth, maxHeight: .greatestFiniteMagnitude)
-        content.addFullWidth(UI.hstack([box, text], spacing: Space.m, alignment: .top))
+        var close: GlassButton?
+        if closes {
+            close = GlassButton("Close", style: .plain, small: true) { [weak self] in self?.onCloseQuestion?() }
+            close?.setAccessibilityLabel("Close the answer")
+        }
+        let taken = close.map { ceil($0.fittingSize.width) + Space.s } ?? 0
+        let text = ReplyTextView(ReplyText.attributed(reply), width: HUDView.cardReplyWidth - taken, maxHeight: .greatestFiniteMagnitude)
+        let words = UI.hstack([box, text], spacing: Space.m, alignment: .top)
+        if let c = close {
+            // The first line and the 28 pt button share one middle, however many lines there are.
+            words.edgeInsets.top = (28 - 18) / 2
+            content.addFullWidth(UI.hstack([words, c], spacing: Space.s, alignment: .top))
+        } else {
+            content.addFullWidth(words)
+        }
         replyView = text
+        if let f = files { addFiles(f) }
     }
 
     /// A long reply: the whole width, scrolling when it is taller than the screen allows, and a
-    /// button row like the other cards'.
-    private func addLongReply(_ reply: String, below steps: PlanProgress?) {
-        // What stands above it (their words, the steps) takes from its height, so the window stays on the screen.
-        let taken = max(0, content.arrangedSubviews.reduce(0) { $0 + $1.fittingSize.height + Space.m } - 118)
+    /// button row like the other cards' (or `under`: an offer and its answer box).
+    private func addLongReply(_ reply: String, files: FileList?, under: [NSView]? = nil) {
+        let close = GlassButton("Close", style: .secondary, small: true) { [weak self] in self?.onCloseReply?() }
+        close.setAccessibilityHelp("Or press Esc after clicking the text")
+        let last = under ?? [buttonRow([copyButton(reply, style: .secondary), close])]
+        // What stands above and under it (their words, the steps, the files, an offer) takes from its height, so the
+        // window stays on the screen.
+        let rowsMost = maxReplyHeight * 0.55
+        let rows = files.map { FileListView.shownHeight($0.files.map(FileRow.height), most: rowsMost) + ($0.more > 0 ? MoreFilesRow.height : 0) } ?? 0
+        let taken = max(0, (content.arrangedSubviews + last).reduce(rows) { $0 + $1.fittingSize.height + Space.m } - 158)
         let text = ReplyTextView(ReplyText.attributed(reply), width: w - inset.left - inset.right, maxHeight: max(180, maxReplyHeight - taken))
         content.addFullWidth(text)
         replyView = text
-        let copy = GlassButton("Copy", style: .secondary, small: true)
-        copy.onPress = { [weak copy] in
-            HUDView.copy(reply)
-            copy?.title = "Copied"
-            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copy?.title = "Copy" }
-        }
-        copy.setAccessibilityLabel("Copy the reply")
-        let close = GlassButton("Close", style: .secondary, small: true) { [weak self] in self?.onCloseReply?() }
-        close.setAccessibilityHelp("Or press Esc after clicking the text")
-        content.addFullWidth(buttonRow([copy, close]))
+        if let f = files { addFiles(f, tallest: rowsMost) }
+        last.forEach { content.addFullWidth($0) }
     }
 
     static func copy(_ reply: String) {
@@ -406,15 +492,21 @@ final class HUDView: NSView {
     }
 
     /// The reply on show, for Copy Reply in the right-click menu.
-    var shownReply: String? { if case .done(let r, _, _)? = state { return r }; return nil }
+    var shownReply: String? { state?.reply }
 
     /// The long reply's words appear from the top down while the window opens.
     func revealReply() { if isReading { replyView?.reveal() } }
 
-    /// One row: [visual] [title / subtitle] [trailing]. Text is vertically centred against
-    /// the visual for one-line states and top-aligned when it wraps.
     private func addRow(visual: NSView, title: String, subtitle: String?, trailing: NSView?,
                         titleLines: Int = 1, subtitleLines: Int = 1, quiet: Bool = false) {
+        content.addFullWidth(row(visual: visual, title: title, subtitle: subtitle, trailing: trailing,
+                                 titleLines: titleLines, subtitleLines: subtitleLines, quiet: quiet))
+    }
+
+    /// One row: [visual] [title / subtitle] [trailing]. Text is vertically centred against
+    /// the visual for one-line states and top-aligned when it wraps.
+    private func row(visual: NSView, title: String, subtitle: String?, trailing: NSView?,
+                     titleLines: Int = 1, subtitleLines: Int = 1, quiet: Bool = false) -> NSView {
         let visualWidth = max(visual.intrinsicContentSize.width, 22)
         let trailingWidth = trailing.map { $0.fittingSize.width + Space.m } ?? 0
         let textWidth = w - inset.left - inset.right - visualWidth - Space.m - trailingWidth
@@ -427,17 +519,19 @@ final class HUDView: NSView {
         s.isHidden = subtitle == nil || subtitle?.isEmpty == true
 
         let text = UI.vstack([t, s], spacing: 2, alignment: .leading)
-        // Wrapped text: top-align, and size the visual's box to the first line so the icon
-        // sits on that line. One line: centre everything in a 28 pt tall row.
+        // Wrapped text: top-align, with the icon, the first line and a button on one middle.
+        // One line: centre everything in a 28 pt tall row.
         let textHeight = t.fittingSize.height
         let wraps = textHeight > 20 || (!s.isHidden && s.fittingSize.height > 16)
+        let first = trailing == nil ? max(18, visual.intrinsicContentSize.height) : max(28, visual.intrinsicContentSize.height)
+        if wraps { text.edgeInsets.top = (first - 18) / 2 }
         let visualBox = NSView()
         visualBox.translatesAutoresizingMaskIntoConstraints = false
         visualBox.addSubview(visual)
         visual.translatesAutoresizingMaskIntoConstraints = false
         NSLayoutConstraint.activate([
             visualBox.widthAnchor.constraint(equalToConstant: visualWidth),
-            visualBox.heightAnchor.constraint(equalToConstant: wraps ? 18 : max(28, visual.intrinsicContentSize.height)),
+            visualBox.heightAnchor.constraint(equalToConstant: wraps ? first : max(28, visual.intrinsicContentSize.height)),
             visual.centerXAnchor.constraint(equalTo: visualBox.centerXAnchor),
             visual.centerYAnchor.constraint(equalTo: visualBox.centerYAnchor),
         ])
@@ -445,19 +539,20 @@ final class HUDView: NSView {
         var views: [NSView] = [visualBox, text, UI.spacer()]
         if let tr = trailing { views.append(tr) }
         let row = UI.hstack(views, spacing: Space.m, alignment: wraps ? .top : .centerY)
-        content.addFullWidth(row)
+        row.setCustomSpacing(0, after: text)        // textWidth counts one gap before the button, not two
         primary = t
         secondary = s
+        return row
     }
 
-    /// A label limited to `lines`: one line truncates with "…"; more lines word-wrap and
+    /// A label limited to `lines` (0 = no limit): one line truncates with "…"; more lines word-wrap and
     /// only the last visible line truncates (a truncating line-break mode never wraps).
     private static func text(_ s: String, _ style: TextStyle, width: CGFloat, lines: Int) -> NSTextField {
         let f = UI.wrapping(s, style, width: width)
         f.maximumNumberOfLines = lines
         f.lineBreakMode = lines == 1 ? .byTruncatingTail : .byWordWrapping
         f.cell?.truncatesLastVisibleLine = true
-        f.cell?.wraps = lines > 1
+        f.cell?.wraps = lines != 1        // 0 = as many lines as it needs
         return f
     }
 
@@ -640,10 +735,14 @@ final class HUDView: NSView {
         case .transcribing: return "Transcribing"
         case .acting(let step, _): return step
         case .confirming(let prompt, _): return "\(prompt). Say yes or no, or choose Confirm or Cancel."
-        case .done(let reply, _, _): return reply
+        case .done(let reply, _, _, _): return [reply, s.files.map(FileWords.spoken)].compactMap { $0 }.joined(separator: " ")
         case .problem(let p): return [p.message, p.fix].compactMap { $0 }.joined(separator: " ")
         case .notice(let t, let d, _): return [t, d].compactMap { $0 }.joined(separator: ". ")
-        case .question(let q, _, _): return "VeloDive asks: \(q) Say your answer, or type it in the window."
+        case .question(let q, _, _, _, let answer):
+            let files = s.files.map(FileWords.spoken)
+            if let a = answer { return [a, files, "VeloDive asks: \(q) Say your answer, or type it in the window."].compactMap { $0 }.joined(separator: " ") }
+            guard let f = files else { return "VeloDive asks: \(q) Say your answer, or type it in the window." }
+            return "VeloDive asks: \(q) \(f) Say which one, or press it in the window."
         }
     }
 }

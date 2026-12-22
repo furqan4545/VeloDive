@@ -773,7 +773,7 @@ final class ChatGPTPage: OnboardingPage {
             views.append(UI.hstack([l, UI.spacer(), other]))
         }
         views.append(gap(Space.xs))
-        views.append(Glass.note("Requests count toward your ChatGPT plan's limits. Sign out anytime in Settings › AI Model.", width: width))
+        views.append(Glass.note(OnlineWords.sent(to: "OpenAI") + " Requests count toward your ChatGPT plan's limits. Sign out anytime in Settings › AI Model.", width: width))
         return views
     }
 
@@ -1026,7 +1026,7 @@ final class APIKeyPage: OnboardingPage, NSTextFieldDelegate {
             }
         }
         views.append(gap(Space.s))
-        views.append(Glass.note(note(provider), width: width))
+        views.append(Glass.note(OnlineWords.sent(to: provider.company) + " " + note(provider), width: width))
         return views
     }
 

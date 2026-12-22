@@ -197,7 +197,7 @@ extension Executor {
                     }
                     return typed
                 }
-                Log.info("typing with keys into #\(n) didn't land (\(typed.message); field: “\(String((now ?? "").prefix(40)))”); setting the value instead", "control")
+                Log.info("typing with keys into #\(n) didn't land (the field holds \((now ?? "").count) chars); setting the value instead", "control")
             }
             // "type #N text" REPLACES what the field holds. Live: a search box that already had
             // words got the new words typed after them, so the search was wrong. Clear first.

@@ -41,6 +41,11 @@ enum CommandParser {
         let verb = verbRaw.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,:;!"))
         switch verb {
         case "open", "launch":
+            if let mail = EmailLink.read(rest) {
+                let link = EmailLink.link(mail)
+                guard link.count <= EmailLink.longest else { return .reject("that text is too long for a link: open the email without body=, then type the text into it") }
+                return .command(.action(.open(link)))
+            }
             let target = unquote(trimTrailingPunct(rest))
             guard !target.isEmpty else { return .reject("open needs an app, website or URL") }
             if let why = secondCommand(in: target, verb: "open", list: false) { return .reject(why) }
@@ -95,6 +100,19 @@ enum CommandParser {
             c = c.trimmingCharacters(in: .whitespaces)
             guard !c.isEmpty else { return .reject("run needs a command line, e.g. run ls -1 ~/Desktop") }
             return .command(.action(.shell(c)))
+        case "find", "locate":
+            // find supabase invoice pdf: from VeloDive's own list of files (FileCommands.swift).
+            let what = unquote(rest.trimmingCharacters(in: .whitespaces))
+            guard !what.isEmpty, !isSentence(line) else { return .reject("find needs words, e.g. find lease pdf in downloads") }
+            // find "$HOME" -name "x": a command line without its run.
+            if findLine.matches(rest) {
+                return .command(.action(.shell("find " + rest.trimmingCharacters(in: .whitespaces))))
+            }
+            return .command(.action(.findFiles(what)))
+        case "read":
+            let path = FileCommands.expand(rest)
+            guard path.hasPrefix("/"), path.count > 1 else { return .reject("read needs a file's full path, e.g. read \"$HOME/Downloads/lease.pdf\"") }
+            return .command(.action(.readFile(path)))
         case "look":
             let r = trimTrailingPunct(rest).lowercased()
             if r.isEmpty || r == "at the screen" || r == "at screen" { return .command(.action(.look)) }
@@ -130,7 +148,7 @@ enum CommandParser {
         "hotkey", "shortcut", "keypress", "scroll", "wait", "waitfor", "waituntil", "sleep", "look", "say", "tell", "answer", "reply",
         "done", "finish", "finished", "complete", "next",
         "drag", "draw", "sketch", "trace", "mousedown", "mousemove", "mouseup", "mouse", "watch", "observe",
-        "run", "shell", "terminal", "cmd", "exec", "bash", "zsh",
+        "run", "shell", "terminal", "cmd", "exec", "bash", "zsh", "find", "locate", "read",
     ]
 
     /// The line starts with one of VeloDive's own words (a command, or check / note / thought),
@@ -150,10 +168,26 @@ enum CommandParser {
         guard let first = line.first else { return false }
         if "#<{[(`".contains(first) { return false }
         let word = splitVerb(line).0.lowercased().trimmingCharacters(in: CharacterSet(charactersIn: ".,:;!?*\"'"))
-        if word.isEmpty || verbs.contains(word) { return false }
+        if word.isEmpty { return false }
+        if verbs.contains(word) { return isSentence(line) }
         if !line.contains(" "), KeyCombo.parse(word) != nil { return false }   // "enter": a key without its verb
         return true
     }
+
+    /// "Find the Send button and press it.", "Read the mail first.": the model thinking aloud with a word that
+    /// is a command too. Its commands are bare lowercase words, and `read` always names a path.
+    private static func isSentence(_ line: String) -> Bool {
+        let (verb, rest) = splitVerb(line)
+        switch verb.lowercased() {
+        case "read": return !FileCommands.expand(rest).hasPrefix("/")
+        case "find", "locate": return verb.first?.isUppercase == true && (rest.hasSuffix(".") || joinedCommand.matches(rest))
+        default: return false
+        }
+    }
+
+    /// What follows `find` in a command line: a folder to look in or one of its options. " - " is only a
+    /// dash in a name ("Plan - Final.txt").
+    private static let findLine = Rx(#"^["']?(?:/|~|\$HOME|\$\{HOME\}|\.\.?[/ ])|(?:^|\s)-(?:i?name|i?path|i?regex|type|size|[acm](?:time|min)|newer\w*|m(?:ax|in)depth|empty|not|print0?|exec|delete)\b"#)
 
     /// The public, simpler form: an Action or nil (skips and rejects are both nil).
     static func parseAction(_ raw: String) -> Action? {
@@ -218,7 +252,7 @@ enum CommandParser {
         return line
     }
 
-    private static func splitVerb(_ line: String) -> (String, String) {
+    static func splitVerb(_ line: String) -> (String, String) {
         guard let sp = line.firstIndex(where: { $0 == " " || $0 == "\t" }) else {
             return (trimTrailingPunct(line), "")
         }
@@ -306,12 +340,22 @@ enum CommandParser {
             guard let n = elementNumber(first) else { return .reject("type needs an element like #3, then the text") }
             // "type #8" with no text (or "") sets the element's text to empty: it clears the field.
             // Models write this naturally for "clear the search box".
-            let text = firstSpace.map { unquote(String(r[r.index(after: $0)...])) } ?? ""
+            let text = firstSpace.map { lines(unquote(String(r[r.index(after: $0)...]))) } ?? ""
             return .command(.action(.typeInto(n, text == "\"\"" ? "" : text)))
         }
-        let text = unquote(r)
+        let text = lines(unquote(r))
         guard !text.isEmpty else { return .reject("type needs text") }
         return .command(.action(.type(text)))
+    }
+
+    /// "Hi Sam,\n\nSee you Monday.": \n is a new line, as in `say`. Never at the end, where it would be Return.
+    private static func lines(_ text: String) -> String {
+        guard text.contains("\\n") else { return text }
+        // A text with backslashes of its own (C:\new, \nabla \times E, print("a\nb")) is typed as it is.
+        if text.range(of: #"(?:^|[^A-Za-z])[A-Za-z]:\\|\\[^n"']|\\n(?:abla|eq|ot|otin|ewline|ewcommand|olimits|onumber|earrow)\b|[(=\[,]\s*"[^"]*\\n[^"]*""#, options: .regularExpression) != nil { return text }
+        var t = text.replacingOccurrences(of: "\\n", with: "\n")
+        while let last = t.last, last.isNewline || last == " " { t.removeLast() }
+        return t
     }
 
     /// "scroll down", "scroll down 5", "scroll down 5 #3", "scroll #3 down 2", "scroll up #4".

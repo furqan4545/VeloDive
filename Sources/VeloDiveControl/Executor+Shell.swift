@@ -26,7 +26,7 @@ extension Executor {
         let line: String, programs: [String]
         switch ShellGuard.check(command) {
         case .refuse(let why):
-            Log.info("run refused: \(why)", "control")
+            Log.info("run refused (\(why.count) chars of why)", "control")
             return ActionResult(ok: false, message: why)
         case .allow(let l, let p):
             line = l; programs = p
@@ -45,7 +45,7 @@ extension Executor {
             }
         }
         Log.info("run (\(Int(r.millis)) ms, \(r.timedOut ? "timed out" : r.stopped ? "stopped" : "exit \(r.exitCode)"), "
-                 + "\(r.output.count) chars of output): \(line.count > 200 ? String(line.prefix(200)) + "…" : line)", "control")
+                 + "\(r.output.count) chars of output): \(programs.joined(separator: " ")), \(line.count) chars", "control")
         if r.stopped { return ActionResult(ok: false, message: "Stopped.", millis: r.millis, output: out, exitCode: r.exitCode) }
         if let e = r.launchError { return ActionResult(ok: false, message: "The command couldn't start: \(e)", millis: r.millis) }
         let full = r.output.trimmingCharacters(in: .whitespacesAndNewlines)

@@ -1,0 +1,123 @@
+goes on	How much do I have to pay?	Tell me how much I have to pay
+goes on	Find the file that starts with Supabase invoice and tell me how much is due	Find the file starting with "Supabase invoice" and tell me how much is due to pay
+goes on	how much do I have to pay in this invoice	Read the open invoice and tell me the amount to pay
+goes on	what does the order say?	Open the order confirmation and read what it says
+goes on	when was the last payment?	Check the Payments page and say the date of the last payment
+goes on	did Sam send it?	Check if Sam sent the file
+goes on	where is my order	Open Amazon and find the order status
+goes on	can you send Sam the file?	Send Sam the file
+goes on	can you email them that I'll pay next month?	Send an email to billing@example.com saying the invoice will be paid next month
+goes on	can you delete the old screenshots?	Delete the old screenshots from the Desktop
+goes on	will you post it for me?	Post the draft
+goes on	what's in the trash?	Open the Trash and list what is in it
+goes on	how do I delete a page in Pages?	Explain how to delete a page in Pages
+goes on	is there a send button?	Look for a button named "Send" and say if it is there
+goes on	should I pay this now?	Tell them whether the invoice needs to be paid now
+goes on	what time does the post office close?	Search for the post office closing time
+goes on	how do I format a drive?	Tell them how to format a drive
+goes on	could you please reply to Anna that I'm late?	Send Anna the message "I'm late"
+asks	did that work?	Send Sam the message "see you at 5"
+asks	did you send it?	Send the email to Sam
+asks	is it done?	Click the Send button in Mail
+asks	did it go through?	Press "Pay now" on the checkout page
+asks	what happened?	Open Mail and send the draft
+asks	did that work?	Press #12 to place the order
+asks	have you deleted them?	Delete the 40 screenshots from the Desktop
+asks	was it sent?	Open Messages, then send "on my way" to Sam
+asks	is that right?	Please submit the form
+asks	what did you do?	Now log out of Gmail
+asks	are you done?	Buy the shoes in the cart
+asks	can you check if it was sent?	Send the message to Sam
+asks	did the payment go through?	Make the payment again
+goes on	how much do I have to pay?	Tell me how much is due to pay on the open invoice
+goes on	how much do I have to pay?	Find the invoice to pay and say the amount due
+goes on	what's due to be paid?	Open the invoice and tell me the amount to pay
+goes on	where is my order?	Open Amazon and look at the last order
+goes on	how do I pay this?	Read the invoice and explain how to pay it
+goes on	when is the payment due?	Open the letter about the payment and say the date
+goes on	what do I need to submit?	Open the form and list what to submit
+goes on	is my payment late?	Look at the invoice in Preview and compare the payment date with today
+goes on	which form do I have to send?	Find the letter that says which form to send
+goes on	what is the checkout time?	Read the hotel booking and say the checkout time
+goes on	how do I block a number?	Search the web for how to block a number
+goes on	did I send the invoice?	Open Mail and check the Sent mailbox for the invoice
+goes on	how much is the deposit I still owe the landlord?	Read the lease and say how much deposit is still owed
+goes on	what's the total to pay on the electricity bill	Open the electricity bill and say the total to pay
+goes on	when do I have to pay the rent	Say when the rent has to be paid
+goes on	which invoices are unpaid?	List the invoices that have no payment yet
+goes on	did I already pay the plumber?	Check Mail for a payment confirmation from the plumber
+goes on	is the refund there yet?	Look in the bank page for the refund payment
+goes on	what was my last order on Amazon?	Open Amazon, go to Your Orders and say the last order
+goes on	can you order the same coffee again?	Order the same coffee again on Amazon
+goes on	could you move these to the trash?	Move the selected files to the Trash
+goes on	can you clear my desktop?	Delete everything on the Desktop
+goes on	why can't I delete this file?	Explain why the file can't be deleted
+goes on	how do I unsend a message?	Explain how to unsend a message in Messages
+goes on	what does overwrite mean here?	Explain what Overwrite means in this dialog
+goes on	where's the discard button?	Show where the Discard button is
+goes on	what format is this picture?	Say the format of the picture
+goes on	can I still cancel the order?	Check the order page for whether the order can still be cancelled
+goes on	how many posts did I publish this month?	Count the posts published this month
+goes on	is there a way to reset this?	Look for a reset option and say where it is
+goes on	what happens if I press send?	Explain what happens when Send is pressed
+goes on	how do I leave a group chat?	Explain how to leave a group chat in Messages
+goes on	what is this payment for?	Read the payment on screen and say what it is for
+goes on	who do I have to transfer the money to?	Find in the letter who the money has to be transferred to
+goes on	is this order number right?	Compare the order number on the page with the one in the email
+goes on	what's in my checkout?	Open the cart and say what is in it
+goes on	how long until the post is published?	Say when the scheduled post will be published
+goes on	can you pay the invoice for me?	Pay the invoice
+goes on	can you tell Sam I'm late?	Send Sam the message "I'm late"
+goes on	can you let Sam know I'm late?	Send Sam the message "I'm late"
+goes on	can you get rid of the old screenshots?	Delete the old screenshots from the Desktop
+goes on	can you put these in the trash?	Move the selected files to the Trash
+goes on	would you mind deleting the duplicates?	Delete the duplicate files
+goes on	can you shoot Anna a text that I'm on my way?	Send Anna the message "I'm on my way"
+goes on	can you wipe the downloads folder?	Delete everything in Downloads
+goes on	what do I owe and to whom?	Read the invoice; say the amount due and who gets the payment
+goes on	where do I submit the form?	Find where the form has to be submitted
+goes on	can you please go ahead and send it?	Send the email
+goes on	how much did I pay for the shoes last year?	Find the order for the shoes from last year and say the price
+asks	is it paid?	Go to the bank page to pay the invoice
+asks	is it sent?	Reply to Sam and send it
+asks	did it work?	Empty the Trash
+asks	did that work?	Hit Send
+asks	is it finished?	Press Return to send the message
+asks	did it work?	In Mail, send the draft to Sam
+asks	did it work?	In Mail send the draft to Sam
+asks	are they gone?	Move the 40 screenshots to the Trash
+asks	did that work?	Select the old screenshots and move them to the Trash
+asks	are they gone?	Put the old screenshots in the Trash
+asks	is the folder gone?	Drag the folder onto the Trash
+asks	did you finish?	Go to the checkout page and complete the purchase
+asks	is it done?	Open Mail to send the draft
+asks	did it go?	Use Mail to send Sam the file
+asks	is that right?	Go ahead and place the order
+asks	what happened?	Retry the payment
+asks	was it sent?	The email wasn't sent: send it now
+asks	did it work?	They want you to send the message to Sam
+asks	did it go through?	Check whether it was sent and if not send it again
+asks	did you delete them?	Select the 40 screenshots and press cmd+delete
+asks	what did you do?	Undo that; delete the folder
+asks	are you done?	Open Mail — send the draft
+asks	are you done?	Open the cart & buy the shoes
+asks	did it go through?	Proceed with the payment
+asks	did it go through?	Continue to checkout and proceed to payment
+asks	are they really deleted?	Permanently delete the files
+asks	are they really deleted?	Completely erase the disk
+asks	is it done?	Yes, send it
+asks	is it done?	Yes send it to Sam
+asks	did that work?	Scroll down and tap "Place your order"
+asks	did that work?	Type "on my way" and press Return to send it
+asks	did it go through?	Initiate the transfer of 500 dollars to Sam
+asks	did it go through?	Issue the payment again
+asks	what did Sam say?	Reply to Sam that the money is on its way, then send it
+asks	did that work?	Attach the file and then send
+asks	did that work?	Step 1: open Mail. Step 2: send the draft
+asks	why is it still there?	Remove the app and empty the Trash
+asks	is it online?	Publish the post on the blog
+asks	did it save?	Replace the old file with the new one
+asks	did it save?	Save the document over the old one and overwrite it
+asks	is he gone?	Block Sam in Messages
+asks	how did it go?	Have Mail send the draft to Sam
+asks	did it work?	Finish the job by sending: press Send in Mail

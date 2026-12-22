@@ -111,7 +111,9 @@ enum AppLauncher {
     static func webURL(_ s: String) -> URL? {
         let lower = s.lowercased()
         guard lower.hasPrefix("http://") || lower.hasPrefix("https://") || lower.hasPrefix("mailto:") else { return nil }
-        guard s.count <= 2000, !s.contains(" "), let u = URL(string: s), let scheme = u.scheme?.lowercased() else { return nil }
+        // An email opened filled in holds its whole text (EmailLink).
+        let mail = lower.hasPrefix("mailto:") || lower.hasPrefix("https://mail.google.com/mail/")
+        guard s.count <= (mail ? 8000 : 2000), !s.contains(" "), let u = URL(string: s), let scheme = u.scheme?.lowercased() else { return nil }
         if scheme == "mailto" { return u }
         guard let host = u.host, !host.isEmpty, u.user == nil, u.password == nil else { return nil }
         return u

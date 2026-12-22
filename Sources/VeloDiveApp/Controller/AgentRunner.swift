@@ -29,6 +29,8 @@ extension VeloDiveAppController {
         currentStep = "Working on it"
         lastSaid = nil
         lastAsked = nil
+        lastAnswer = nil
+        currentFiles = nil
         openQuestion = nil      // this request is the answer, or something new
         lastFailure = nil
         trail = []
@@ -105,7 +107,11 @@ extension VeloDiveAppController {
             if !result.ok {
                 lastFailure = result.message
                 if trail.last == stepLabel { trail.removeLast() }     // it didn't happen
-                Log.info("step failed: \(action.humanDescription): \(result.message)", "run")
+                // The log never holds a file's name.
+                switch action {
+                case .findFiles, .readFile: Log.info("step failed: looking for a file or reading it", "files")
+                default: Log.info("step failed: \(String(describing: action).prefix { $0 != "(" }) (\(result.message.count) letters of why)", "run")
+                }
             }
         case .needsConfirmation(let prompt, let reply):
             hud.passesClicksThrough = false
@@ -114,9 +120,21 @@ extension VeloDiveAppController {
             lastSaid = VeloDiveAppController.lines(text)
             step(VeloDiveAppController.lines(text))
         case .asked(let question):
-            lastAsked = question
-            lastSaid = question
-            Log.info("question for the user: \(question)", "run")
+            lastAsked = VeloDiveAppController.lines(question)
+            lastAnswer = nil
+            lastSaid = lastAsked
+            Log.info("a question for the user (\(question.count) letters)", "run")     // it may name a file
+        case .answered(let text, let offer):
+            // Kept apart all the way: the answer is shown like any reply, the offer is the question under it.
+            lastSaid = VeloDiveAppController.lines(text)
+            // One question, on one line: a new line in it would be read as the end of a sentence.
+            let q = VeloDiveAppController.lines(offer).split(whereSeparator: { $0.isWhitespace }).joined(separator: " ")
+            (lastAnswer, lastAsked) = q.isEmpty ? (nil, nil) : (lastSaid, q)
+            Log.info("an answer (\(text.count) letters) and an offer (\(offer.count))", "run")
+        case .files(let files, let more):
+            currentFiles = FileList(files: files, more: more)
+            FileIcons.prepare(files)       // there by the time the card opens
+            Log.info("files to show: \(files.count), \(more) more", "files")
         case .timing(let label, let ms):
             Log.debug("\(label): \(Int(ms)) ms", "run")
         case .finished(let success, let summary):
@@ -188,7 +206,7 @@ extension VeloDiveAppController {
             Log.info("AI view: last picture showed \(p.appName ?? "the screen") \(Int(p.frame.width))×\(Int(p.frame.height)) pt", "hud")
         }
         aiViewFeed?.reset()
-        let steps = stepsTaken(finished: success && lastAsked == nil)
+        let steps = stepsTaken(finished: success && (lastAsked == nil || lastAnswer != nil))
         planFeed?.reset()
         roleFeed?.reset()
         // Out loud too, when Speak replies is on (TalkBack.swift).
@@ -197,9 +215,7 @@ extension VeloDiveAppController {
 
         if success, let q = lastAsked {
             // The next request is the answer, said or typed in the box under the question.
-            let card = HUDState.question(q, heard: currentHeard, steps: steps)
-            openQuestion = (card, nowMillis() + VeloDiveAppController.questionSeconds * 1000)
-            showHUD(card, hideAfter: VeloDiveAppController.questionSeconds)
+            showOpen(.question(q, heard: currentHeard, steps: steps, files: currentFiles, answer: lastAnswer))
             return
         }
         if success {
@@ -207,8 +223,11 @@ extension VeloDiveAppController {
             // a few seconds over, longer while the voice is still saying it (HUDController.holdsOpen).
             // A long one has no timer: it opens at the reading size and stays until it is closed.
             let text = summary.isEmpty ? (lastSaid ?? "Done") : summary
+            let card = HUDState.done(summary: text, heard: currentHeard, steps: steps, files: currentFiles)
+            // With files under it the next words are probably about them ("open the second one").
+            if card.files != nil { showOpen(card); return }
             let words = Double(text.split(whereSeparator: { $0.isWhitespace }).count)
-            showHUD(.done(summary: text, heard: currentHeard, steps: steps), hideAfter: min(40, max(10, words / 3 + 6)))
+            showHUD(card, hideAfter: min(40, max(10, words / 3 + 6)))
             return
         }
         var problem = Problem(summary.isEmpty ? "That didn't work." : summary,
@@ -228,7 +247,16 @@ extension VeloDiveAppController {
         } else if let f = lastFailure, f != summary {
             problem.fix = f
         }
-        showProblem(problem)
+        showProblem(problem, ofRun: true)
+    }
+
+    /// A card the person's next words belong to: it stays two minutes, or with a long text to read until it is
+    /// closed, and comes back after a cough.
+    private func showOpen(_ card: HUDState) {
+        let long = card.reply.map(HUDView.needsReading) ?? false
+        let seconds = long ? Double.infinity : VeloDiveAppController.questionSeconds, now = nowMillis()
+        openQuestion = (card, now, now + seconds * 1000)
+        showHUD(card, hideAfter: seconds)
     }
 
     // MARK: - Confirmation

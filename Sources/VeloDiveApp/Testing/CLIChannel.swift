@@ -12,7 +12,7 @@
 //                           "choose:<local|chatGPT|apiKey>" / "page:<name>[:<choice>]" → drives the setup window
 //
 // Results: one JSON line per request appended to ~/Library/Logs/VeloDive/cli-results.jsonl
-// (id, ok, text, summary, events with ms timings); status in ~/Library/Logs/VeloDive/status.json.
+// (id, ok, text, summary, events with ms timings, and for an answer about files their paths and how many more fit); status in ~/Library/Logs/VeloDive/status.json.
 
 import AppKit
 import VeloDiveShared
@@ -266,6 +266,8 @@ final class CLIChannel {
             case .needsConfirmation(let prompt, _): record.add("confirm", prompt)
             case .said(let s): record.add("said", s)
             case .asked(let s): record.add("asked", s)
+            case .answered(let s, let offer): record.add("answered", s + " " + offer)
+            case .files(let files, let more): record.add(files: files.map(\.path), more: more)
             case .timing(let label, let ms): record.add("timing", label, ms: ms)
             case .finished(let ok, let summary): record.finish(ok: ok, summary: summary)
             }
@@ -381,6 +383,8 @@ final class CLIChannel {
         var text = ""
         private let start = nowMillis()
         private var events: [[String: Any]] = []
+        /// The files the window shows under the answer or question.
+        private var files: (paths: [String], more: Int)?
         private var done = false
 
         init(_ info: [AnyHashable: Any]) {
@@ -394,11 +398,18 @@ final class CLIChannel {
             events.append(e)
         }
 
+        func add(files paths: [String], more: Int) {
+            files = (paths, more)
+            events.append(["t": Int(nowMillis() - start), "type": "files", "detail": "\(paths.count) files, \(more) more",
+                           "paths": paths, "more": more])
+        }
+
         func finish(ok: Bool, summary: String) {
             guard !done else { return }
             done = true
-            let line: [String: Any] = ["id": id, "ok": ok, "text": text, "summary": summary, "dryRun": dryRun,
+            var line: [String: Any] = ["id": id, "ok": ok, "text": text, "summary": summary, "dryRun": dryRun,
                                        "totalMs": Int(nowMillis() - start), "events": events]
+            if let f = files { line["files"] = f.paths; line["more"] = f.more }
             guard var data = try? JSONSerialization.data(withJSONObject: line, options: [.sortedKeys]) else { return }
             data.append(0x0A)
             let url = Paths.logs.appendingPathComponent("cli-results.jsonl")

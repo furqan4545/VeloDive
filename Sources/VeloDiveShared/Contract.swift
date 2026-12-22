@@ -665,6 +665,11 @@ public enum Action: Equatable {
     /// it has one, else the menu item is pressed. The quick path picks it (QuickPick.swift), never
     /// the big model. 22 Dec 2026.
     case menu(String)
+    /// Finds files by name, kind, place and time in VeloDive's own list of files; the matches come back
+    /// in the next turn. 23 Dec 2026 (VeloDiveFiles).
+    case findFiles(String)
+    /// Reads the text inside one file (PDF, Word, a scan …); it comes back in the next turn.
+    case readFile(String)
 
     /// The actions that make one continuous job (a drawing): several may run in one turn.
     public var isContinuous: Bool {
@@ -700,6 +705,8 @@ public enum Action: Equatable {
             let one = c.replacingOccurrences(of: "\n", with: " ").trimmingCharacters(in: .whitespaces)
             return "Running “\(one.count > 48 ? String(one.prefix(47)) + "…" : one)”"
         case .menu(let path): return path
+        case .findFiles(let what): return "Looking for “\(what)”"
+        case .readFile(let path): return "Reading \((path as NSString).lastPathComponent)"
         }
     }
 }
@@ -806,6 +813,12 @@ public enum AgentEvent {
     case needsConfirmation(String, (Bool) -> Void) // ask the user; call the closure once
     case said(String)                            // message for the user
     case asked(String)                           // a question for the user; the run ends next and their next request is the answer
+    /// What a file says, and what VeloDive offers to do about it ("Would you like me to email them?").
+    /// Like .asked: the run ends next, and the person's next request may take the offer up.
+    case answered(String, offer: String)
+    /// The files the answer or question is about, best first, and how many more fit: shown as buttons
+    /// under it. Comes right before its .said, .asked or .answered.
+    case files([FoundFile], more: Int)
     case timing(String, Double)                  // label, milliseconds (for logs/bench)
     case finished(success: Bool, summary: String)
 }
@@ -895,9 +908,18 @@ public protocol AgentRunning: AnyObject {
     func quickPicksChanged()
     /// Points the agent at different models (nil = none available).
     func setModels(planner: LLMClient?, vision: LLMClient?)
+    /// The person clicked this file in the window: the next run() is about it, whatever its words are.
+    func choose(file path: String)
+    /// The file under the pointer in the window (nil = none), so "open this one" means that one.
+    func pointAt(file path: String?)
+    /// The card with the files is up (also while the person is talking or typing about it), or it went away.
+    func filesOnShow(_ up: Bool)
 }
 
 public extension AgentRunning {
+    func choose(file path: String) {}
+    func pointAt(file path: String?) {}
+    func filesOnShow(_ up: Bool) {}
     func cancelForNewWords() { cancel() }
     func prepare() {}
     var memoryStatus: String { return "" }

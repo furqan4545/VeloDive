@@ -243,6 +243,8 @@ enum ResultCheck {
             if let other = landedElsewhere() { return other }
             if change.changed { return CodeVerdict(passed: nil, text: "something changed (see What changed); check it is what the step needs") }
             return nothing("after pressing #\(n)", change, tip: "Try another way: click it on the picture, a keyboard shortcut, or its menu")
+        case .findFiles, .readFile:
+            return CodeVerdict(passed: rec.result.ok, text: rec.result.ok ? "it ran; its output shows what it found" : "it did not work: \(PlannerPrompt.clip(rec.result.message, 160))")
         case .shell:
             // The command says itself whether it worked (its exit code); the output is in the prompt.
             if rec.result.ok { return CodeVerdict(passed: true, text: "the command ran (\(rec.result.exitCode == 1 ? "exit 1: no match" : "exit 0")); its output shows what it did") }

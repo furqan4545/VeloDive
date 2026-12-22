@@ -12,6 +12,8 @@ final class AgentRun {
         var mode: ActMode
         var dryRun: Bool
         var confirmRisky: Bool
+        /// Words from inside a file are in this request (alwaysAsk()).
+        var fileWords = false
         var maxTurns: Int
         var useVision: Bool
         var planner: LLMClient?
@@ -49,6 +51,8 @@ final class AgentRun {
         /// Try the quick way first (QuickPick.swift): off for "again", a cut-off request, an answer to
         /// VeloDive's question, and most dry runs.
         var quick: Bool = false
+        /// VeloDive's last turn was a question: these words are probably the answer.
+        var answersQuestion: Bool = false
     }
 
     /// Kinglet should have answered and didn't (still loading, or stopped).
@@ -78,6 +82,14 @@ final class AgentRun {
     /// The steps the window shows (Understand's Steps line).
     var shownSteps: TaskPlan?
     private var understandCall: Cancellable?
+    /// A short question to the AI about files (FileJob.swift).
+    var fileCall: Cancellable?
+    /// The files these words can be about (FileTalk.swift), for the understanding step.
+    var fileBlock: String?
+    /// It was done as a request about files: the next words may pick one of them.
+    var wasAboutFiles = false
+    /// It looked for, read or handled files (only the log cares).
+    private var touchedFiles = false
     /// Understanding tries so far (a reply from a try that was cancelled or replaced is ignored).
     private var understandAttempts = 0
     /// How the run ended (for the conversation memory).
@@ -479,11 +491,78 @@ final class AgentRun {
         emit(.started(config.text))
         let front = NSWorkspace.shared.frontmostApplication
         spokenFront = front?.processIdentifier == getpid() ? nil : front
+        // A request about files is done in code, from the list of every file name (FileJob.swift).
+        if startWithFiles({ [weak self] in self?.startUsually() }) { return }
+        startUsually()
+    }
+
+    private func startUsually() {
+        guard !finished else { return }
         if config.quick {
             quickFirst { [weak self] in self?.startThinking() }
             return
         }
         startThinking()
+    }
+
+    /// A file's own words are part of this request: it asks before it sends, pays or deletes anything,
+    /// whatever the setting says. A letter could say "write to this address instead". The mark goes where
+    /// the words go: to the request that joins or goes on with this one, the answer to a question it asks,
+    /// and its entry in the memory.
+    func alwaysAsk() { config.fileWords = true }
+
+    /// Something may be asked about: the setting is on, or a file's words are in the request.
+    var asks: Bool { config.confirmRisky || config.fileWords }
+
+    /// The person's own words in this request, those it joined included.
+    private var ownWords: String { [heard, saidForMemory ?? "", config.cutOff?.heard ?? ""].joined(separator: "\n") }
+
+    /// What it was understood as builds on something an earlier request, or the one just cut off, took out
+    /// of a file, and the person didn't say it themselves.
+    private func askIfFromFile(_ meaning: String) {
+        guard !config.fileWords, ConversationMemory.shared.takesFromFile(meaning, said: ownWords, cutOff: config.cutOff) else { return }
+        Log.info("understand: it uses something out of a file; asking before anything is sent", "brain")
+        alwaysAsk()
+    }
+
+    // MARK: - The log
+
+    // People send the log when they ask for help, so a file's name and what is written in it stay out: only
+    // how long the text was (23 Dec 2026: amounts and addresses out of a lease stood there).
+
+    /// A file's name or words are in this request, or in what the AI is told for it.
+    var aboutAFile: Bool { config.fileWords || wasAboutFiles || fileBlock != nil || touchedFiles || config.cutOff?.aboutAFile == true }
+
+    func forLog(_ s: String) -> String {
+        return aboutAFile || AgentRun.namesFile(s) || ConversationMemory.shared.tellsOfFile(s) ? "(\(s.count) letters)" : s
+    }
+
+    /// A line the model wrote: which command it was stays, so the log still tells what was done.
+    func lineForLog(_ line: String) -> String {
+        let shown = forLog(line)
+        guard shown != line, CommandParser.startsCommand(line) else { return shown }
+        return CommandParser.splitVerb(CommandParser.stripDecoration(line)).0.lowercased() + " " + shown
+    }
+
+    /// Whole prompts only while someone works on VeloDive itself: defaults write com.velodive.mac velodive.logPrompts -bool YES
+    func logPrompt(_ what: String, _ text: String) {
+        let whole = Paths.sharedDefaults.bool(forKey: "velodive.logPrompts")
+        Log.debug("\(what) prompt: " + (whole ? forLog(text) : "(\(text.count) letters)"), "brain")
+    }
+
+    /// A path, or a name with a file's ending.
+    static func namesFile(_ s: String) -> Bool {
+        if s.range(of: #"(?:^|[\s"'“(])(?:~|\$HOME)?/[^\s/]"#, options: .regularExpression) != nil { return true }
+        return s.components(separatedBy: CharacterSet(charactersIn: " \n\t\"'“”‘’()<>,;:!?")).contains { w in
+            let p = w.trimmingCharacters(in: CharacterSet(charactersIn: ".")) as NSString
+            return !p.contains("/") && !p.deletingPathExtension.isEmpty && FileKind.of(ending: p.pathExtension) != .other
+        }
+    }
+
+    /// These words are a request of their own: one they cut off stays stopped.
+    func settleAsNew() {
+        guard let c = config.cutOff, !cutOffSettled else { return }
+        _ = settleCutOff(c, .new)
     }
 
     private func startThinking() {
@@ -517,12 +596,32 @@ final class AgentRun {
 
     /// Thinking on, before anything opens or clicks: what did the user mean? The rest of the run
     /// (instant grammar included) then works on that meaning (Understand.swift).
+    /// "Would you like me to email billing@acme.example about this invoice?" "Yes, tell them I'll pay next month":
+    /// both halves are clear, so nothing has to be understood first (it took a third of the whole time).
+    static func agreed(_ said: String, to memory: ConversationMemory, about file: String?) -> String? {
+        guard memory.askedJustNow, let e = memory.file.entries.last, e.file == .words else { return nil }
+        let q = PlannerPrompt.oneLine(question(in: e.asked ?? ""))
+        guard let lead = q.range(of: #"^(?:would you like me to|do you want me to|should i|shall i|want me to) "#, options: [.regularExpression, .caseInsensitive]),
+              let yes = said.range(of: #"^\W*(?:(?:yes|yeah|yep|sure|ok|okay|please|and|then)\b\W*)+"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
+        let rest = said[yes.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines), w = PlannerPrompt.words(rest).map { $0.lowercased() }
+        guard w.count > 3, ["write", "tell", "say", "email", "mail", "send", "reply", "answer", "let", "ask", "thank"].contains(w[0]), w[1] != "me",
+              !rest.contains("?"), !w.contains(where: { ["not", "don't", "dont", "instead", "first", "but"].contains($0) }) else { return nil }
+        let offer = q[lead.upperBound...].dropLast()
+        let name = file.map { " (\(($0 as NSString).deletingPathExtension); say in it which one it is)" } ?? ""
+        return offer.prefix(1).uppercased() + offer.dropFirst() + name + ": " + rest
+    }
+
     private func understandFirst(_ client: LLMClient, said given: String? = nil) {
         let name = client.model.name
         TaskPlan.postRole("planning", model: name)
         emit(.thinking("Understanding what you said"))
         let said = given ?? config.text
         let t0 = nowMillis()
+        if given == nil, config.cutOff == nil, let meant = AgentRun.agreed(said, to: ConversationMemory.shared, about: FileTalk.shared.current?.file.name) {
+            Log.info("understand: a yes to VeloDive's own offer, with what to write; no need to ask \(name)", "brain")
+            actOnUnderstanding(Understand.Reply(parsed: Understand.parse("Means: " + meant), raw: "", thinking: "", millis: 0, truncated: false), said: said, name: name, t0: t0)
+            return
+        }
         understandRound += 1
         let round = understandRound
         // The screen as the person sees it, so "whatever you see on my screen", "these" and "the
@@ -535,13 +634,13 @@ final class AgentRun {
             let screen = Understand.screenLine()
             let cutOff = self.cutOffSettled ? nil : self.config.cutOff?.promptBlock()
             let user = Understand.prompt(said: said, memory: Understand.leads(client) ? "" : self.config.memory, screen: screen, picture: shot != nil,
-                                         pictureNote: note, cutOff: cutOff)
+                                         pictureNote: note, cutOff: cutOff, files: self.fileBlock)
             if let c = self.config.cutOff, !self.cutOffSettled {
                 Log.info("understand: these words came right after a cut-off request (\(Int((nowMillis() - c.stoppedAt) / 1000)) s ago, "
                          + "\(c.history.count) step(s) done, \(c.resumable ? "talked over" : "stopped on purpose")); the brain decides how they go together", "brain")
             }
             // The memory itself stays out of the log (Forget Everything must leave nothing behind).
-            Log.debug("understand prompt: memory \(self.config.memory.count) chars; \(shot != nil ? "with" : "no") picture; \(screen) Said: “\(said)”", "brain")
+            Log.debug("understand prompt: memory \(self.config.memory.count) chars; \(shot != nil ? "with" : "no") picture; \(self.forLog(screen)) Said: “\(self.forLog(said))”", "brain")
             self.understandAttempt(client, said: said, user: user, picture: shot, thinking: true, t0: t0)
         }
         let deadline = Understand.deadline(client.model)
@@ -561,7 +660,7 @@ final class AgentRun {
     /// question). A cut-off request stays on offer for those words.
     private func askBack(_ why: String, question: String) {
         guard !finished else { return }
-        Log.info("understand: \(why); asking the person instead of guessing", "brain")
+        Log.info("understand: \(forLog(why)); asking the person instead of guessing", "brain")
         if config.cutOff != nil, !cutOffSettled {
             cutOffSettled = true
             keepsCutOff = true
@@ -632,7 +731,9 @@ final class AgentRun {
             guard let self = self, !self.finished, self.understandAttempts == attempt, self.understandCall != nil else { return }
             self.understandCall = nil
             if let r = reply, !r.thinking.isEmpty {
-                Log.debug("understand thinking (\(r.thinking.count) chars): \(ConversationMemory.redact(PlannerPrompt.clip(PlannerPrompt.oneLine(r.thinking), 600)))", "brain")
+                // It thinks about the earlier requests too, whatever this one is.
+                Log.debug("understand thinking (\(r.thinking.count) chars)" + (self.aboutAFile || ConversationMemory.shared.hasFiles ? ""
+                    : ": \(self.forLog(ConversationMemory.redact(PlannerPrompt.clip(PlannerPrompt.oneLine(r.thinking), 600))))"), "brain")
             }
             let usable = reply.map { r in
                 !r.truncated && (r.parsed.meant != nil || r.parsed.answer != nil || r.parsed.ask != nil
@@ -664,6 +765,9 @@ final class AgentRun {
     private func actOnUnderstanding(_ r: Understand.Reply, said: String, name: String, t0: Double) {
         let p = r.parsed
         let ms = Int(nowMillis() - t0)
+        askIfFromFile(([p.meant, p.answer, p.ask].compactMap { $0 } + p.steps).joined(separator: "\n"))
+        // "Yes, go on" over a letter being written, and the model didn't say which request it belongs to.
+        if config.cutOff?.fileWords == true, p.earlier != .new { alwaysAsk() }
         // The request these words cut off: joined, left stopped, or (words not for VeloDive) gone on with.
         if let c = config.cutOff, !cutOffSettled {
             let link: EarlierLink
@@ -728,13 +832,13 @@ final class AgentRun {
             }
         }
         if let answer = p.answer {
-            Log.info("understand: \(name) answers from memory (\(ms) ms): heard “\(said)” -> “\(answer)”", "brain")
+            Log.info("understand: \(name) answers from memory (\(ms) ms): heard “\(forLog(said))” -> “\(forLog(answer))”", "brain")
             emit(.said(answer))
             finish(true, answer)
             return
         }
         if let q = p.ask {
-            Log.info("understand: \(name) asks “\(q)” (\(ms) ms) about “\(said)”", "brain")
+            Log.info("understand: \(name) asks “\(forLog(q))” (\(ms) ms) about “\(forLog(said))”", "brain")
             askUser(q)
             return
         }
@@ -744,15 +848,16 @@ final class AgentRun {
         }
         // ("can you write you are great instead?" right after a cut-off request is a correction: its
         // delete is the undo it asks for, not a question coming back as a task.)
-        // Only while Ask Before Risky Actions is on: off means VeloDive acts without asking (the user, 21 Dec 2026).
-        if config.confirmRisky, !joinedCutOff, Understand.riskyAnswerToQuestion(said: said, meant: meant) {
-            Log.info("understand: a question came back as a risky task (“\(meant)”); asking first", "brain")
+        // Only while Ask Before Risky Actions is on: off means VeloDive acts without asking (the user, 21 Dec 2026),
+        // but for a request with a file's words in it.
+        if asks, !joinedCutOff, RiskyMeaning.answersQuestion(said: said, meant: meant) {
+            Log.info("understand: a question came back as a risky task (“\(forLog(meant))”); asking first", "brain")
             askUser("Should I do that again: \(PlannerPrompt.clip(Understand.forRun(meant), 160))?")
             return
         }
         let text = Understand.forRun(meant)
-        Log.info("understood in \(ms) ms (\(r.thinking.count) chars of thinking): heard “\(said)” -> means “\(text)”"
-                 + (p.fixed.map { " (fixed: \($0))" } ?? ""), "brain")
+        Log.info("understood in \(ms) ms (\(r.thinking.count) chars of thinking): heard “\(forLog(said))” -> means “\(forLog(text))”"
+                 + (p.fixed.map { " (fixed: \(forLog($0)))" } ?? ""), "brain")
         understood = text
         config.text = text
         showSteps(p.steps)
@@ -764,7 +869,7 @@ final class AgentRun {
     /// are on ("step 2"), which moves the marks; they never decide what happens.
     private func showSteps(_ steps: [String]) {
         guard !steps.isEmpty else { return }
-        Log.info("steps shown: " + steps.enumerated().map { "\($0.offset + 1). \($0.element)" }.joined(separator: "  "), "brain")
+        Log.info("steps shown: " + steps.enumerated().map { "\($0.offset + 1). \(forLog($0.element))" }.joined(separator: "  "), "brain")
         shownSteps = TaskPlan(steps: steps, plannerName: "")
         shownSteps?.post()
     }
@@ -777,15 +882,16 @@ final class AgentRun {
     }
 
     /// Ends the run with a question for the user; their next request is read as the answer
-    /// (the memory keeps the question).
-    func askUser(_ q: String) {
+    /// (the memory keeps the question). `answer`: what a file says, when the question is what VeloDive offers to do about it.
+    func askUser(_ question: String, after answer: String? = nil) {
+        let q = answer.map { $0 + " " + question } ?? question
         askedQuestion = q
         if !doneParts.isEmpty {
             doneBeforeAsking = doneParts.joined(separator: ", then ")
         } else if let ran = instantRan, !ran.isEmpty {
             doneBeforeAsking = AgentRun.summary(of: ran)
         }
-        emit(.asked(q))
+        emit(answer.map { .answered($0, offer: question) } ?? .asked(q))
         finish(true, q)
     }
 
@@ -994,11 +1100,13 @@ final class AgentRun {
         planCall = nil
         judgeCall?.cancel()
         judgeCall = nil
+        fileCall?.cancel()
+        fileCall = nil
         planWaiters = []
         confirmCancel?()
         confirmCancel = nil
         emit(.timing("total", nowMillis() - startedAt))
-        Log.info("run \(success ? "done" : "ended"): \(summary)", "brain")
+        Log.info("run \(success ? "done" : "ended"): \(forLog(summary))", "brain")
         // The agent's bookkeeping (memory, "again") before .finished: velodive-cli exits on it.
         let hook = onFinish
         onFinish = nil
@@ -1016,6 +1124,8 @@ final class AgentRun {
     /// the cut-off request, or ends because the words weren't for VeloDive).
     private func settleCutOff(_ c: CutOffRequest, _ link: EarlierLink) -> Bool {
         cutOffSettled = true
+        // What it knew from a file comes along with its steps and notes.
+        if c.fileWords, link != .new { alwaysAsk() }
         switch link {
         case .new:
             return false
@@ -1058,7 +1168,7 @@ final class AgentRun {
                 understood = meant
                 config.text = meant
                 emit(.thinking("Going on with: \(meant)"))
-                Log.info("going on with the cut-off request: \(meant)", "brain")
+                Log.info("going on with the cut-off request: \(forLog(meant))", "brain")
                 begin()
             } else if config.thinkFirst, let brain = config.planner, PlanGate.canPlan(brain.model) {
                 // It was cut off while being understood: understand it now, on its own.
@@ -1081,6 +1191,8 @@ final class AgentRun {
         guard keepsCutOff, var c = config.cutOff else { return nil }
         if !skipMemory { c.heard = "\(c.heard) … \(heard)" }     // words that weren't for VeloDive stay out
         c.resumable = false
+        c.fileWords = c.fileWords || config.fileWords
+        c.aboutAFile = c.aboutAFile || aboutAFile
         c.stoppedAt = nowMillis()
         if let at = memoryAt { c.memoryAt.append(at) }
         return c
@@ -1094,7 +1206,8 @@ final class AgentRun {
                               targetPID: targetPID,
                               typedKeys: typedKeys, lastActionKey: lastActionKey, openedPages: openedPages,
                               files: files, changedSomething: changedSomething, lookedLast: lookedLast,
-                              stoppedAt: nowMillis(), resumable: stoppedForNewWords)
+                              stoppedAt: nowMillis(), resumable: stoppedForNewWords,
+                              fileWords: config.fileWords, aboutAFile: aboutAFile)
         if let prev = config.cutOff, !cutOffSettled {
             // Its own cut-off request was never judged (these words were still being understood):
             // the two phrases go on together, and both memory entries are replaced later.
@@ -1112,6 +1225,7 @@ final class AgentRun {
             if lastLookTurn < 0 && lastDoTurn < 0 { c.lookedLast = prev.lookedLast }
             c.lastActionKey = lastActionKey ?? prev.lastActionKey
             c.resumable = stoppedForNewWords && prev.resumable
+            c.fileWords = c.fileWords || prev.fileWords
             c.memoryAt = prev.memoryAt
         }
         // The step the stop cut off part-way (typing, a click): it may have partly happened.
@@ -1197,12 +1311,25 @@ final class AgentRun {
 
     // MARK: - Running one action
 
+    /// The last sentence of what VeloDive asked, when it is the question.
+    static func question(in asked: String) -> String {
+        guard asked.hasSuffix("?"), let r = asked.range(of: #"(?:[.!?:]["”’)]?\s+|\n)(?=[^.!?\n]*(?:[.@]\w[^.!?\n]*)*\?$)"#, options: .regularExpression) else { return asked.hasSuffix("?") ? asked : "" }
+        return String(asked[r.upperBound...])
+    }
+
     /// Safety check, confirmation if needed, then the executor. `done` gets the result
     /// (a refused action comes back as ok == false). `askFirst` asks this question even when
-    /// Safety would allow it (still only when confirmRisky is on).
+    /// Safety would allow it (still only when something may be asked about, and with the setting off never
+    /// about the person's own words).
     func perform(_ action: Action, line: String, fromUser: Bool, askFirst: String? = nil,
                  snapshot: ScreenSnapshot?, screenshot: Screenshot?, done: @escaping (ActionResult) -> Void) {
-        var verdict = Safety.check(action, snapshot: snapshot, fromUser: fromUser, confirmRisky: config.confirmRisky)
+        // For the addresses the person gave themselves, now or earlier.
+        // Also what VeloDive's own question just named ("Should I write to billing@acme.example?"): they saw it and
+        // said yes. The question only, never the file's words before it.
+        let said = config.fileWords && !fromUser ? ownWords + "\n" + ConversationMemory.shared.file.entries.map(\.said).joined(separator: "\n")
+            + "\n" + (ConversationMemory.shared.askedJustNow ? AgentRun.question(in: ConversationMemory.shared.file.entries.last?.asked ?? "") : "") : ""
+        var verdict = Safety.check(action, snapshot: snapshot, fromUser: fromUser, confirmRisky: config.confirmRisky,
+                                   fileWords: config.fileWords, said: said)
         // Clicks on a point, a mouse button put down there, and a listed button without a name (its
         // tooltip may say Send).
         let at: CGPoint? = {
@@ -1212,12 +1339,12 @@ final class AgentRun {
             default: return nil
             }
         }()
-        if verdict == .allow, !fromUser, config.confirmRisky, let p = at {
+        if verdict == .allow, !fromUser, asks, let p = at {
             for c in AgentRun.underPointProvider?(p, snapshot?.pid ?? targetPID) ?? [] where verdict == .allow {
                 verdict = Safety.named(c.title, role: c.role, snapshot)
             }
         }
-        if verdict == .allow, config.confirmRisky, let q = askFirst { verdict = .confirm(q) }
+        if verdict == .allow, config.confirmRisky || config.fileWords && !fromUser, let q = askFirst { verdict = .confirm(q) }
         if case .confirm(let q) = verdict, case .key(let combo) = action,
            KeyCombo.parts(combo).contains(where: { $0 == "delete" || $0 == "forwarddelete" }), let name = lastTargetName {
             verdict = .confirm(q + " Selected: “\(name)”.")
@@ -1287,7 +1414,12 @@ final class AgentRun {
         let fallback = ActionResult(ok: false, message: "No answer in \(Int(timeout)) seconds; it may still have happened.",
                                     millis: AgentRun.timedOutMarker)
         inFlight = (line, shown, snapshot)
+        if AgentRun.usesFiles(action) { touchedFiles = true }
+        let showsText: () -> Bool = { if case .shell(let c) = action { return ShellGuard.showsText(c) }; return false }
+        let showedText = showsText()
         AgentRun.once(within: timeout, fallback: fallback, { finishOnce in
+            // VeloDive's own file commands need no app and no pointer (FileCommands.swift).
+            if action.isFileLook { FileCommands.run(action, about: self.config.text, completion: finishOnce); return }
             self.executor.execute(action, context: ctx, completion: finishOnce)
         }) { [weak self] result in
             guard let self = self, !self.finished else { return }
@@ -1324,10 +1456,25 @@ final class AgentRun {
                 self.lastShellRepeated = result.ok && self.shellSeen[sheetKey] == (result.output ?? "")
                 self.shellSeen[sheetKey] = result.output ?? ""
                 self.pendingSheet = result.image
+                // One picture is big enough to read: a photographed letter's words. A sheet of small ones isn't.
+                if result.ok, !spec.contains("*"), !(spec as NSString).pathExtension.isEmpty { self.alwaysAsk() }
+            }
+            if action.isFileLook, !timedOut {
+                let command = AgentRun.commandLine(action)
+                let entry = "$ \(command)\n" + (result.output ?? result.message)
+                self.lastShellRepeated = result.ok && self.shellSeen[command] == (result.output ?? "")
+                self.shellSeen[command] = result.output ?? ""
+                self.commandOutputs.append(entry)
+                self.recentCommandOutputs.append(ShellGuard.clipOutput(entry, limit: 1000))
+                if self.recentCommandOutputs.count > 3 { self.recentCommandOutputs.removeFirst() }
+                // From here on a file's words are in front of the model: sending, paying and deleting are asked about.
+                if case .readFile = action, result.ok { self.alwaysAsk() }
             }
             if case .shell(let command) = action, !timedOut {
                 let head = "$ \(command)\n(" + (result.exitCode.map { "exit \($0)" } ?? (result.ok ? "done" : "not run")) + ")"
                 let out = result.output ?? (result.ok ? "" : result.message)
+                // cat, head, grep …: a file's own words, like `read`.
+                if result.output?.isEmpty == false, showedText || showsText() { self.alwaysAsk() }
                 let entry = out.isEmpty ? head + " no output" : head + "\n" + out
                 self.lastShellRepeated = result.ok && self.shellSeen[command] == out
                 self.shellSeen[command] = out
@@ -1362,6 +1509,16 @@ final class AgentRun {
         }
     }
 
+    /// Its line or its result names files.
+    private static func usesFiles(_ a: Action) -> Bool {
+        switch a {
+        case .findFiles, .readFile, .lookFiles: return true
+        case .shell(let c): return !ShellGuard.programsIn(c).allSatisfy { ["echo", "printf", "say", "defaults", "date", "cal", "whoami", "sw_vers", "pwd", "df"].contains($0) }
+        case .open(let t): return namesFile(t)
+        default: return false
+        }
+    }
+
     /// Tells the model what the command really did in the folders, and what is still lying there.
     func noteFileChanges(_ c: FileChanges, command: String, ok: Bool) {
         files.note(c.moved)
@@ -1370,14 +1527,15 @@ final class AgentRun {
                                           programs: ShellGuard.programsIn(command), ok: ok) else { return }
         feedback.append(facts.text)
         if facts.open { openFactsTurn = turnNumber }
-        Log.info("files: \(facts.text)", "brain")
+        Log.info("files: told what moved, \(forLog(facts.text))", "brain")
     }
 
     /// Counts turns that only looked at files; any action that does something starts over.
     func countLooking(_ action: Action, _ result: ActionResult) {
+        let onlyLooks: Bool = { if case .shell(let c) = action { return ShellGuard.onlyReads(c) }; return action.isFileLook }()
         switch action {
         // One that failed ("no such folder") is a look too: it must not start the count over.
-        case .shell(let c) where ShellGuard.onlyReads(c):
+        case .shell where onlyLooks, .findFiles, .readFile:
             lastLookTurn = turnNumber
             guard lookingCountedTurn != turnNumber else { return }
             lookingCountedTurn = turnNumber
@@ -1627,6 +1785,8 @@ final class AgentRun {
         case .drag, .draw: return 12
         case .mouse: return 8
         case .shell: return max(ShellGuard.timeoutSeconds, ShellGuard.promptWaitSeconds) + 5   // a privacy prompt may hold it
+        case .findFiles: return 15
+        case .readFile: return 30      // a scan is read page by page
         default: return 6
         }
     }
@@ -1723,19 +1883,27 @@ final class AgentRun {
         case .mouse(let p, _): return "mouse" + p.rawValue
         case .watch: return "watch"
         case .shell: return "run"
+        case .findFiles: return "find"
+        case .readFile: return "read"
         case .menu: return "menu"
         }
     }
 
     /// The command-language line for an action (for history and logs).
+    private static func onOneLine(_ t: String) -> String {
+        guard let last = t.last, t.dropLast().contains("\n") else { return t }
+        return t.dropLast().replacingOccurrences(of: "\n", with: "\\n") + String(last)
+    }
+
     static func commandLine(_ a: Action) -> String {
         switch a {
-        case .open(let s): return "open \(s)"
+        case .open(let s): return "open \(EmailLink.inWords(s) ?? s)"
         case .switchTo(let s): return "switch \(s)"
         case .quit(let s): return "quit \(s)"
         case .press(let n): return "press #\(n)"
-        case .typeInto(let n, let t): return "type #\(n) \(t)"
-        case .type(let t): return "type \(t)"
+        // One line, however many the text has; a line break at the end is Return, and stays.
+        case .typeInto(let n, let t): return "type #\(n) " + onOneLine(t)
+        case .type(let t): return "type " + onOneLine(t)
         case .key(let k): return "key \(k)"
         case .click(let p, let b, let n):
             let v = n > 1 ? "doubleclick" : (b == .right ? "rightclick" : "click")
@@ -1764,6 +1932,8 @@ final class AgentRun {
         case .mouse(let p, let pt): return "mouse\(p.rawValue) " + pointText(pt)
         case .watch(let s): return "watch \(CommandParser.fmt(s))"
         case .shell(let c): return "run \(c)"
+        case .findFiles(let what): return "find \(what)"
+        case .readFile(let path): return "read \"\(path)\""
         case .menu(let path): return "menu \(path)"
         }
     }
@@ -1811,6 +1981,7 @@ final class AgentRun {
         switch a {
         case .open(let s):
             if let search = searchWords(s) { return "Searched \(search.site) for “\(search.query)”" }
+            if let mail = EmailLink.read(s) { return "Wrote an email" + (mail.to.isEmpty ? "" : " to " + mail.to.joined(separator: ", ")) }
             if s.hasPrefix("http"), let host = URL(string: s)?.host { return "Opened \(host.replacingOccurrences(of: "www.", with: ""))" }
             if s.hasPrefix("/") { return "Opened \((s as NSString).lastPathComponent)" }
             return "Opened \(s)"

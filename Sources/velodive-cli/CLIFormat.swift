@@ -91,6 +91,8 @@ enum Fmt {
         case .watch(let s): return "watch \(num(s))"
         case .shell(let c): return "run \(c)"
         case .menu(let path): return "menu \(path)"
+        case .findFiles(let what): return "find \(what)"
+        case .readFile(let path): return "read \(path)"
         }
     }
 
@@ -132,6 +134,8 @@ enum Fmt {
         case .watch(let s): d["kind"] = "watch"; d["seconds"] = s
         case .shell(let c): d["kind"] = "run"; d["command"] = c
         case .menu(let path): d["kind"] = "menu"; d["path"] = path
+        case .findFiles(let what): d["kind"] = "find"; d["words"] = what
+        case .readFile(let path): d["kind"] = "read"; d["path"] = path
         }
         return d
     }
@@ -237,6 +241,10 @@ enum Fmt {
         case .needsConfirmation(let t, _): return ("confirm", t, ["text": t])
         case .said(let t): return ("said", t, ["text": t])
         case .asked(let t): return ("asked", t, ["text": t])
+        case .answered(let t, let offer): return ("answered", t + " " + offer, ["text": t, "offer": offer])
+        case .files(let files, let more):
+            let names = files.enumerated().map { "\($0.offset + 1). \($0.element.name) (\($0.element.place))" }
+            return ("files", names.joined(separator: "; ") + (more > 0 ? "; \(more) more" : ""), ["paths": files.map(\.path), "more": more])
         case .timing(let label, let v): return ("timing", "\(label): \(msText(v))", ["label": label, "millis": ms(v)])
         case .finished(let ok, let summary):
             return ("finished", (ok ? "success: " : "did not finish: ") + summary, ["success": ok, "summary": summary])

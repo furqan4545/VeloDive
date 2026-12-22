@@ -48,6 +48,9 @@ struct CutOffRequest {
     var resumable: Bool
     /// Its entries in the memory (MemoryEntry.at), replaced when the next request joins it.
     var memoryAt: [Double] = []
+    /// A file's own words are in it (AgentRun.alwaysAsk), or at least a file's name: both go on with it.
+    var fileWords = false
+    var aboutAFile = false
     /// It was a dry run: only a dry run builds on it (a real run never carries a dry one out).
     var dryRun = false
 

@@ -52,6 +52,8 @@ final class AnswerField: NSView, NSTextFieldDelegate {
     private let onSend: (String) -> Void
     private let onChange: (String) -> Void
     private let onEscape: () -> Void
+    /// ↑ in the box: to the files above it.
+    var onUp: (() -> Void)?
 
     init(draft: String, onChange: @escaping (String) -> Void, onEscape: @escaping () -> Void, onSend: @escaping (String) -> Void) {
         self.onSend = onSend; self.onChange = onChange; self.onEscape = onEscape
@@ -75,7 +77,7 @@ final class AnswerField: NSView, NSTextFieldDelegate {
         box.translatesAutoresizingMaskIntoConstraints = false
         box.addSubview(field)
         field.onFocus = { [weak box] on in box?.focused = on }
-        box.onClick = { [weak field] in if let f = field { f.window?.makeKey(); f.window?.makeFirstResponder(f) } }
+        box.onClick = { [weak self] in self?.focus() }
         send.onPress = { [weak self] in self?.submit() }
         send.isEnabled = !draft.isEmpty
         let row = UI.hstack([box, send], spacing: Space.s, alignment: .centerY)
@@ -91,6 +93,9 @@ final class AnswerField: NSView, NSTextFieldDelegate {
         field.setContentCompressionResistancePriority(.defaultLow, for: .horizontal)
     }
     required init?(coder: NSCoder) { fatalError("not used") }
+
+    /// The keyboard goes into the box.
+    func focus() { field.window?.makeKey(); field.window?.makeFirstResponder(field) }
 
     private func submit() {
         let t = field.stringValue.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -108,6 +113,7 @@ final class AnswerField: NSView, NSTextFieldDelegate {
         switch selector {
         case #selector(NSResponder.insertNewline(_:)): submit(); return true
         case #selector(NSResponder.cancelOperation(_:)): onEscape(); return true
+        case #selector(NSResponder.moveUp(_:)): if let up = onUp { up(); return true }; return false
         default: return false
         }
     }

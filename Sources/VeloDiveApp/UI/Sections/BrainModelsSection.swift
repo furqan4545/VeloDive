@@ -161,7 +161,7 @@ final class BrainModelsSection: SectionView {
         }
         let label = UI.label("Run the AI:", .body)
         let note = UI.wrapping(online
-            ? "Uses an account you already have: your ChatGPT plan, or an OpenAI, Claude, OpenRouter or DeepSeek API key. Screenshots and your words go to that company."
+            ? "Uses an account you already have: your ChatGPT plan, or an OpenAI, Claude, OpenRouter or DeepSeek API key. " + OnlineWords.sent(to: "that company")
             : "Uses models running on this Mac. Free and private: nothing leaves this Mac.",
             .secondary, width: width)
         let top = UI.hstack([label, seg, UI.spacer()], spacing: Space.s, alignment: .centerY)
@@ -496,7 +496,7 @@ final class BrainModelsSection: SectionView {
         let connected = CloudProvider.allCases.contains { model.cloudStatus($0)?.connected == true }
         if !showRoles {
             // The setup guide: connecting an account is enough (it plans and clicks at once).
-            views.append(UI.wrapping("Connect one account: it plans and clicks right away. Each step's screenshot and your words go to that company.",
+            views.append(UI.wrapping("Connect one account: it plans and clicks right away. " + OnlineWords.sent(to: "that company"),
                                      .secondary, width: width))
             return views
         }
@@ -516,7 +516,7 @@ final class BrainModelsSection: SectionView {
                                                 .secondary, width: textWidth))])
             views.append(hint)
         }
-        views.append(UI.wrapping("Each step's screenshot of the app, its list of buttons and your words go to the company of the model in use. Your voice is still turned into text on this Mac.",
+        views.append(UI.wrapping(OnlineWords.sent(to: "the company of the model in use") + " So does each app's list of buttons. Your voice is still turned into text on this Mac.",
                                  .secondary, width: width))
         return views
     }

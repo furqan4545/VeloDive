@@ -24,6 +24,8 @@ On its own (uses VeloDive's modules directly):
         What an instant command turns into, no model needed. --line parses one planner line.
   ax [--app NAME | --pid N] [--limit N] [--repeat N] [--screenshot out.jpg]
         The accessibility elements VeloDive sees in an app (frontmost app by default).
+  find "<words>" [--top N]    The files these words mean, from the list of every file name, with times.
+  read <file> ["question"]    The text inside a file; with a question, only the parts that matter.
   cloud status | key claude|openai|openrouter|deepseek | signin [--new-account] | signout <which> | models
   cloud ask chatgpt|openai|claude|openrouter|deepseek|<model id> "<text>" [--image pic.jpg] [--think]
         Online models: an API key (Claude, OpenAI, OpenRouter, DeepSeek) or Sign in with ChatGPT
@@ -112,6 +114,11 @@ case "answer": CheckCommand.answer(rest)
 case "spoken": for r in rest { print("\(r)\n  -> \(CheckCommand.spoken(r))") }; exit(0)
 case "speak": CheckCommand.speak(rest)
 case "shot": CheckCommand.shot(rest)
+case "find": FilesCommand.find(rest)
+case "read": FilesCommand.read(rest)
+case "file-words": FilesCommand.words(rest)
+case "talk": FilesCommand.talk(rest)
+case "risky": FilesCommand.risky(rest)
 case "strokes": CheckCommand.strokes(rest)
 default: CLI.usageError("unknown command \"\(command)\"")
 }

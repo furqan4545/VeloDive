@@ -71,6 +71,37 @@ public enum ShellGuard {
         }
     }
 
+    /// The line deletes something (rm, rmdir, trash, or a move into the Trash).
+    public static func deletes(_ command: String) -> Bool {
+        return simpleCommands(command).contains { cmd in
+            let (name, args) = parts(cmd)
+            return ["rm", "rmdir", "trash"].contains(name) || name == "mv" && args.last.map { ("/" + $0.text + "/").contains("/.Trash/") } == true
+        }
+    }
+
+    /// The line prints what is written inside a file (cat, grep, head, diff, textutil -stdout …), not only
+    /// names, sizes and dates. Ask before it runs and after: it can make the file first, or move it away.
+    public static func showsText(_ command: String) -> Bool {
+        let namesOnly: Set<String> = ["ls", "find", "mdfind", "file", "stat", "du", "df", "wc", "cmp", "shasum", "md5",
+                                      "basename", "dirname", "realpath", "pwd", "date", "cal", "whoami", "sw_vers"]
+        return simpleCommands(command).contains { cmd in
+            let (name, args) = parts(cmd)
+            let flags = args.filter { $0.text.hasPrefix("-") }.map { $0.text }
+            func short(_ letters: String) -> Bool { flags.contains { !$0.hasPrefix("--") && $0.dropFirst().contains(where: letters.contains) } }
+            switch programs[name] {
+            case .read? where !namesOnly.contains(name):
+                if name.hasSuffix("grep"), short("lLcq") { return false }      // which files, how many
+            case .write?:
+                guard name == "textutil" && flags.contains("-stdout") || name == "unzip" && short("pc") || name == "tar" && short("O") else { return false }
+            default: return false
+            }
+            // `ls | head -n 5` reads no file: one of the words must be a file that is there.
+            let files = args.filter { !$0.text.hasPrefix("-") }.flatMap { expand($0) }
+                + cmd.compactMap { t -> String? in if case .file(let w, .read) = t { return absolute(w.text) }; return nil }
+            return files.contains { f in FolderLook.item(f).map { !$0.folder || name.hasSuffix("grep") } == true }
+        }
+    }
+
     /// The program names, for the prompt.
     public static var allowedPrograms: [String] { programs.keys.sorted() }
 
@@ -284,8 +315,6 @@ public enum ShellGuard {
     /// open: files, folders and apps only; nothing that runs code, no web or mail addresses.
     static func checkOpen(_ args: [Word]) -> String? {
         let allowedFlags: Set<String> = ["-a", "-R", "-e", "-t", "-g", "-F", "-W", "-n", "-j"]
-        let runsCode = ["command", "tool", "sh", "zsh", "bash", "terminal", "scpt", "scptd", "applescript", "workflow",
-                        "action", "pkg", "mpkg", "py", "rb", "pl", "js", "jar", "inetloc", "webloc", "fileloc", "url", "app"]
         let codeApps = ["terminal", "iterm", "iterm2", "script editor", "automator", "shortcuts", "warp", "hyper",
                         "alacritty", "kitty", "wezterm", "ghostty", "console"]
         var i = 0
@@ -307,9 +336,10 @@ public enum ShellGuard {
             if l.contains("://") || l.range(of: #"^[a-z][a-z0-9+.-]*:"#, options: .regularExpression) != nil {
                 return "To open a website use open <address> as its own command (not run)."
             }
-            if l.contains("."), let ext = l.split(separator: ".").last.map(String.init),
-               runsCode.contains(ext.trimmingCharacters(in: CharacterSet(charactersIn: "/"))) {
-                return "VeloDive's run lines don't open .\(ext) files (they run code). To open an app write open <app> as its own command."
+            // By its name, and by what a link or a pattern (*.*) leads to.
+            if let p = ([absolute(w)] + (args[i].glob ? expand(args[i]) : [])).first(where: { RunsCode.runs(path: $0) }) {
+                return "VeloDive's run lines don't open “\(FolderLook.name(p))”: it runs something when it is opened. "
+                    + "To open it, or an app, write open <path or app> as its own command."
             }
             i += 1
         }

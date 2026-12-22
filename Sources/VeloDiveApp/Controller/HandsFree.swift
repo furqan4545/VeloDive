@@ -340,10 +340,11 @@ extension VeloDiveAppController {
         guard handsFreeShowsListening else { return }
         handsFreeShowsListening = false
         guard !recording, phase == .idle || phase == .finished else { return }
-        if case .listening? = hud.view.state {
-            // Nothing came of it: a clarifying question that was on screen comes back.
-            if !restoreOpenQuestion() { hud.hide() }
-        }
+        // With the status display off "Listening" doesn't show, but it took the question or the files off the screen.
+        var gone = !settings.showHUD && !hud.isVisible
+        if case .listening? = hud.view.state { gone = true }
+        // Nothing came of it: a clarifying question that was on screen comes back.
+        if gone, !restoreOpenQuestion() { hud.hide() }
     }
 
     // MARK: - Phrases → text
@@ -545,6 +546,12 @@ extension VeloDiveAppController {
         // 4. Not a request: nothing, fillers, speech-model hallucinations, one stray word, a
         //    yes/no to no question, "stop" with nothing to stop.
         let request = SpeechGate.cleanTranscript(text)
+        // "Never mind" to the question or the files on the screen sets them aside, as with the talk key.
+        if !running, questionIsOpen, SpeechGate.isStopUtterance(request) {
+            Log.info("hands-free: the question was set aside", "handsfree")
+            stopEverything(reason: "Stopped")
+            return
+        }
         let words = SpeechGate.normalize(request).split(separator: " ").count
         var ignore: String?
         if request.isEmpty || HandsFreeText.isFillerOnly(request) {

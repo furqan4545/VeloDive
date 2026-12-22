@@ -60,7 +60,7 @@ enum HowTo {
 
     ## Email
     Words: email, e-mail, mail, gmail, inbox, outlook
-    - If the Mail app asks to add an account or to sign in, email isn't set up in it. Cancel only closes it, and opening it again asks again. Unless they named the Mail app, write the email in the browser: open https://mail.google.com/mail/?view=cm opens an empty one with the cursor already in To. Don't click To: type the address, then key tab, then fill in Subject and the text (type #N).
+    - If the Mail app asks to add an account or to sign in, email isn't set up in it. Cancel only closes it, and opening it again asks again. Unless they named the Mail app, write the email in the browser, all of it in one line: open https://mail.google.com/mail/?view=cm&to=ADDRESS&su=SUBJECT&body=TEXT opens it filled in. Write the subject and the text in plain words, \\n for a new line. Leave to= out when you don't know the address: the cursor is then in To; don't click it, type the name, then key tab. To change something afterwards, type #N into that field.
     - If the browser asks to sign in too, write say: email isn't signed in on this Mac.
     - Read who it is to and the text once more before pressing Send.
 
@@ -86,8 +86,9 @@ enum HowTo {
     ## Command line
     Words: terminal, command, shell, script, organize, organise, arrange, sort, tidy, clean up, rename, move, copy, find, zip, unzip, compress, convert, resize, folders, files, pdf, images, photos, downloads, desktop
     - run lists, makes, moves and finds things in one step, and its output is exact: names, sizes, errors. Use it before Finder clicks.
-    - Look: ls -1 "$HOME/Desktop" (names), ls -lh (sizes), ls -lT (full dates; --time-style is not on a Mac), find "$HOME/Downloads" -iname "*.pdf", mdfind -name report (Spotlight), file x.png (what it is).
-    - A folder whose place wasn't said: find "$HOME" -maxdepth 4 -type d -iname "*falcon*" (always with -maxdepth: the whole home folder takes too long). Search for one word of the name: "the Falcon Inbox" can be a folder Inbox inside a folder Falcon.
+    - Look: ls -1 "$HOME/Desktop" (names), ls -lh (sizes), ls -lT (full dates; --time-style is not on a Mac), file x.png (what it is).
+    - Where is it: find lease pdf (its own command, no run: every file and folder on this Mac by name, kind, folder or time, at once; it also gives the closest names). A folder too: find falcon folder. What a document says: read "$HOME/Documents/lease.pdf" (PDF, Word, Excel, scans, text).
+    - A folder whose place wasn't said: search for one word of the name: "the Falcon Inbox" can be a folder Inbox inside a folder Falcon.
     - Narrow a long list with a pipe: ls -1 "$HOME/Desktop" | grep -i '^Screenshot' | head -40, or | wc -l to count. Put a pattern in single quotes.
     - Change: mkdir -p, mv and cp (they never overwrite; -f replaces the old file for good: only when they asked for that, else ask with say …?), rename with mv old new and keep the file's ending ("Report.txt" called Final is "Final.txt"), write a text file with echo "text" > file. Quote names with spaces; inside quotes write $HOME, not ~.
     - Pictures: resize: sips -Z 1200 in.png --out out.png; to JPEG: sips -s format jpeg in.heic --out out.jpg.

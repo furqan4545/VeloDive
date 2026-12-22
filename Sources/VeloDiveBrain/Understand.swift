@@ -255,9 +255,12 @@ enum Understand {
     /// `picture`: the whole screen as it is now goes with the message.
     /// `cutOff`: CutOffRequest.promptBlock() of the request these words came after, if any.
     static func prompt(said: String, memory: String, screen: String, picture: Bool = false, pictureNote: String? = nil,
-                       cutOff: String? = nil) -> String {
+                       cutOff: String? = nil, files: String? = nil) -> String {
         let look = picture ? "The picture is the person's screen right now, what they are looking at as they speak\(pictureNote.map { " (\($0))" } ?? "")." : "No picture of the screen."
         var parts = (memory.isEmpty ? [] : [memory]) + [look, screen, "Now: \(ConversationMemory.fullDate())."]
+        if let f = files, !f.isEmpty {
+            parts.append(f + "\nWhen they mean a file, name it in Means by its full path; for a message about it, put the address, names, amounts and dates it needs into Means too.")
+        }
         if let c = cutOff, !c.isEmpty { parts.append(c) }
         parts.append("The person just said: \"\(PlannerPrompt.oneLine(said))\"")
         return parts.joined(separator: "\n")
@@ -471,13 +474,6 @@ enum Understand {
     }
 
     static let sensitiveRefusal = "I don't keep passwords, codes or card numbers in my memory. The Passwords app keeps them safely."
-
-    /// A question ("did that work?") that came back as a risky task ("send Sam the message…"):
-    /// never run it on a question; ask first. Live in the chain tests, 1 time in 4.
-    static func riskyAnswerToQuestion(said: String, meant: String) -> Bool {
-        guard PlanGate.isQuestion(said) else { return false }
-        return Safety.riskWords.matches(meant.lowercased())
-    }
 
     /// The meaning as the rest of the run reads it: no closing period, and "In Safari, search …"
     /// as "search … in Safari" (the instant grammar and the browser rule read the app at the end).

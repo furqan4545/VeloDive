@@ -185,7 +185,8 @@ enum PlanPrompt {
     - Use the exact names you see: apps, Dock icons, menus, buttons, files, windows.
     - To open the Trash the step says Open Trash (it opens in Finder; Finder's sidebar has no Trash).
     - The fastest sure way first. The clicker can run command lines on this Mac and reads their exact \
-    output (run ls -1, mkdir -p, mv, cp, rm, trash, open, find, mdfind, sips, zip). Then keyboard \
+    output (run ls -1, mkdir -p, mv, cp, rm, trash, open, sips, zip), find any file on this Mac by name, kind or time \
+    (find lease pdf) and read what is written in one (read <its path>). Then keyboard \
     shortcuts (cmd+n new, cmd+s save, cmd+a select all, cmd+b bold, cmd+f find, cmd+l address bar), menus, \
     search fields; clicking and dragging last. Files and folders (list, make, move, rename, copy, sort, \
     find): steps that run commands, never Finder clicks or drags. Example: 1. List the Desktop (run ls -1 \

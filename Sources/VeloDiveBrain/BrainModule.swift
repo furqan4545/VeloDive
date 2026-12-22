@@ -3,6 +3,7 @@
 import Foundation
 import CoreGraphics
 import VeloDiveShared
+import VeloDiveFiles
 
 public enum BrainModule {
     /// Where the agent reads exact facts about the app each turn (window, sheet, focused field,
@@ -58,6 +59,14 @@ public enum BrainModule {
     /// Starts and stops the quick model's helper (QuickPick.swift); nothing without its files.
     public static func startQuickPicks() { QuickPicker.shared.start() }
     public static func stopQuickPicks() { QuickPicker.shared.stop() }
+    /// The list of every file name, for "find my lease" (FileJob.swift): loaded and kept up to date from
+    /// launch on. Desktop, Documents and Downloads join it with the first request about a file.
+    public static func startFiles() { FileJob.startList(asked: false); FileJob.warmUp() }
+    public static func useFinder(_ f: FileFinder) { FileJob.finder = f; FileJob.looksEverywhere = false }
+    public static func stopFiles() { FileJob.finder.stop() }
+    /// velodive-cli risky: would VeloDive ask first, when a question came back as this?
+    public static func asksBeforeAnswering(said: String, meant: String) -> Bool { RiskyMeaning.answersQuestion(said: said, meant: meant) }
+
     /// velodive-cli plan --quick: dry runs try the quick way too.
     public static func quickDryRuns(_ on: Bool) { Agent.quickDryRuns = on }
 

@@ -265,6 +265,8 @@ public final class Settings {
         /// The AI reads what was said before anything runs (Understand.swift).
         public static let thinkFirst = "thinkFirst"
         public static let quickPicks = "quickPicks"
+        /// The person asked about a file once: Desktop, Documents and Downloads are listed too.
+        public static let filesListed = "filesListed"
         public static let screenSharing = "screenSharing"
         public static let screenScope = "screenScope"
         public static let visionImageSize = "visionImageSize"
@@ -327,6 +329,10 @@ public final class Settings {
     public var quickPicks: Bool {
         get { defaults.bool(forKey: Key.quickPicks) }
         set { set(newValue, Key.quickPicks) }
+    }
+    public var filesListed: Bool {
+        get { defaults.bool(forKey: Key.filesListed) }
+        set { set(newValue, Key.filesListed) }
     }
     public var thinkFirst: Bool {
         get { defaults.bool(forKey: Key.thinkFirst) }

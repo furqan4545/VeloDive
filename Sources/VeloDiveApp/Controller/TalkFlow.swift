@@ -459,6 +459,8 @@ extension VeloDiveAppController {
             // A request this press cut off stays stopped for good (no words came to build on it).
             if !deps.agent.isRunning { deps.agent.cancel() }
             phase = .finished
+            // A cough the listening model made nothing of: the question or the files it covered come back.
+            if restoreOpenQuestion() { return }
             showHUD(.notice("Didn’t catch that", detail: "Try again, a little slower."), hideAfter: 1.8)
             return
         }
@@ -542,6 +544,7 @@ extension VeloDiveAppController {
         bargeInPending = false
         bargedIn = false
         pendingSamples = nil
+        openQuestion = nil      // "never mind" sets it aside too: a cough doesn't bring it back
         cancelRun()
         phase = .finished
         showHUD(.notice(reason, detail: nil), hideAfter: 1.4)
@@ -570,29 +573,34 @@ extension VeloDiveAppController {
     /// Shows a HUD state, honouring Settings › "Show what VeloDive is doing". Confirmations and
     /// problems always show: they need the user.
     func showHUD(_ s: HUDState, hideAfter: TimeInterval? = nil) {
+        // "This" and "it" mean a file while its card is up. Listening, transcribing and the steps are on the way to
+        // the person's words about it, or work on them, so it still counts then; what a request ends with decides.
+        if s.isFinal, phase == .finished || phase == .idle { deps.agent.filesOnShow(s.isOpen) }
         let essential: Bool
         switch s {
-        // Questions and problems always show (Settings › General › Status says so).
-        case .confirming, .problem, .question: essential = true
-        default: essential = false
+        // Questions and problems always show (Settings › General › Status says so), and files: they are the answer,
+        // and only its first words are said out loud.
+        case .confirming, .problem: essential = true
+        default: essential = s.isOpen
         }
         guard settings.showHUD || essential else {
             // Status display off: the next press or step means the question was answered or
             // set aside, so it doesn't linger over the answer's run.
             if hud.isVisible, let st = hud.view.state {
                 switch st {
-                case .question: hud.hide()
                 case .confirming where pendingConfirmation == nil: hud.hide()   // answered: don't leave it up
-                default: break
+                default: if st.isOpen { hud.hide() }
                 }
             }
             return
         }
         wireHUDActionsOnce()
+        pointingSees(s)
         hud.show(s, hideAfter: hideAfter)
     }
 
-    func showProblem(_ p: Problem) {
+    /// `ofRun`: how a request ended; its words may name a file, so the log doesn't get them.
+    func showProblem(_ p: Problem, ofRun: Bool = false) {
         // A question must never stay armed (Esc, voice, a typed answer) behind something else
         // on screen: a problem that replaces it ends the run, which answers it with no.
         if pendingConfirmation != nil {
@@ -604,7 +612,7 @@ extension VeloDiveAppController {
             deps.agent.cancel()
         }
         phase = .finished
-        Log.info("problem shown: \(p.message)", "app")
+        Log.info(ofRun ? "problem shown: the request didn't work" : "problem shown: \(p.message)", "app")
         showHUD(.problem(p), hideAfter: 8)
     }
 
@@ -624,7 +632,7 @@ extension VeloDiveAppController {
         hud.view.onClick = { [weak self] in
             // A click on a long reply is someone reading it: Close (or Esc) closes that one.
             guard let self = self, let s = self.hud.view.state, s.isFinal, !self.hud.view.isReading else { return }
-            if case .question = s { return }     // a click next to the answer box isn't "go away"
+            if s.isOpen { return }     // a click next to the answer box or a file isn't "go away"
             self.hud.hide()
         }
         hud.view.onCloseQuestion = { [weak self] in
@@ -636,6 +644,7 @@ extension VeloDiveAppController {
             self?.ignoreUserInputUntil = nowMillis() + 800      // that Return isn't "the person took over"
             self?.handleRequestText(text, origin: .typed)
         }
+        wireFilePicks()
         hud.holdsOpen = { [weak self] in self?.isSpeaking ?? false }
         // Right-click › Hide This Window: off until turned on again in Settings › General
         // (questions and problems still show).
@@ -646,7 +655,9 @@ extension VeloDiveAppController {
                 switch s {
                 case .confirming where self.pendingConfirmation != nil: break
                 case .problem, .question: break
-                default: self.hud.hide()
+                default:
+                    self.openQuestion = nil      // files under a result: set aside, like Close
+                    self.hud.hide()
                 }
             }
         }

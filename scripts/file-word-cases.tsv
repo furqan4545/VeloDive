@@ -1,0 +1,1022 @@
+# What VeloDive makes of words about files. Compared with FileRequest.caseLine(kind, words, now, calendar).
+# now = 2026-12-23 14:00 (a Wednesday), Gregorian calendar, en_US, the week starting on Sunday, any one time zone.
+# Three columns, a tab between them: kind, the words as heard or typed, the expected result. Lines starting with # are skipped.
+#
+# kind request: "nil" (not about a file on this Mac), or
+#     find|open|read [words=a,b] [or=c+d,e] [starts] [kinds=image,video] [ends=pdf] [in=downloads,client work]
+#     [time=FROM..UNTIL] [about=x,y] [newest] [top=5] clear|maybe [ai] [ask="..."] [then="..."]
+#     "or" = other names, each one's words joined with +; "ai" = not every word is accounted for (understood is false).
+#     The invented Mac has these apps: Safari, Notes, Mail, Calendar, Photos, Music, Messages, Slack, Spotify, Google Chrome,
+#     Chrome, Word, Excel, Pages, Numbers, Keynote, Preview, Terminal, Obsidian, Budget Buddy.
+# kind time: "nil", or FROM..UNTIL said="..." rest="...". A day alone is its first moment; "ever" = no beginning.
+# kind pick: "nil", "none", "more", or "file 1", "several 0,1" (one of them, it has to be asked which) or "all 0,1" (all are meant),
+#     then [find|open|read] [ask="..."] [then="..."]; counted from 0.
+#     On show: 0 Supabase Invoice 312.pdf (Downloads, 20 Dec), 1 Rental Agreement.pdf (Documents/Contracts, 12 Nov),
+#     2 Budget 2026.xlsx (Desktop, 22 Dec), 3 beach.png (Downloads, 4 July), 4 Spring pitch.pptx (Documents/Client work, 15 March).
+#     pick = nothing under the pointer; pick.pointed = the pointer is on 2; pick.offered = VeloDive asked whether to open 0;
+#     pick.one = only 0 is on show; pick.opened = 0 was opened last; pick.away = the same, but the window and its app are gone.
+# kind words: the search in plain words, as VeloDive says it (FileSearch.inWords); "nil" when it is no request.
+#
+# --- First batch, written before the code ---
+# Any way of saying when
+time	today	2026-12-23..2026-12-24 said="today" rest=""
+time	the screenshot from yesterday	2026-12-22..2026-12-23 said="yesterday" rest="the screenshot"
+time	what I saved this morning	2026-12-23T04:00..2026-12-23T12:00 said="this morning" rest="what I saved"
+time	the file from last night	2026-12-22T18:00..2026-12-23T06:00 said="last night" rest="the file"
+time	this week	2026-12-20..2026-12-28 said="this week" rest=""
+time	the report from last week	2026-12-13..2026-12-21 said="last week" rest="the report"
+time	in the past week	2026-12-16..2026-12-24 said="past week" rest=""
+time	invoice from last month	2026-11-01..2026-12-01 said="last month" rest="invoice"
+time	this month	2026-12-01..2027-01-01 said="this month" rest=""
+time	files from the past month	2026-11-23..2026-12-24 said="past month" rest="files"
+time	last year	2025-01-01..2026-01-01 said="last year" rest=""
+time	last quarter	2026-07-01..2026-10-01 said="last quarter" rest=""
+time	two weeks ago	2026-12-04..2026-12-15 said="two weeks ago" rest=""
+time	a couple of months ago	2026-09-01..2026-11-08 said="a couple of months ago" rest=""
+time	in the last 10 days	2026-12-13..2026-12-24 said="last 10 days" rest=""
+time	the invoice in November	2026-11-01..2026-12-01 said="November" rest="the invoice"
+time	last november	2026-11-01..2026-12-01 said="last november" rest=""
+time	october	2026-10-01..2026-11-01 said="october" rest=""
+time	November 2025	2025-11-01..2025-12-01 said="November 2025" rest=""
+time	november last year	2025-11-01..2025-12-01 said="november last year" rest=""
+time	back in 2024	2024-01-01..2025-01-01 said="2024" rest=""
+time	on the 3rd	2026-12-03..2026-12-04 said="the 3rd" rest=""
+time	on the 28th	2026-11-28..2026-11-29 said="the 28th" rest=""
+time	December 3rd	2026-12-03..2026-12-04 said="December 3rd" rest=""
+time	3 Dec	2026-12-03..2026-12-04 said="3 Dec" rest=""
+time	the third of december	2026-12-03..2026-12-04 said="the third of december" rest=""
+time	from 3/12	2026-03-12..2026-03-13 said="3/12" rest=""
+time	from 12/3	2026-12-03..2026-12-04 said="12/3" rest=""
+time	from 25/12	2025-12-25..2025-12-26 said="25/12" rest=""
+time	last Friday	2026-12-18..2026-12-19 said="last Friday" rest=""
+time	the notes I wrote on Monday	2026-12-21..2026-12-22 said="Monday" rest="the notes I wrote"
+time	photos from the weekend	2026-12-19..2026-12-21 said="the weekend" rest="photos"
+time	between March and May	2026-03-01..2026-06-01 said="between March and May" rest=""
+time	since October	2026-10-01..2026-12-24 said="since October" rest=""
+time	before Christmas	ever..2025-12-25 said="before Christmas" rest=""
+time	around the 10th	2026-12-07..2026-12-14 said="around the 10th" rest=""
+time	early November	2026-11-01..2026-11-12 said="early November" rest=""
+time	mid november	2026-11-09..2026-11-23 said="mid november" rest=""
+time	late November	2026-11-19..2026-12-01 said="late November" rest=""
+time	the beginning of the year	2026-01-01..2026-05-01 said="the beginning of the year" rest=""
+time	in the summer	2026-06-01..2026-09-01 said="the summer" rest=""
+time	recently	2026-11-23..2026-12-24 said="recently" rest=""
+time	a while ago	ever..2026-12-16 said="a while ago" rest=""
+time	the other day	2026-12-09..2026-12-23 said="the other day" rest=""
+time	three days ago	2026-12-19..2026-12-22 said="three days ago" rest=""
+time	last week on Monday	2026-12-14..2026-12-15 said="last week on Monday" rest=""
+time	yesterday afternoon	2026-12-22T12:00..2026-12-22T18:00 said="yesterday afternoon" rest=""
+time	last month it was from the last month	2026-11-01..2026-12-01 said="last month" rest="it was"
+time	the supabase invoice	nil
+time	may I see it	nil
+time	the second one	nil
+time	budget 2024	nil
+# Files on this Mac
+request	find me a file that starts with supabase invoice, it's a pdf saved somewhere on my laptop, tell me how much is due	read words=supabase,invoice starts ends=pdf clear ask="how much is due"
+request	hey last month we were talking with cosmetic client and I was making some invoice can you find me that invoice from the last month it's for the beauty client	find words=invoice or=bill time=2026-11-01..2026-12-01 about=cosmetic,beauty clear ai
+request	open my latest screenshot	open words=screenshot or=screen+shot starts kinds=image newest clear
+request	where is my cv	find words=cv or=resume,curriculum+vitae clear
+request	the pdf I downloaded yesterday	find ends=pdf time=2026-12-22..2026-12-23 clear
+request	find Sam ID png in my download folder	find words=sam,id ends=png in=downloads clear
+request	look for the budget spreadsheet from last year	find words=budget kinds=spreadsheet time=2025-01-01..2026-01-01 clear
+request	do I have a file called meeting notes	find words=meeting,notes clear
+request	show me the photos from the weekend	find kinds=image time=2026-12-19..2026-12-21 clear
+request	open the lease in documents	open words=lease or=rental+agreement,tenancy+agreement in=documents clear
+request	read me the contract	read words=contract or=agreement clear
+request	what does the rental agreement say about pets	read words=rental,agreement or=lease clear ask="what does the rental agreement say about pets"
+request	find the powerpoint for the spring pitch	find words=spring,pitch kinds=presentation clear
+request	find budget dot xlsx	find words=budget ends=xlsx clear
+request	find report underscore final	find words=report,final clear
+request	find file number three one two	find words=three,one,two or=312 clear
+request	what files did I make on Monday	find time=2026-12-21..2026-12-22 clear
+request	uh hey can you please find me the um lease for me	find words=lease or=rental+agreement,tenancy+agreement clear
+request	find the lease and email it to Sam	find words=lease or=rental+agreement,tenancy+agreement clear then="email it to Sam"
+request	open the budget and add a row	open words=budget maybe then="add a row"
+request	find my resume and open it	open words=resume or=cv clear
+request	find the electricity bill from october and tell me how much it was	read words=electricity,bill or=electricity+invoice time=2026-10-01..2026-11-01 clear ask="how much it was"
+request	find the pdf called glow beauty in my downloads	find words=glow,beauty ends=pdf in=downloads clear
+request	it's in a folder called client work, find the brief	find words=brief in=client work clear
+request	find the invoice no wait the receipt from last week	find words=receipt time=2026-12-13..2026-12-21 clear
+request	find the the lease lease in my documents	find words=lease or=rental+agreement,tenancy+agreement in=documents clear
+request	summarize the rental agreement	read words=rental,agreement or=lease clear ask="summarize it"
+request	I'm looking for a word document about solar panels	find ends=doc,docx about=solar,panels clear
+request	show me my last five screenshots	find words=screenshot or=screen+shot starts kinds=image newest top=5 clear
+request	find screen recordings from today	find words=screen,recording starts kinds=video time=2026-12-23..2026-12-24 clear
+request	any excel files on my desktop	find kinds=spreadsheet in=desktop clear
+request	what's in the contract	read words=contract or=agreement clear ask="what's in the contract"
+request	find the invoice for acme	find words=invoice or=bill about=acme clear
+request	where did I save the tax return	find words=tax,return clear
+request	I can't find my passport scan	find words=passport,scan clear
+request	find the zip I downloaded last night	find ends=zip time=2026-12-22T18:00..2026-12-23T06:00 clear
+request	open the folder called client work	open words=client,work kinds=folder clear
+request	open client work folder	open words=client,work kinds=folder clear
+request	find that video from the summer	find kinds=video time=2026-06-01..2026-09-01 clear
+request	find all invoices since october	find words=invoice or=bill time=2026-10-01..2026-12-24 clear
+request	search my mac for the lease	find words=lease or=rental+agreement,tenancy+agreement clear
+request	search my downloads for a zip	find ends=zip in=downloads clear
+request	open budget.xlsx	open words=budget ends=xlsx clear
+request	find the pdf or word document about pets	find ends=doc,docx,pdf about=pets clear
+request	find the 2024 budget	find words=2024,budget clear
+request	find the tax return from 2024	find words=tax,return time=2024-01-01..2025-01-01 about=2024 clear
+request	find the letter from my landlord	find words=letter about=landlord clear
+request	open the pdf Sam sent me last week	open ends=pdf time=2026-12-13..2026-12-21 about=sam clear
+request	find the most recent contract	find words=contract or=agreement newest clear
+request	pull up the pitch deck	open words=pitch kinds=pdf,presentation clear
+request	how much is the supabase invoice	read words=supabase,invoice or=supabase+bill clear ask="how much is the supabase invoice"
+request	when does my lease end	read words=lease or=rental+agreement,tenancy+agreement maybe ask="when does my lease end"
+request	find a photo of my passport	find words=passport kinds=image clear
+request	find budget	find words=budget maybe
+request	open meeting notes	open words=meeting,notes maybe
+request	open lease	open words=lease or=rental+agreement,tenancy+agreement maybe
+request	open acme	open words=acme maybe
+request	find the lease in dropbox	find words=lease or=rental+agreement,tenancy+agreement in=dropbox maybe
+request	find my pancake recipe	find words=pancake,recipe maybe
+# Not files on this Mac
+request	search for cats	nil
+request	find cheap flights to Dubai	nil
+request	look up the weather	nil
+request	find a good restaurant nearby	nil
+request	open Safari	nil
+request	open YouTube	nil
+request	find my iPhone	nil
+request	find the invoice in my email	nil
+request	search Gmail for the receipt	nil
+request	find messages from Sara	nil
+request	open the file in Google Drive	nil
+request	find the song on Spotify	nil
+request	read this page	nil
+request	find the word budget in this document	nil
+request	what does this say	nil
+request	open the file menu	nil
+request	click the file button	nil
+request	create a file called notes	nil
+request	write a letter	nil
+request	make a folder	nil
+request	move all screenshots into a folder	nil
+request	clean up my desktop	nil
+request	delete the old downloads	nil
+request	open downloads	nil
+request	open my downloads folder	nil
+request	open the documents folder	nil
+request	play some music	nil
+request	turn on dark mode	nil
+request	what's the weather	nil
+request	what time is it	nil
+request	open github.com	nil
+request	open a new tab	nil
+request	open the app store	nil
+request	open system settings	nil
+request	find out who won the game last night	nil
+request	where is the nearest gas station	nil
+request	where is my phone	nil
+request	do I have any meetings today	nil
+request	do I have new emails	nil
+request	send an email to Sam about the invoice	nil
+request	email the lease to Sam	nil
+request	take a screenshot	nil
+request	read my last message	nil
+request	summarize this document	nil
+request	read the article	nil
+request	open the link	nil
+request	open this file	nil
+request	what does this contract say about pets	nil
+request	rename the file to budget	nil
+request	sort my downloads by date	nil
+request	find a plumber	nil
+request	find a way to fix my printer	nil
+request	search for invoice templates	nil
+request	google the lease laws in Texas	nil
+request	remind me to find the lease tomorrow	nil
+request	scroll down	nil
+request	open Excel	nil
+request	open notes	nil
+request	open the notes app	nil
+request	open photos	nil
+request	find hotels in Dubai for december	nil
+request	hello how are you	nil
+request	thanks	nil
+request	tell me a joke	nil
+request	find files bigger than one gigabyte	nil
+request	show me pictures of cats	find words=cats kinds=image maybe
+request	save the document	nil
+request	close the file	nil
+request	I sent the invoice yesterday	nil
+request	go to my documents	nil
+request	open Slack and find the invoice	nil
+request	open the email with the pdf	nil
+request	copy the file to my desktop	nil
+request	type find the lease	nil
+request	print this document	nil
+request	next page	nil
+request	how much is a new laptop	nil
+request	who is the president	nil
+request	find the invoice on the acme website	nil
+# Files on show
+pick	the second one	file 1
+pick	open number three	file 2 open
+pick	2	file 1
+pick	the last one	file 4
+pick	this one	several 0,1,2,3,4
+pick.pointed	this one	file 2
+pick.one	this file	file 0
+pick.offered	yes	file 0 open
+pick.one	yeah open it	file 0 open
+pick	the pdf	several 0,1
+pick	the one in downloads	several 0,3
+pick	the newest	file 2
+pick	the one from november	file 1
+pick	the supabase one	file 0
+pick	open rental agreement	file 1 open
+pick	open the second one and tell me how much is due	file 1 open ask="how much is due"
+pick	what does the first one say	file 0 read ask="what does the first one say"
+pick.pointed	yeah, this file	file 2
+pick	no	none
+pick	none of these	none
+pick	show more	more
+pick	any others?	more
+pick	open Safari	nil
+pick	what's the weather	nil
+pick	find my lease	nil
+pick	yes	several 0,1,2,3,4
+pick	the spreadsheet	file 2
+pick	the picture	file 3
+pick	open the pitch and email it to Sam	file 4 open then="email it to Sam"
+pick.one	how much is it	file 0 read ask="how much is it"
+pick	not those	none
+pick	the one on the desktop	file 2
+pick	read number two	file 1 read
+pick	send the second one to Sam	file 1 then="send it to Sam"
+pick	turn up the volume	nil
+pick	what time is it	nil
+#
+# --- Second batch, written after the code worked: 21 of 163 were wrong at first ---
+time	the week before last	2026-12-06..2026-12-14 said="the week before last" rest=""
+time	the invoice from the day before yesterday	2026-12-21..2026-12-22 said="the day before yesterday" rest="the invoice"
+time	sometime in september	2026-09-01..2026-10-01 said="september" rest=""
+time	last christmas	2025-12-24..2025-12-27 said="last christmas" rest=""
+time	the summer of 2024	2024-06-01..2024-09-01 said="the summer of 2024" rest=""
+time	at the end of last month	2026-11-19..2026-12-01 said="the end of last month" rest=""
+time	the first week of november	2026-11-01..2026-11-08 said="the first week of november" rest=""
+time	half a year ago	2026-06-01..2026-07-09 said="half a year ago" rest=""
+time	a year and a half ago	2025-06-01..2025-07-09 said="a year and a half ago" rest=""
+time	about a month ago	2026-11-01..2026-12-09 said="about a month ago" rest=""
+time	from the 3rd to the 10th	2026-12-03..2026-12-11 said="the 3rd to the 10th" rest=""
+time	between 10 and 20 december	2026-12-10..2026-12-21 said="between 10 and 20 december" rest=""
+time	yesterday at 3 pm	2026-12-22T14:45..2026-12-22T16:00 said="yesterday at 3 pm" rest=""
+time	an hour ago	2026-12-23T12:15..2026-12-23T13:45 said="an hour ago" rest=""
+time	in the last few weeks	2026-11-18..2026-12-24 said="last few weeks" rest=""
+time	tuesday last week	2026-12-15..2026-12-16 said="tuesday last week" rest=""
+time	on friday the 11th	2026-12-11..2026-12-12 said="friday the 11th" rest=""
+time	twenty twenty five	2025-01-01..2026-01-01 said="twenty twenty five" rest=""
+time	in january or february	2026-01-01..2026-03-01 said="january or february" rest=""
+time	after the 15th of november	2026-11-16..2026-12-24 said="after the 15th of november" rest=""
+time	next friday	nil
+time	the q3 report	nil
+time	in q3	2026-07-01..2026-10-01 said="q3" rest=""
+time	12/03/2025	2025-12-03..2025-12-04 said="12/03/2025" rest=""
+time	2025-11-30	2025-11-30..2025-12-01 said="2025-11-30" rest=""
+time	the week before thanksgiving	2026-11-19..2026-11-26 said="the week before thanksgiving" rest=""
+time	earlier this month	2026-12-01..2027-01-01 said="earlier this month" rest=""
+time	I was in the office on tuesday morning	2026-12-22T04:00..2026-12-22T12:00 said="tuesday morning" rest="I was in the office"
+request	yo find me that spreadsheet I was working on last night	find kinds=spreadsheet time=2026-12-22T18:00..2026-12-23T06:00 clear
+request	um so I got this contract from acme in october and I need to know when it expires	read words=contract or=agreement time=2026-10-01..2026-11-01 about=acme clear ask="when it expires"
+request	can you pull up the lease I signed in august	open words=lease or=rental+agreement,tenancy+agreement time=2026-08-01..2026-09-01 clear
+request	where's the photo of the whiteboard from tuesday	find words=whiteboard kinds=image time=2026-12-22..2026-12-23 clear
+request	I need the insurance policy pdf	find words=insurance,policy ends=pdf clear
+request	did I save the wedding guest list anywhere	find words=wedding,guest,list clear
+request	find anything about solar panels on my mac	find about=solar,panels clear
+request	open the last thing I downloaded	open in=downloads newest clear
+request	what was the last file I downloaded	find in=downloads newest clear
+request	find the file I was working on yesterday	find time=2026-12-22..2026-12-23 clear
+request	show me everything I downloaded today	find time=2026-12-23..2026-12-24 clear
+request	find my notes from the meeting with acme	find words=notes about=meeting,acme clear
+request	find a file it's called something like tax summary 2025	find words=tax,summary,2025 clear
+request	there's a pdf on my desktop about the kitchen renovation can you open it	open ends=pdf in=desktop about=kitchen,renovation clear
+request	I made a presentation last month for the board, find it	find kinds=presentation time=2026-11-01..2026-12-01 about=board clear
+request	find invoice number 4471	find words=invoice,4471 or=bill+4471 clear
+request	find the invoice from acme from march and tell me the total	read words=invoice or=bill time=2026-03-01..2026-04-01 about=acme clear ask="the total"
+request	what's the total on the acme invoice	read words=acme,invoice or=acme+bill clear ask="what's the total on the acme invoice"
+request	who signed the partnership agreement	read words=partnership,agreement or=partnership+contract clear ask="who signed the partnership agreement"
+request	open the contract and read it to me	open words=contract or=agreement clear
+request	find the word doc I wrote about pricing	find ends=doc,docx about=pricing clear
+request	find the video of the product demo	find words=product,demo kinds=video clear
+request	find my resume please and send it to Maya on Slack	find words=resume or=cv clear then="send it to Maya on Slack"
+request	get me the latest version of the proposal	find words=proposal newest clear
+request	I'm looking for a file but I don't remember the name it was a pdf from last week	find ends=pdf time=2026-12-13..2026-12-21 clear
+request	find the pdf sorry the word document called onboarding	find words=onboarding ends=doc,docx clear
+request	find photos from summer 2024	find kinds=image time=2024-06-01..2024-09-01 clear
+request	find invoices from q3	find words=invoice or=bill time=2026-07-01..2026-10-01 clear
+request	find the q3 report	find words=q3,report clear
+request	find the november invoice	find words=invoice or=bill time=2026-11-01..2026-12-01 about=november clear
+request	find the file with budget in the name	find words=budget clear
+request	find a file that ends with final dot docx	find words=final ends=docx clear
+request	find files called report from this week	find words=report time=2026-12-20..2026-12-28 clear
+request	open the spreadsheet in excel	nil
+request	open the budget spreadsheet in excel	find words=budget kinds=spreadsheet clear then="open it in excel"
+request	how many pdfs do I have in my downloads	find ends=pdf in=downloads clear
+request	what's in my documents folder	find in=documents clear
+request	which invoices are from acme	find words=invoice or=bill about=acme clear
+request	find the zip file from sam	find ends=zip about=sam clear
+request	find dad's birthday video	find words=birthday kinds=video about=dad clear
+request	look in my taxes folder for the w2	find words=w2 or=w+2 in=taxes clear
+request	is there a screenshot from this morning	find words=screenshot or=screen+shot starts kinds=image time=2026-12-23T04:00..2026-12-23T12:00 clear
+request	find the terms and conditions document	find words=terms,conditions clear
+request	find the invoice and the receipt from acme	find words=invoice or=receipt,bill about=acme clear ai
+request	invoice from acme last month	find words=invoice or=bill time=2026-11-01..2026-12-01 about=acme clear
+request	screenshots from yesterday	find words=screenshot or=screen+shot starts kinds=image time=2026-12-22..2026-12-23 clear
+request	find my file	nil
+request	find a file	nil
+request	find it	nil
+request	open it	nil
+request	find the best pizza in town	nil
+request	find a recipe for banana bread	nil
+request	find me a job in marketing	nil
+request	look for flights to Istanbul in march	nil
+request	where is Istanbul	nil
+request	what's the capital of france	nil
+request	how do I export a pdf	nil
+request	how to rename a file on mac	nil
+request	show me the news	nil
+request	what's on my calendar tomorrow	nil
+request	open my email	nil
+request	open the last email from Sam	nil
+request	reply to the email about the contract	nil
+request	open a new document	nil
+request	open a blank spreadsheet	nil
+request	open chrome and go to github	nil
+request	open the acme website	nil
+request	open the contract in docusign	open words=contract or=agreement about=docusign clear ai
+request	zip the photos on my desktop	nil
+request	combine these pdfs	nil
+request	convert this pdf to word	nil
+request	put the invoices in a folder	nil
+request	empty the trash	nil
+request	find the login button	nil
+request	find where it says total	nil
+request	read the selected text	nil
+request	read that again	nil
+request	what does the error message say	nil
+request	what does this pdf say about refunds	nil
+request	find the cursor	nil
+request	show me the desktop	nil
+request	show hidden files	nil
+request	find the restaurant Maya texted me about	nil
+request	find a photographer for the wedding	nil
+request	where can I buy a passport cover	nil
+request	is the invoice paid	read words=invoice or=bill maybe ask="is the invoice paid"
+request	set a reminder to send the invoice	nil
+request	why is my computer so slow	nil
+request	find duplicate files	nil
+request	find the biggest files on my mac	nil
+request	watch the latest video from that channel	nil
+request	what is a rental agreement	nil
+request	find a hotel for the weekend	nil
+request	find out when the acme contract expires	read words=acme,contract or=acme+agreement clear ask="when the acme contract expires"
+request	open the front door	nil
+request	order more paper	nil
+request	find movie times for tonight	nil
+request	who sent me the last message	nil
+request	write a summary of the meeting	nil
+pick	first one	file 0
+pick	number to	file 1
+pick	the first two	all 0,1
+pick	open the excel one	file 2 open
+pick	no the second one	file 1
+pick	the one I made yesterday	file 2
+pick	open the budget	file 2 open
+pick	the superbase one	file 0
+pick	yeah the rental agreement	file 1
+pick	the second pdf	file 1
+pick	which one is the lease	file 1
+pick	read the rental agreement and tell me about pets	file 1 read ask="tell me about pets"
+pick	what does the rental agreement say about pets	file 1 read ask="what does the rental agreement say about pets"
+pick.one	does it say anything about pets	file 0 read ask="does it say anything about pets"
+pick.pointed	send this to Sam	file 2 then="send it to Sam"
+pick.pointed	open it	file 2 open
+pick.offered	yes please	file 0 open
+pick.offered	no thanks	none
+pick.offered	no open the budget one	file 2 open
+pick.offered	yes and tell me how much is due	file 0 open ask="how much is due"
+pick.one	is it raining	nil
+pick	close the window	nil
+pick	scroll down	nil
+pick	create a new folder	nil
+pick	open Google Chrome	nil
+pick	what else	more
+pick	that's not it	none
+pick	the one from last week	file 0
+pick	the oldest	file 4
+pick	delete the picture	file 3 then="delete it"
+pick	put the pitch on my desktop	file 4 then="put it on my desktop"
+pick	open the invoice from acme	nil
+pick	where is the second one	file 1 find
+pick	the one in client work	file 4
+pick	how much is a new laptop	nil
+pick	remind me tomorrow	nil
+#
+# --- Third batch: 31 of 186 wrong at first ---
+time	i think it was last tuesday or wednesday	2026-12-16..2026-12-23 said="last tuesday or wednesday" rest="i think it was"
+time	in the last hour	2026-12-23T13:00..2026-12-24 said="last hour" rest=""
+time	from last winter	2025-12-01..2026-03-01 said="last winter" rest=""
+time	during ramadan	2026-02-18..2026-03-21 said="ramadan" rest=""
+time	on new year's eve	2025-12-31..2026-01-02 said="new year's eve" rest=""
+time	over the holidays	nil
+time	the end of 2025	2025-09-01..2026-01-01 said="the end of 2025" rest=""
+time	a few days ago	2026-12-17..2026-12-22 said="a few days ago" rest=""
+time	three or four weeks ago	2026-11-18..2026-12-09 said="three or four weeks ago" rest=""
+time	from march until may last year	2025-03-01..2025-06-01 said="march until may last year" rest=""
+time	may 5th	2026-05-05..2026-05-06 said="may 5th" rest=""
+time	in may	2026-05-01..2026-06-01 said="may" rest=""
+time	on december the twenty first	2026-12-21..2026-12-22 said="december the twenty first" rest=""
+time	this past weekend	2026-12-19..2026-12-21 said="this past weekend" rest=""
+time	the first of november	2026-11-01..2026-11-02 said="the first of november" rest=""
+time	early last year	2025-01-01..2025-05-01 said="early last year" rest=""
+time	since last week	2026-12-13..2026-12-24 said="since last week" rest=""
+time	until march	ever..2026-04-01 said="until march" rest=""
+time	at noon	2026-12-23T11:45..2026-12-23T13:00 said="noon" rest=""
+time	marketing report for last quarter	2026-07-01..2026-10-01 said="last quarter" rest="marketing report"
+time	april's rent receipt	2026-04-01..2026-05-01 said="april's" rest="rent receipt"
+request	whats the name of the pdf i downloaded this morning	find ends=pdf time=2026-12-23T04:00..2026-12-23T12:00 clear
+request	hi there could you help me find a document i was editing on friday	find time=2026-12-18..2026-12-19 clear
+request	i swear i had a pdf about mortgage rates somewhere	nil
+request	find my old cv from 2023	find words=cv or=resume,curriculum+vitae time=2023-01-01..2024-01-01 about=old,2023 clear
+request	find the signed lease	find words=lease or=rental+agreement,tenancy+agreement about=signed clear
+request	which folder has my tax stuff	find words=tax kinds=folder clear
+request	is the lease in my downloads	find words=lease or=rental+agreement,tenancy+agreement in=downloads clear
+request	open the first page of the lease	open words=lease or=rental+agreement,tenancy+agreement clear ai
+request	read me the last paragraph of the contract	read words=contract or=agreement clear ask="read me the last paragraph of the contract"
+request	check if the lease allows pets	read words=lease or=rental+agreement,tenancy+agreement maybe ask="if the lease allows pets"
+request	look at the invoice from acme and tell me when it's due	read words=invoice or=bill about=acme clear ask="when it's due"
+request	compare the two contracts	nil
+request	find a picture of a sunset	find words=sunset kinds=image maybe
+request	find pictures of our house	find words=house kinds=image clear
+request	find the logo for glow beauty	find words=logo about=glow,beauty clear
+request	do you have the acme contract	find words=acme,contract or=acme+agreement clear
+request	open the pdf from acme and print it	open ends=pdf about=acme clear then="print it"
+request	find invoice 2207 dot pdf	find words=invoice,2207 or=bill+2207 ends=pdf clear
+request	find the excel file with the sales numbers	find kinds=spreadsheet about=sales,numbers clear
+request	find the csv export from last thursday	find words=export ends=csv time=2026-12-17..2026-12-18 clear
+request	any word documents from last year about hiring	find ends=doc,docx time=2025-01-01..2026-01-01 about=hiring clear
+request	pull up my boarding pass	open words=boarding,pass maybe
+request	find the ticket for the concert	find words=ticket about=concert clear
+request	find the recording of yesterday's call	find words=call kinds=audio,video time=2026-12-22..2026-12-23 clear
+request	find my marriage certificate	find words=marriage,certificate clear
+request	find the letter I wrote to the bank	find words=letter about=bank clear
+request	find documents about the car accident from last spring	find time=2026-03-01..2026-06-01 about=car,accident clear
+request	i need that jpeg with the blue logo	find ends=jpeg,jpg about=blue,logo clear
+request	open notes dot txt	open words=notes ends=txt clear
+request	find the keynote from the conference	find ends=key about=conference clear
+request	find the budget version two	find words=budget,version,two or=budget+version+2 clear
+request	find budget v2	find words=budget,v2 maybe
+request	find the folder where I keep my invoices	find kinds=folder about=invoice clear ai
+request	what's in the client work folder	find in=client work clear
+request	open the latest one in downloads	open in=downloads newest clear
+request	find the lease then open it	open words=lease or=rental+agreement,tenancy+agreement clear
+request	find the file called plan b	find words=plan,b clear
+request	search for a file named acme dash final	find words=acme,final clear
+request	show me all my pdfs	find ends=pdf clear
+request	list the files I changed this week	find time=2026-12-20..2026-12-28 clear
+request	what files are on my desktop	find in=desktop clear
+request	can you find where I saved the floor plan	find words=floor,plan clear
+request	find my kid's school report from last term	find words=school,report about=kid,last,term clear ai
+request	translate the letter to english	read words=letter maybe ask="translate it to english"
+request	how much did I pay on the last electricity bill	read words=electricity,bill or=electricity+invoice newest clear ask="how much did I pay on the last electricity bill"
+request	find the presentation Sam and Maya made	find kinds=presentation about=sam,maya clear
+request	open the pdf that I just downloaded	open ends=pdf newest clear
+request	find the invoice from three weeks ago for the salon	find words=invoice or=bill time=2026-11-26..2026-12-09 about=salon clear
+request	search for flights	nil
+request	search for the weather in Paris	nil
+request	find good headphones	nil
+request	find me something to watch	nil
+request	find a cheap laptop online	nil
+request	open the settings menu	nil
+request	open the calendar	nil
+request	open the file	nil
+request	read it	nil
+request	read the first message	nil
+request	open facebook dot com	nil
+request	open apple.com	nil
+request	open my browser	nil
+request	open Budget Buddy	nil
+request	open the second tab	nil
+request	open tab two	nil
+request	open the last tab	nil
+request	open wifi settings	nil
+request	find free wifi near me	nil
+request	find the volume button	nil
+request	where is the settings icon	nil
+request	what does this button do	nil
+request	who called me yesterday	nil
+request	what's my schedule today	nil
+request	do I have time for lunch	nil
+request	do I need a visa for Turkey	nil
+request	is it raining	nil
+request	are you there	nil
+request	I need to call the bank	nil
+request	I need a new phone	nil
+request	I want to write a contract	nil
+request	how much is 20 percent of 300	nil
+request	how many days until christmas	nil
+request	when is thanksgiving	nil
+request	what did I do yesterday	nil
+request	what happened last night	nil
+request	show me the way home	nil
+request	show me my calendar	nil
+request	show me the last slack message	nil
+request	get me a taxi	nil
+request	get rid of the old files	nil
+request	give me a list of good book ideas	nil
+request	make the font bigger	nil
+request	select all the text	nil
+request	save this as a pdf	nil
+request	export the presentation as pdf	nil
+request	upload the contract to the website	nil
+request	attach the invoice to this email	nil
+request	add a slide to the presentation	nil
+request	rename the screenshots by date	nil
+request	put all my pdfs in one folder	nil
+request	download the invoice	nil
+request	download the latest version of chrome	nil
+request	install the zoom app	nil
+request	how big is the budget file	nil
+request	tell me about the history of rome	nil
+request	explain quantum physics	nil
+request	summarize this page	nil
+request	translate hello to spanish	nil
+request	the invoice is due tomorrow	nil
+request	dear sam please find attached the invoice	nil
+request	okay cool	nil
+request	stop	nil
+request	never mind	nil
+request	close the pdf	nil
+request	play the next video	nil
+request	find the song that goes like this	nil
+request	find that song by the beatles	nil
+request	find the movie on netflix	nil
+request	find a movie for tonight	find words=tonight kinds=video maybe
+pick	uh the third one please	file 2
+pick	the first and the third	all 0,2
+pick	number nine	several 0,1,2,3,4
+pick	9	nil
+pick	the one that starts with rental	file 1
+pick	the invoice	file 0
+pick	bill	file 0
+pick	the powerpoint	file 4
+pick	open the png in downloads	file 3 open
+pick	the 312 one	file 0
+pick	the one from july	file 3
+pick	summarize the rental agreement	file 1 read ask="summarize the rental agreement"
+pick	is the rental agreement signed	file 1 read ask="is the rental agreement signed"
+pick	what about the second one	file 1
+pick	i meant the budget	file 2
+pick	it's the last one	file 4
+pick	the middle one	file 2
+pick	not the pdfs	several 2,3,4
+pick	both	all 0,1,2,3,4
+pick	open all of them	all 0,1,2,3,4 open
+pick	show me the budget	file 2 open
+pick	open the second one in Preview	file 1 then="open it in Preview"
+pick.pointed	how much is it	file 2 read ask="how much is it"
+pick.pointed	email it to Sam	file 2 then="email it to Sam"
+pick.pointed	open this one and tell me who signed it	file 2 open ask="who signed it"
+pick.pointed	no not this one	none
+pick.offered	yeah go ahead	file 0 open
+pick.offered	sure	file 0 open
+pick.offered	how much is due	file 0 read ask="how much is due"
+pick.offered	what's the weather like	nil
+pick.offered	open the acme contract	nil
+pick.one	open	file 0 open
+pick.one	read it to me	file 0 read
+pick.one	when is it due	file 0 read ask="when is it due"
+pick.one	turn it up	nil
+pick.one	what does it say about refunds	file 0 read ask="what does it say about refunds"
+pick.one	where is it	file 0 find
+pick	find another file	nil
+pick	search for cats	nil
+pick	create a file called budget	nil
+pick	write an email to Sam	nil
+pick	go back	nil
+pick	volume up	nil
+pick	set a timer for two minutes	nil
+pick	what's two plus two	nil
+pick	thanks	nil
+pick	hello	nil
+#
+# --- Fourth batch, longer, sloppier and close calls: 34 of 173 wrong at first ---
+request	hey velodive can you go ahead and find me uh the the invoice we sent to acme uh back in like september or october	find words=invoice or=bill time=2026-09-01..2026-11-01 about=acme clear
+request	i need you to look for a powerpoint it's the one i did for the marketing team last year	find kinds=presentation time=2025-01-01..2026-01-01 about=marketing clear ai
+request	so basically two weeks ago i downloaded some pdf from the bank can you find it	find ends=pdf time=2026-12-04..2026-12-15 about=bank clear
+request	where did that screenshot go that i took yesterday	find words=screenshot or=screen+shot starts kinds=image time=2026-12-22..2026-12-23 clear
+request	can you find that file from yesterday no actually from monday	find time=2026-12-21..2026-12-22 clear
+request	find the pdf no the png of the logo	find words=logo ends=png clear
+request	find the contract I mean the lease from last year	find words=lease or=rental+agreement,tenancy+agreement time=2025-01-01..2026-01-01 clear
+request	I had a client in november for a skincare brand find the invoice I made for them	find words=invoice or=bill time=2026-11-01..2026-12-01 about=skincare clear ai
+request	last year I was working on a website for a bakery can you find the proposal	find words=proposal time=2025-01-01..2026-01-01 about=website,bakery clear ai
+request	find me the thing I exported from excel last thursday	find kinds=spreadsheet time=2026-12-17..2026-12-18 clear
+request	find the picture I took of the receipt	find words=receipt kinds=image clear
+request	what was that pdf I had open this morning	find ends=pdf time=2026-12-23T04:00..2026-12-23T12:00 clear
+request	find the document with the word confidential in it	find about=confidential clear
+request	find the pdf that says final notice	find ends=pdf about=final,notice clear
+request	find everything from november	find time=2026-11-01..2026-12-01 clear
+request	find files from last week	find time=2026-12-13..2026-12-21 clear
+request	find all the photos and videos from july	find kinds=image,video time=2026-07-01..2026-08-01 clear
+request	find my passport	find words=passport clear
+request	open my passport	open words=passport clear
+request	open the passport photo	open words=passport kinds=image clear
+request	find sam's resume	find words=resume or=cv about=sam clear
+request	find resume sam	find words=resume,sam or=cv+sam clear
+request	find the budget for 2025	find words=budget about=2025 clear
+request	find the 2025 tax return pdf and tell me the refund amount	read words=2025,tax,return ends=pdf clear ask="the refund amount"
+request	how much was the last invoice from acme	read words=invoice or=bill about=acme newest clear ask="how much was the last invoice from acme"
+request	when did we sign the lease	read words=lease or=rental+agreement,tenancy+agreement maybe ask="when did we sign the lease"
+request	what's the address on the last invoice	read words=invoice or=bill newest clear ask="what's the address on the last invoice"
+request	read the meeting notes from monday	read words=meeting,notes time=2026-12-21..2026-12-22 clear
+request	summarize the pdf I downloaded today	read ends=pdf time=2026-12-23..2026-12-24 clear ask="summarize it"
+request	give me a summary of the acme contract	read words=acme,contract or=acme+agreement clear ask="give me a summary of it"
+request	open the folder with the wedding photos	open kinds=folder about=wedding,photos clear
+request	find the wedding photos folder	find words=wedding,photos kinds=folder clear
+request	open the photos folder	open words=photos kinds=folder clear
+request	find a zip called assets	find words=assets ends=zip clear
+request	find the installer for the printer	find words=printer ends=dmg,pkg clear
+request	find a file on my desktop called todo	find words=todo in=desktop clear
+request	find my to do list	find words=to,do,list or=todo clear
+request	find the file, it's a spreadsheet, it's in downloads, from last month	find kinds=spreadsheet in=downloads time=2026-11-01..2026-12-01 clear
+request	the invoice for acme it's somewhere in documents	find words=invoice or=bill in=documents about=acme clear
+request	find files I made in the last two days	find time=2026-12-21..2026-12-24 clear
+request	did I download any pdfs today	find ends=pdf time=2026-12-23..2026-12-24 clear
+request	show me what I downloaded yesterday	find time=2026-12-22..2026-12-23 clear
+request	what did I work on last friday	find time=2026-12-18..2026-12-19 clear
+request	find the mp3 of the interview	find words=interview ends=mp3 clear
+request	find the voice memo about the garden	find kinds=audio about=garden clear
+request	find the design files for the acme website	find words=design about=acme,website clear
+request	find the marketing plan for next year	find words=marketing,plan about=next,year clear ai
+request	find budget slash plan	find words=budget,plan maybe
+request	find the CV that Maya sent me on WhatsApp	nil
+request	find the pdf I saved from the browser	find ends=pdf clear
+request	find the scanned copy of my passport	find words=passport about=scanned clear
+request	open that spreadsheet with the client list	open kinds=spreadsheet about=client,list clear
+request	find the file named exactly report 7	find words=report,7 clear
+request	hey what's up	nil
+request	what files do I need for a visa	nil
+request	how do I open a zip file	nil
+request	is there a file size limit on email	nil
+request	what is a pdf	nil
+request	what's the best way to organize my files	nil
+request	how many words are in this document	nil
+request	can you read	nil
+request	can you open files	nil
+request	open the file explorer	nil
+request	open a terminal in this folder	nil
+request	open the paper store website	nil
+request	find paper towels	find words=paper,towels maybe
+request	find paper towels on amazon	nil
+request	buy a new notebook	nil
+request	find the nearest print shop	nil
+request	find tickets to the concert	find words=ticket about=concert maybe
+request	find a ticket to London	find words=ticket about=london maybe
+request	find the policy on refunds on their site	nil
+request	call the insurance company	nil
+request	do I have insurance	nil
+request	what does my insurance cover	read words=insurance maybe ask="what does my insurance cover"
+request	what's on the menu	nil
+request	where is the menu bar	nil
+request	open the menu	nil
+request	read the title of this page	nil
+request	read the headlines	nil
+request	find the notes app	nil
+request	find a note about milk	find words=note about=milk maybe
+request	open my notes from yesterday	open words=notes time=2026-12-22..2026-12-23 clear
+request	pull up the weather	nil
+request	bring up the keyboard	nil
+request	load the page	nil
+request	view my profile	nil
+request	launch the calculator	nil
+request	show me the time	nil
+request	list my reminders	nil
+request	check my email	nil
+request	check the weather	nil
+request	check the time	nil
+request	look at this	nil
+request	look at the screen	nil
+request	find someone who can help	nil
+request	can you help me find a gift for my mom	nil
+request	find me a picture of a red car on google	nil
+request	send the report to Maya	nil
+request	what's in the news	nil
+request	what's in this folder	nil
+request	what's on my screen	nil
+request	what's on tv tonight	nil
+request	who wrote hamlet	nil
+request	what does lease mean	nil
+request	draft a contract for acme	nil
+request	make me an invoice for acme	nil
+request	i want to make an invoice	nil
+request	help me write my cv	nil
+request	update my resume	nil
+request	sign the contract	nil
+request	pay the electricity bill	nil
+request	cancel the order	nil
+request	order the photos by date	nil
+request	watch a movie	nil
+request	record my screen	nil
+request	open the camera	nil
+request	new folder	nil
+request	desktop	nil
+request	downloads	nil
+request	invoice	find words=invoice or=bill maybe
+request	notes	nil
+time	the 5th of last month	2026-11-05..2026-11-06 said="the 5th of last month" rest=""
+time	last month on the 5th	2026-11-05..2026-11-06 said="last month on the 5th" rest=""
+time	november third	2026-11-03..2026-11-04 said="november third" rest=""
+time	november three	2026-11-03..2026-11-04 said="november three" rest=""
+time	the 1st or 2nd of december	2026-12-01..2026-12-03 said="the 1st or 2nd of december" rest=""
+time	mid last year	2025-04-01..2025-10-01 said="mid last year" rest=""
+time	in 2023 or 2024	2023-01-01..2025-01-01 said="2023 or 2024" rest=""
+time	two thousand and nineteen	2019-01-01..2020-01-01 said="two thousand and nineteen" rest=""
+time	nov 2025	2025-11-01..2025-12-01 said="nov 2025" rest=""
+time	Nov. 5, 2025	2025-11-05..2025-11-06 said="Nov 5, 2025" rest=""
+time	the last weekend of october	2026-10-31..2026-11-02 said="the last weekend of october" rest=""
+time	saturday	2026-12-19..2026-12-20 said="saturday" rest=""
+time	on wednesday	2026-12-16..2026-12-17 said="wednesday" rest=""
+time	this wednesday	2026-12-23..2026-12-24 said="this wednesday" rest=""
+time	a decade ago	nil
+time	ten minutes ago	2026-12-23T13:30..2026-12-23T14:01 said="ten minutes ago" rest=""
+time	around lunchtime	nil
+time	it may be the one I need	nil
+time	march to the office	nil
+time	I have 20 pages	nil
+pick	the picture of the beach	file 3
+pick	that picture	file 3
+pick	open the last one and read it to me	file 4 open
+pick	yes the budget one	file 2
+pick	no I meant the third one	file 2
+pick	the contract one	file 1
+pick	3rd	file 2
+pick	open it up	several 0,1,2,3,4 open
+pick	the budget please and tell me the total	file 2 read ask="the total"
+pick	how much is due on the supabase one	file 0 read ask="how much is due on the supabase one"
+pick	what's the total in the budget	file 2 read ask="what's the total in the budget"
+pick	move the second one to the desktop	file 1 then="move it to the desktop"
+pick	delete the first one	file 0 then="delete it"
+pick	rename the budget to budget final	file 2 then="rename it to budget final"
+pick	the biggest one	file 4
+pick	the other one	several 0,1,2,3,4
+pick.pointed	delete it	file 2 then="delete it"
+pick.pointed	summarize it	file 2 read ask="summarize it"
+pick.pointed	copy that	nil
+pick.pointed	what is this	file 2 read ask="what is this"
+pick.offered	open	file 0 open
+pick.offered	not now	none
+pick.offered	yes open it and send it to Sam	file 0 open then="send it to Sam"
+pick.offered	what's in it	file 0 read ask="what's in it"
+pick	open the downloads folder	nil
+pick	open system settings	nil
+pick	play some music	nil
+pick	what day is it	nil
+pick	tell me a joke	nil
+pick	take a screenshot	nil
+pick	the file from december 22nd	file 2
+#
+# --- Fifth batch: 19 of 121 wrong at first ---
+request	find that thing about the garden fence I wrote in the spring	find time=2026-03-01..2026-06-01 about=garden,fence clear
+request	I'm trying to find the pdf with my flight details from last june	find ends=pdf time=2026-06-01..2026-07-01 about=flight,details clear
+request	can you locate the tenancy agreement	find words=tenancy,agreement or=lease clear
+request	bring up the slides from the kickoff	open kinds=presentation about=kickoff clear
+request	where do I keep my tax returns	find words=tax,return clear
+request	is there an invoice from the plumber in my downloads	find words=invoice or=bill in=downloads about=plumber clear
+request	find my latest payslip and tell me the net amount	read words=payslip or=pay+slip,paystub,pay+stub newest clear ask="the net amount"
+request	find a photo from my trip to lisbon	find kinds=image about=trip,lisbon clear
+request	find the screenshot of the error message	find words=screenshot or=screen+shot starts kinds=image about=error,message clear
+request	open whatever I downloaded last	open in=downloads newest clear
+request	pull up the most recent pdf in my downloads	open ends=pdf in=downloads newest clear
+request	find jpgs in the holiday folder	find ends=jpeg,jpg in=holiday clear
+request	find the file sam shared with me in october	find time=2026-10-01..2026-11-01 about=sam clear
+request	get my birth certificate	find words=birth,certificate clear
+request	find the wedding speech	find words=wedding,speech maybe
+request	open the dissertation	open words=dissertation clear
+request	what was the name of that spreadsheet from march	find kinds=spreadsheet time=2026-03-01..2026-04-01 clear
+request	how much tax did I pay according to my tax return	read words=tax,return clear ask="how much tax did I pay according to my tax return"
+request	find the questionnaire and count how many questions it has	find words=questionnaire clear then="count how many questions it has"
+request	find the pdf manual for the dishwasher	find words=manual ends=pdf about=dishwasher clear
+request	look for anything named horizon	find words=horizon clear
+request	find me the doc from legal	find about=legal clear
+request	show pictures from christmas	find kinds=image time=2025-12-24..2025-12-27 clear
+request	find invoices between june and august	find words=invoice or=bill time=2026-06-01..2026-09-01 clear
+request	find the certificate i got last summer	find words=certificate time=2026-06-01..2026-09-01 clear
+request	hey can you see if I have a pdf of the user guide	find words=user,guide ends=pdf clear
+request	open the script for episode four	open words=script about=episode,four maybe
+request	find the numbers spreadsheet with the budget	find ends=numbers about=budget clear
+request	find the 3 most recent invoices	find words=invoice or=bill newest top=3 clear
+request	can i get the contract from last week	find words=contract or=agreement time=2026-12-13..2026-12-21 clear
+request	find the report due next friday	find words=report about=due,next,friday clear ai
+request	the word document from yesterday	find ends=doc,docx time=2026-12-22..2026-12-23 clear
+request	latest screenshot	find words=screenshot or=screen+shot starts kinds=image newest clear
+request	acme invoice november	find words=acme,invoice or=acme+bill time=2026-11-01..2026-12-01 clear
+request	open the pdf on my desktop and read it out loud	open ends=pdf in=desktop clear
+request	find the recording I made on my phone	nil
+request	find a good pdf editor	nil
+request	find a pdf reader app	nil
+request	open the pdf reader	nil
+request	find an apartment in berlin	nil
+request	find the meaning of ephemeral	nil
+request	find the price of gold	nil
+request	find a video about cooking pasta	find kinds=video about=cooking,pasta maybe
+request	find the video tutorial for this app	nil
+request	show me photos of the eiffel tower	find words=eiffel,tower kinds=image maybe
+request	show me how to fix it	nil
+request	what does the sign say	nil
+request	where did I park	nil
+request	where did I leave my glasses	find words=glasses maybe
+request	where can I find a notary	nil
+request	do I have any reminders	nil
+request	do I have any unread messages	nil
+request	is the store open	nil
+request	open sesame	open words=sesame maybe
+request	open the window	nil
+request	open the chat with Sam	nil
+request	open my calendar for next week	nil
+request	open the terminal and list the files	nil
+request	read my notifications	nil
+request	read the text on the screen	nil
+request	read chapter three	nil
+request	summarize the news today	nil
+request	summarize this video	nil
+request	explain this code	nil
+request	what does this function do	nil
+request	fix the bug in the script	nil
+request	run the script	nil
+request	share my screen	nil
+request	print the page	nil
+request	turn the page	nil
+request	go to the next page	nil
+request	schedule a meeting about the contract	nil
+request	remind me about the invoice tomorrow	nil
+request	what time is my flight	nil
+request	how long is the drive to work	nil
+request	who is the ceo of acme	nil
+request	text Sam that the contract is ready	nil
+request	the weather is nice today	nil
+request	I think we should talk about the contract	nil
+request	i love this song	nil
+request	can you hear me	nil
+request	what can you do	nil
+request	find the difference between the two files	nil
+request	find the average of these numbers	nil
+request	find all the typos	nil
+request	find and replace foo with bar	nil
+request	find my friends	nil
+request	find my airpods	nil
+request	where is the file menu	nil
+request	search youtube for lease advice	nil
+request	search the web for tax forms	nil
+request	look up tax forms	nil
+time	a month or two ago	2026-10-01..2026-12-09 said="a month or two ago" rest=""
+time	like three weeks ago	2026-11-26..2026-12-09 said="three weeks ago" rest=""
+time	the night before last	2026-12-21T18:00..2026-12-22T06:00 said="the night before last" rest=""
+time	friday afternoon	2026-12-18T12:00..2026-12-18T18:00 said="friday afternoon" rest=""
+time	in the last couple of days	2026-12-20..2026-12-24 said="last couple of days" rest=""
+time	over the weekend	2026-12-19..2026-12-21 said="the weekend" rest=""
+time	this spring	2026-03-01..2026-06-01 said="this spring" rest=""
+time	in the middle of october	2026-10-09..2026-10-24 said="the middle of october" rest=""
+time	november 2024 and january 2025	2024-11-01..2025-02-01 said="november 2024 and january 2025" rest=""
+time	three hundred files	nil
+pick	fourth	file 3
+pick	give me the second one	file 1
+pick	open numbers one and three	all 0,2 open
+pick	the one Sam sent	nil
+pick	the pdf from downloads	file 0
+pick	the most recent pdf	file 0
+pick	can you open the rental one please	file 1 open
+pick	is there a total in the supabase invoice	file 0 read ask="is there a total in the supabase invoice"
+pick.pointed	that one	file 2
+pick.pointed	copy it to the desktop	file 2 then="copy it to the desktop"
+pick.one	yes and read it	file 0 read
+pick.one	open it and print it	file 0 open then="print it"
+pick.offered	no	none
+pick.offered	yep	file 0 open
+pick.offered	open the other one	several 1,2,3,4 open
+pick	search my mac for the lease	nil
+pick	the weather	nil
+pick	one more thing	nil
+pick	open YouTube	nil
+#
+# --- Dates that don't come every month or year, and times long ago ---
+time	friday the 13th	2026-11-13..2026-11-14 said="friday the 13th" rest=""
+time	friday the 13th 2020	2020-11-13..2020-11-14 said="friday the 13th 2020" rest=""
+time	february 29	2024-02-29..2024-03-01 said="february 29" rest=""
+time	on the 31st	2026-10-31..2026-11-01 said="the 31st" rest=""
+time	noon in november 2019	2019-11-30T11:45..2019-11-30T13:00 said="noon in november 2019" rest=""
+time	monday in january 2019	2019-01-28..2019-01-29 said="monday in january 2019" rest=""
+time	the first monday of november 1981	1981-11-02..1981-11-03 said="the first monday of november 1981" rest=""
+time	eid 2015	2015-07-17..2015-07-21 said="eid 2015" rest=""
+#
+# --- The words after "find the file": how the big model's own searches come in ---
+request	find the file supabase invoice	find words=supabase,invoice or=supabase+bill clear
+request	find the file invoice	find words=invoice or=bill clear
+request	find the file lease from last year	find words=lease or=rental+agreement,tenancy+agreement time=2025-01-01..2026-01-01 clear
+request	find the file budget 2026.xlsx	find words=budget,2026 ends=xlsx clear
+request	find the file pdf from november	find ends=pdf time=2026-11-01..2026-12-01 clear
+request	find the file the lease pdf from last year	find words=lease or=rental+agreement,tenancy+agreement ends=pdf time=2025-01-01..2026-01-01 clear
+request	find the file my latest payslip	find words=payslip or=pay+slip,paystub,pay+stub newest clear
+request	find the file it's a spreadsheet	find kinds=spreadsheet clear
+request	find the file, it was a spreadsheet	find kinds=spreadsheet clear
+request	find the file it's from acme	find about=acme clear
+request	find the file the one about pets	find about=pets clear
+request	find the file it's called horizon	find words=horizon clear
+request	find the file acme	find words=acme clear
+request	find the file in downloads	find in=downloads clear
+request	find the file find my lease	find words=lease or=rental+agreement,tenancy+agreement clear
+request	find the file what's the weather	nil
+request	find the file no idea	nil
+request	find the file no	nil
+request	find the file yes	nil
+request	find the file photos from july	find kinds=image time=2026-07-01..2026-08-01 clear
+request	find the file invoices since october in documents	find words=invoice or=bill in=documents time=2026-10-01..2026-12-24 clear
+request	find the file format guide	find words=file,format,guide clear
+request	find the spreadsheet	nil
+request	find the file	nil
+#
+# --- The search said back ---
+words	find invoice pdfs from november in downloads	invoice PDFs from November in Downloads
+words	find photos from last year	pictures from 2025
+words	find the folder called taxes	folders named “taxes”
+words	find the invoice for the beauty client from november 2025	invoices about beauty from November 2025
+words	find spreadsheets since monday	spreadsheets since 21 December
+words	find my latest payslip	the latest payslips
+words	find a file that starts with report on my desktop	files starting with “report” in Desktop
+words	what's the weather	nil
+request	open my latest download	open in=downloads newest clear
+request	open my last download	open in=downloads newest clear
+request	show me the last 3 downloads	find in=downloads newest top=3 clear
+request	find a good laptop under 500	nil
+request	the latest download	find in=downloads newest clear
+request	open the last download from sam	open in=downloads about=sam newest clear
+request	find the invoice in my downloads	find words=invoice or=bill in=downloads clear
+# --- After the review of 23 Dec 2026 ---
+# The last, the top, the biggest of something that isn't a file
+pick	open the last message	nil
+pick	read the last email out loud	nil
+pick	show me the top stories	nil
+pick	give me a list of the biggest cities in europe	nil
+pick	delete the last screenshot	nil
+pick	make it bigger	nil
+pick	scroll to the bottom	nil
+pick	go to the top	nil
+pick	open the one at the bottom	file 4 open
+pick	the last one	file 4
+pick	open the biggest pdf	file 1 open
+# This page, that email
+pick	summarize this page	nil
+pick	what's in this email	nil
+pick	how much is this laptop	nil
+pick.opened	tell me how much I spent this month	nil
+pick.opened	how many people are in this chat	nil
+pick.opened	what does this say	file 0 read ask="what does this say"
+pick.opened	when does this end	file 0 read ask="when does this end"
+# Whose invoice
+pick	how much is the invoice from acme	nil
+pick	when is the invoice from vercel due	nil
+pick	can you check my email for the invoice from acme	nil
+pick	how much is the invoice from supabase	file 0 read ask="how much is the invoice from supabase"
+# The folder
+pick	open downloads	nil
+pick	open my downloads	nil
+pick	show me my desktop	nil
+pick	the desktop	file 2
+# What was asked goes along
+pick	how much is the pdf	several 0,1 read ask="how much is the pdf"
+pick	email the pdf to sam	several 0,1 then="email it to sam"
+pick	send them to sam	all 0,1,2,3,4 then="send them to sam"
+pick	send the first two to sam	all 0,1 then="send them to sam"
+# One was opened: it, the other one, yes and no
+pick.opened	what does it say	file 0 read ask="what does it say"
+pick.opened	how much is it	file 0 read ask="how much is it"
+pick.opened	open it again	file 0 open
+pick.opened	read it to me	file 0 read
+pick.opened	yeah	nil
+pick.opened	no	nil
+pick.opened	wrong one	several 1,2,3,4
+pick.opened	the other one	several 1,2,3,4
+pick.opened	open the other pdf	file 1 open
+pick.opened	email them that I'll pay next month	nil
+pick.opened	the second one	file 1
+pick.away	delete this	nil
+pick.away	what does it say	nil
+pick.away	yes	nil
+pick.away	open the second one	file 1 open
+pick	number zero	nil
+pick	the zeroth one	nil
+# Said twice
+request	i can't find my resume can you find it	find words=resume or=cv clear
+request	i need the rental agreement can you find it for me	find words=rental,agreement or=lease clear
+request	i lost the invoice from glow studio could you look for it	find words=invoice or=bill about=glow,studio clear
+# Not a file, whatever word stands before it
+request	find the invoice button	nil
+request	open the invoice settings	nil
+request	open the invoice page	nil
+request	find the invoice email	nil
+request	open the file menu	nil
+request	find the file garage door	find words=garage,door clear
+request	find the file rental car	find words=rental,car clear
+request	find the file weekly meeting	find words=weekly,meeting clear
+request	open the file kitchen lights	open words=kitchen,lights clear

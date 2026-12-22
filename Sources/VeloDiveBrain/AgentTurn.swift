@@ -68,6 +68,10 @@ final class TurnState {
     /// A `say` was just read: the lines after it are the rest of the answer (AgentRun.continuesAnswer).
     var saying = false
     var sayTail: [String] = []
+    /// A `type` for a box of several lines (an email, a document): the lines after it are more of that text
+    /// (AgentRun.continuesText), and it goes in whole once the next command or the end of the reply is there.
+    /// Run line by line, every email came out as "Hi," (23 Dec 2026).
+    var typing: [String]?
     var doneSummary: String??       // set when `done` was accepted
     var looked = false
     /// Every action this turn reported itself verified (read back / saw the change).
@@ -121,6 +125,14 @@ final class TurnState {
     /// The turn's element table with focus as it stands after this turn's earlier lines.
     /// Safety and redaction judge the next line against this, not the turn's first read.
     var current: ScreenSnapshot {
+        var s = focused
+        // What was just typed is in the field already (an address, before the Return that opens it).
+        if let t = lastTyped, let i = s.elements.firstIndex(where: { $0.index == t.into && !$0.isSecure }) { s.elements[i].value = t.text }
+        return s
+    }
+    private var lastTyped: (into: Int, text: String)?
+
+    private var focused: ScreenSnapshot {
         switch focus {
         case .asRead:
             return snapshot
@@ -138,8 +150,11 @@ final class TurnState {
     /// Updates `focus` after an action ran.
     func noteFocus(after a: Action) {
         switch a {
-        case .typeInto(let n, _):
+        case .typeInto(let n, let text):
             focus = .element(n)
+            lastTyped = (n, text)
+        case .type(let text):
+            lastTyped = focused.elements.first { $0.focused }.map { ($0.index, text) }
         case .press(let n):
             if let e = snapshot.element(n), Safety.isTextInput(e.role) { focus = .element(n) } else { focus = .unknown }
         case .click(let p, _, _):
@@ -532,10 +547,10 @@ extension AgentRun {
         // ResultCheck), with what did change when something did.
         if let line = changeExpectedAfter, !changed, !pictured {
             if screenChanged == true {
-                Log.info("“\(line)”: no element of \(snap.appName.isEmpty ? "the app in front" : snap.appName) changed, "
+                Log.info("“\(lineForLog(line))”: no element of \(snap.appName.isEmpty ? "the app in front" : snap.appName) changed, "
                          + "but the screen did", "brain")
             } else {
-                Log.info("“\(line)”: no element changed\(screenChanged == nil && wantsWholeScreen ? " (screen change unknown)" : "")", "brain")
+                Log.info("“\(lineForLog(line))”: no element changed\(screenChanged == nil && wantsWholeScreen ? " (screen change unknown)" : "")", "brain")
             }
         }
         if changeExpectedAfter != nil { notePlanProgress(changed: changed, screenChanged: screenChanged) }
@@ -579,7 +594,7 @@ extension AgentRun {
         // YouTube page in Edge, behind another window, scrolled 15 rows; the list (tabs only) and
         // the screen didn't show it, the model was told "Nothing changed" and scrolled twice more.
         let repeatedRun: Bool = {
-            switch rec.action { case .shell, .lookFiles: return lastShellRepeated; default: return false }
+            switch rec.action { case .shell, .lookFiles, .findFiles, .readFile: return lastShellRepeated; default: return false }
         }()
         if rec.result.verified == true, !change.changed, !repeatedRun {
             change = ChangeSummary.Result(
@@ -609,9 +624,9 @@ extension AgentRun {
                 lastClick = nil
                 top.insert("\(app) ignored VeloDive's pointer-free click. The same click may be tried once more: it now uses the real pointer.", at: 1)
             }
-            Log.info("turn \(turnNumber): \(v.line)", "brain")
+            Log.info("turn \(turnNumber): \(forLog(v.line))", "brain")
         }
-        Log.info("turn \(turnNumber): \(change.text)", "brain")
+        Log.info("turn \(turnNumber): \(forLog(change.text))", "brain")
         feedback.insert(contentsOf: top, at: 0)
     }
 
@@ -743,7 +758,7 @@ extension AgentRun {
             }
             NotificationCenter.default.post(name: Notification.Name("VeloDiveAIView"), object: nil, userInfo: info)
         }
-        Log.debug("turn \(t.number) prompt:\n\(howToLead)\(user)", "brain")
+        logPrompt("turn \(t.number)", howToLead + user)
         stream = client.stream(messages: messages, options: options, onDelta: { [weak self, weak t] piece in
             DispatchQueue.main.async {
                 guard let self = self, let t = t else { return }
@@ -831,10 +846,10 @@ extension AgentRun {
                 // The reply continues the prefill: the reader reads both as one reply.
                 if let start = prefill, let reader = t.reader { for e in reader.feed(start) { self.acceptDialect(e, t) } }
                 Log.info("turn \(t.number): \(profile.dialect.rawValue) format\(text.plainAnswer ? " (plain answer)" : "")"
-                         + "\(step.map { " (step given: \($0))" } ?? ""), picture \(picture.width)x\(picture.height)"
+                         + "\(step.map { " (step given: \(self.forLog($0)))" } ?? ""), picture \(picture.width)x\(picture.height)"
                          + "\(picture.resized ? " (resized from \(shot.pixelWidth)x\(shot.pixelHeight))" : "") "
                          + "(\(picture.jpeg.count / 1024) KB) to \(client.model.name), ready \(Int(nowMillis() - self.turnStartedAt)) ms after the turn began", "brain")
-                Log.debug("turn \(t.number) prompt:\n\(messages.last(where: { $0.role == .user })?.text ?? "")", "brain")
+                self.logPrompt("turn \(t.number)", messages.last(where: { $0.role == .user })?.text ?? "")
                 t.requestAt = nowMillis()
                 self.stream = client.stream(messages: messages, options: options, onDelta: { [weak self, weak t] piece in
                     DispatchQueue.main.async {
@@ -877,7 +892,7 @@ extension AgentRun {
             if t.commandLines == 0, let shot = t.screenshot, WholeScreen.isWholeDisplay(shot.globalFrame),
                case .action(.click(.grid(let x, let y), _, _)) = c.command, let p = shot.globalPoint(gridX: x, gridY: y),
                let answer = ModelDialects.whereAnswer(request: config.text, point: p, screen: shot) {
-                Log.info("turn \(t.number): “\(c.line)” answers a where-question: \(answer)", "brain")
+                Log.info("turn \(t.number): “\(lineForLog(c.line))” answers a where-question: \(forLog(answer))", "brain")
                 c = DialectCommand(line: "say " + answer, command: .action(.say(answer)), note: c.note)
                 t.modelLines.append(c.line)
                 t.commandLines += 1
@@ -900,7 +915,7 @@ extension AgentRun {
             // again when the request is that one click, is taken as done; nothing runs twice.
             if t.commandLines == 0, let last = history.last, Outcome.wentIn(last, command: c.line), codeVerdict?.passed != false,
                AgentRun.repeatMeansDone(c.command, request: config.text) {
-                Log.info("turn \(t.number): “\(c.line)” again right after it went in: taken as done", "brain")
+                Log.info("turn \(t.number): “\(lineForLog(c.line))” again right after it went in: taken as done", "brain")
                 let done = Action.done(nil)
                 c = DialectCommand(line: AgentRun.commandLine(done), command: .action(done), note: c.note)
             }
@@ -938,6 +953,14 @@ extension AgentRun {
             emit(.timing("model reply", usage.totalMillis))
             Log.info("turn \(t.number): \(usage.promptTokens) prompt tokens, \(usage.outputTokens) out, "
                      + "first token \(Int(usage.firstTokenMillis)) ms, total \(Int(usage.totalMillis)) ms", "brain")
+            // A text cut off at the limit: what there is of it doesn't go in as if it were all.
+            if usage.outputTokens >= t.maxTokens, let typing = t.typing {
+                t.typing = nil
+                _ = t.splitter.finish()
+                t.modelLines.append(typing.joined(separator: "\\n"))
+                t.rejected += 1
+                feedback.append("The text you were typing was cut off at the length limit, so none of it was typed. Type it again, shorter.")
+            }
             if let reader = t.reader {
                 for e in reader.finish(truncated: usage.outputTokens >= t.maxTokens) { acceptDialect(e, t) }
             } else if let last = t.splitter.finish() {
@@ -949,6 +972,7 @@ extension AgentRun {
                     accept(last, t)
                 }
             }
+            typeHeld(t)
             // Held lines with no "</think>" after them were not reasoning: judge them now,
             // in order, as ordinary lines (the first non-command is rejected as before).
             if t.mayThinkBare && !t.held.isEmpty {
@@ -964,6 +988,10 @@ extension AgentRun {
     /// A complete line from the model: parse it and queue it, or reject it.
     private func accept(_ line: String, _ t: TurnState) {
         guard !t.closed else { return }
+        if t.typing != nil {
+            if AgentRun.continuesText(line, after: t.typing?.first ?? "") { t.typing?.append(line.trimmingCharacters(in: .whitespaces)); return }
+            typeHeld(t)
+        }
         // "check ok | type #41 I am Ali | done": small models often put several commands on one
         // line joined by " | " (the history format). Each part is its own line, except a shell
         // pipe inside a run line ("run ls -1 x | grep y"): cutting it there ran only `ls` and the
@@ -973,8 +1001,64 @@ extension AgentRun {
         for part in AgentRun.joinedParts(line) { acceptOne(part, t) }
     }
 
-    private func acceptOne(_ line: String, _ t: TurnState) {
+    /// The text is complete: all of it is typed as one.
+    private func typeHeld(_ t: TurnState) {
+        guard !t.closed, let lines = t.typing else { return }
+        t.typing = nil
+        let whole = lines.joined(separator: "\n").trimmingCharacters(in: .whitespacesAndNewlines)
+        acceptOne(whole.replacingOccurrences(of: "\n", with: "\\n"), t, whole: true)
+    }
+
+    /// The box this types into takes several lines: a text area, or a box in a web page or an app whose kind
+    /// VeloDive can't see. Not a search box, and not a terminal (each line there is a command that runs).
+    static func takesLines(_ a: Action, _ s: ScreenSnapshot) -> Bool {
+        guard !Safety.isTerminal(s) else { return false }
+        let box: UIElement?
+        switch a {
+        case .typeInto(let n, _): box = s.element(n)
+        case .type: box = s.elements.first { $0.focused }
+        default: return false
+        }
+        return !["textfield", "searchfield", "combobox", "field", "search"].contains(box?.role.lowercased() ?? "") && box?.isSecure != true
+    }
+
+    /// The line breaks a box can't take become spaces; a terminal gets the first line alone.
+    static func fitted(_ a: Action, _ s: ScreenSnapshot) -> Action {
+        func fit(_ text: String) -> String {
+            guard text.dropLast().contains(where: { $0.isNewline }), !takesLines(a, s) else { return text }
+            let lines = text.split(whereSeparator: { $0.isNewline }).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
+            // printf "one\ntwo": the break is inside the quotes, so it belongs to the command.
+            if Safety.isTerminal(s), let first = lines.first, ["\"", "'"].contains(where: { q in first.filter { String($0) == q }.count % 2 == 1 }) {
+                return text.dropLast().replacingOccurrences(of: "\n", with: "\\n") + String(text.last!)
+            }
+            return (Safety.isTerminal(s) ? lines.first ?? "" : lines.joined(separator: " ")) + (text.last?.isNewline == true ? "\n" : "")
+        }
+        switch a {
+        case .type(let t): return .type(fit(t))
+        case .typeInto(let n, let t): return .typeInto(n, fit(t))
+        default: return a
+        }
+    }
+
+    /// After a `type`: more of the text, not the next command. Commands are lowercase words that parse as one
+    /// ("key cmd+s", "press #4", "done"); "Find attached the invoice", "- the total" and an empty line are text.
+    /// opening: the `type` line. Written as a list item, in backticks or with a capital, the next command is too.
+    static func continuesText(_ raw: String, after opening: String = "") -> Bool {
+        let line = raw.trimmingCharacters(in: .whitespaces)
+        if let o = opening.first, !o.isLowercase, case .command = CommandParser.parse(line) { return false }
+        if line.hasPrefix("<") || line.hasPrefix("```") { return false }
+        guard let first = line.first, first.isLetter, CommandParser.startsCommand(line) else { return true }
+        let word = line.prefix { $0.isLetter }.lowercased()
+        if first.isUppercase { return !(["done", "next"].contains(word) && line.count <= 5) }
+        if ["check", "note", "thought", "step"].contains(word) { return false }
+        if case .reject = CommandParser.parse(line) { return true }
+        return false
+    }
+
+    /// whole: a text that was held until its last line was there.
+    private func acceptOne(_ line: String, _ t: TurnState, whole: Bool = false) {
         guard !t.closed else { return }
+        typeHeld(t)
         // ONE action per reply: after it, nothing more is read, except one follow-up line: key enter
         // right after typing, or waitfor right after any action. The model sees the result in a
         // fresh picture before anything else (including done/next) is accepted.
@@ -1014,7 +1098,7 @@ extension AgentRun {
         // action, from the new picture. A mistake goes into its memory so it fixes it.
         if let verdict = AgentRun.memoryLine(trimmed, keyword: "check") {
             t.modelLines.append("check " + verdict)
-            Log.info("turn \(t.number) check: \(verdict)", "brain")
+            Log.info("turn \(t.number) check: \(forLog(verdict))", "brain")
             let low = verdict.lowercased()
             if low.hasPrefix("wrong") || low.hasPrefix("not ") {
                 // VeloDive's own check beats the model's word: live, it wrote "the search box is not
@@ -1022,7 +1106,7 @@ extension AgentRun {
                 // mistake. A contradicted verdict is not remembered, and the model is told why.
                 if let why = contradictedVerdict(low) {
                     t.verdictContradicted = true
-                    Log.info("turn \(t.number): the model's “check \(PlannerPrompt.clip(verdict, 60))” is contradicted — \(why)", "brain")
+                    Log.info("turn \(t.number): the model's “check \(forLog(PlannerPrompt.clip(verdict, 60)))” is contradicted — \(forLog(why))", "brain")
                     feedback.append("Your check said “\(PlannerPrompt.clip(verdict, 80))”, but \(why). Trust that on this point. "
                                     + "Write next (or done) if the step is finished, otherwise the next action.")
                 } else {
@@ -1052,14 +1136,14 @@ extension AgentRun {
         // "note Daniel's email is daniel@acme.com": a fact to keep for the rest of the task.
         if let fact = AgentRun.memoryLine(trimmed, keyword: "note") {
             t.modelLines.append("note " + fact)
-            Log.info("turn \(t.number) note: \(fact)", "brain")
+            Log.info("turn \(t.number) note: \(forLog(fact))", "brain")
             remember(PlannerPrompt.clip(fact, 160))
             return
         }
         // "thought find the trash in the dock": the clicker's tiny plan, logged, never run.
         if let th = AgentRun.thought(trimmed) {
             t.modelLines.append("thought " + th)
-            Log.info("turn \(t.number) thought: \(th)", "brain")
+            Log.info("turn \(t.number) thought: \(forLog(th))", "brain")
             return
         }
         // Bare reasoning (the "<think>" was in the prompt): everything up to "</think>" is
@@ -1085,7 +1169,8 @@ extension AgentRun {
             if CommandParser.isProse(trimmed) {
                 t.ignoredProse += 1
                 if t.ignoredProse == 1 {
-                    feedback.append("Write only commands, one per line. Lines of words like “\(PlannerPrompt.clip(trimmed, 60))” are ignored.")
+                    feedback.append("Write only commands, one per line. Lines of words like “\(PlannerPrompt.clip(trimmed, 60))” are ignored"
+                        + "\(CommandParser.startsCommand(trimmed) ? " (\(why))" : "").")
                 }
                 // A second line of words before any command: it is explaining, not acting
                 // (~80 tokens a second). Stop reading. After commands, a `done` may still
@@ -1099,8 +1184,16 @@ extension AgentRun {
                 : why
             feedback.append("Rejected line “\(PlannerPrompt.clip(trimmed, 80))”: \(hint). The lines after it did not run.")
             close(t)
-        case .command(let c):
+        case .command(var c):
             t.mayThinkBare = false     // real commands have started: no reasoning comes after
+            if case .action(let a) = c, AgentRun.typesWithoutEnter(c) {
+                if !whole, AgentRun.takesLines(a, t.snapshot) {
+                    if !t.modelLines.isEmpty { t.modelLines.removeLast() }     // comes back with the rest of its text
+                    t.typing = [trimmed]
+                    return
+                }
+                c = .action(AgentRun.fitted(a, t.snapshot))
+            }
             t.commandLines += 1
             if AgentRun.isActing(c) {
                 // The one action of this turn: run it. One follow-up may still come (key enter
@@ -1128,13 +1221,13 @@ extension AgentRun {
         // them all), and a `watch` may close it. Anything else ends the reply as usual.
         if case .command(let c) = CommandParser.parse(line), case .action(let a) = c {
             let firstIsStroke: Bool = { if let f = t.firstActing, case .action(let fa) = f { return fa.isContinuous }; return false }()
-            let firstIsShell: Bool = { if let f = t.firstActing, case .action(.shell) = f { return true }; return false }()
+            let firstIsShell: Bool = { if let f = t.firstActing, case .action(let fa) = f { return fa.isLine }; return false }()
             // Command lines: several in one reply (mkdir, then the moves); one look after them all.
-            if case .shell = a, firstIsShell {
+            if a.isLine, firstIsShell {
                 t.modelLines.append(line)
                 t.commandLines += 1
                 t.queue.append((line, c))
-                Log.info("turn \(t.number): command “\(PlannerPrompt.clip(line, 60))” runs in the same turn", "brain")
+                Log.info("turn \(t.number): command “\(lineForLog(PlannerPrompt.clip(line, 60)))” runs in the same turn", "brain")
                 pump(t)
                 return
             }
@@ -1142,7 +1235,7 @@ extension AgentRun {
                 t.modelLines.append(line)
                 t.commandLines += 1
                 t.queue.append((line, c))
-                Log.info("turn \(t.number): stroke “\(PlannerPrompt.clip(line, 60))” runs in the same turn", "brain")
+                Log.info("turn \(t.number): stroke “\(lineForLog(PlannerPrompt.clip(line, 60)))” runs in the same turn", "brain")
                 pump(t)
                 return
             }
@@ -1151,7 +1244,7 @@ extension AgentRun {
                 t.modelLines.append(line)
                 t.commandLines += 1
                 t.queue.append((line, c))
-                Log.info("turn \(t.number): “\(line)” runs right after the action", "brain")
+                Log.info("turn \(t.number): “\(lineForLog(line))” runs right after the action", "brain")
                 pump(t)
                 return
             }
@@ -1186,7 +1279,7 @@ extension AgentRun {
                 t.modelLines.append(line)
                 t.commandLines += 1
                 t.queue.append((line, c))
-                Log.info("turn \(t.number): follow-up “\(line)” runs right after the action", "brain")
+                Log.info("turn \(t.number): follow-up “\(lineForLog(line))” runs right after the action", "brain")
                 cutReply(t)
                 pump(t)
                 return
@@ -1308,7 +1401,7 @@ extension AgentRun {
                 // (key enter after typing, waitfor); while one may still be written, the reply
                 // is read on (acceptFollowUp ends it at any other line).
                 let strokeRan: Bool = { if case .action(let a) = cmd { return a.isContinuous }; return false }()
-                let shellRan: Bool = { if case .action(.shell) = cmd { return true }; return false }()
+                let shellRan: Bool = { if case .action(let a) = cmd { return a.isLine }; return false }()
                 t.queue.removeAll { item in
                     if case .waitFor = item.cmd { return false }
                     if case .action(let a) = item.cmd {
@@ -1316,7 +1409,7 @@ extension AgentRun {
                         // after a stroke, more command lines after a command line.
                         if case .watch = a { return false }
                         if strokeRan && a.isContinuous { return false }
-                        if shellRan, case .shell = a { return false }
+                        if shellRan, a.isLine { return false }
                     }
                     return !(AgentRun.isEnterKey(item.cmd) && AgentRun.typesWithoutEnter(cmd))
                 }
@@ -1352,14 +1445,14 @@ extension AgentRun {
             let attached = !t.acted.isEmpty && t.appChange == nil && fullList
             let baseline: Set<String>? = attached ? AgentRun.namesMatching(label, in: snap) : nil
             emit(.thinking("Waiting for “\(label)” (up to \(Int(secs)) s)"))
-            Log.info("turn \(t.number): waiting up to \(Int(secs)) s for a new “\(label)”\(attached ? " (counted from before the action)" : "")", "brain")
+            Log.info("turn \(t.number): waiting up to \(Int(secs)) s for a new “\(forLog(label))”\(attached ? " (counted from before the action)" : "")", "brain")
             let started = nowMillis()
             wait(pid, label, secs, baseline) { [weak self] found in
                 guard let self = self, !self.finished else { return }
                 let s = String(format: "%.1f", (nowMillis() - started) / 1000)
                 if let f = found {
                     self.history.append("\(line) -> “\(f)” appeared after \(s) s: act on it now")
-                    Log.info("turn \(t.number): “\(f)” appeared after \(s) s", "brain")
+                    Log.info("turn \(t.number): “\(self.forLog(f))” appeared after \(s) s", "brain")
                 } else {
                     self.history.append("\(line) -> nothing new with “\(label)” after \(Int(secs)) s")
                 }
@@ -1383,10 +1476,10 @@ extension AgentRun {
                     let point = hit?.0 ?? p
                     if let h = hit {
                         let d = Int(hypot(Double(point.x - p.x), Double(point.y - p.y)))
-                        Log.info("turn \(t.number): “\(label)” snapped to \(h.1), \(d) pt from the point", "brain")
+                        Log.info("turn \(t.number): “\(self.forLog(label))” snapped to \(self.forLog(h.1)), \(d) pt from the point", "brain")
                         if d > 4 { self.feedback.append("“\(line)”: VeloDive clicked \(h.1) (\(d) pt from your point).") }
                     } else {
-                        Log.info("turn \(t.number): no “\(label)” control near the point; clicking the point", "brain")
+                        Log.info("turn \(t.number): no “\(self.forLog(label))” control near the point; clicking the point", "brain")
                     }
                     self.run(.action(.click(.global(Double(point.x), Double(point.y)), button, count)), line: rawLine, t, next: next)
                 }
@@ -1483,7 +1576,7 @@ extension AgentRun {
         // is for another app): keys, typing and clicks would land in an app nobody looked at.
         if let other = t.namedApp {
             switch action {
-            case .open, .switchTo, .quit, .shell: break
+            case .open, .switchTo, .quit, .shell, .findFiles, .readFile: break
             default:
                 refuseLine(line, "the request is for \(other): open or switch to it first", t)
                 next(false)
@@ -1567,13 +1660,13 @@ extension AgentRun {
         }
         let cap: Int = {
             if action.isContinuous { return AgentRun.maxStrokesPerTurn }
-            if case .shell = action { return AgentRun.maxCommandsPerTurn }
+            if action.isLine { return AgentRun.maxCommandsPerTurn }
             return AgentRun.maxActionsPerTurn
         }()
         // A mouseup always runs (a held button must be let go); a watch closes the reply.
         let exempt: Bool = { if case .mouse(.up, _) = action { return true }; if case .watch = action { return true }; return false }()
         if !exempt && t.actionCount >= cap {
-            let what: String = { if action.isContinuous { return "strokes" }; if case .shell = action { return "run lines" }; return "commands" }()
+            let what: String = { if action.isContinuous { return "strokes" }; if action.isLine { return "run lines" }; return "commands" }()
             feedback.append("Only \(cap) \(what) run per turn; “\(line)” and the rest did not run.")
             next(false)
             return
@@ -1818,7 +1911,7 @@ extension AgentRun {
     private func maybeEndTurn(_ t: TurnState) {
         guard !finished, turn === t, t.streamDone, !t.busy, t.queue.isEmpty, !t.ended else { return }
         t.ended = true
-        Log.info("turn \(t.number) model wrote: \(t.modelLines.map { AgentRun.redacted($0, t.current) }.joined(separator: " | "))"
+        Log.info("turn \(t.number) model wrote: \(t.modelLines.map { lineForLog(AgentRun.redacted($0, t.current)) }.joined(separator: " | "))"
                  + " (\(Int(nowMillis() - turnStartedAt)) ms look-to-act)", "brain")
         if let e = t.error { finish(false, config.planner.flatMap { BrainModule.modelFailed?($0.model, e) } ?? e); return }
         let acted = !t.acted.isEmpty
@@ -1850,7 +1943,7 @@ extension AgentRun {
         // The app's own facts and VeloDive's check beat the model's word: a `done` / `next` they
         // contradict is refused (judged against the step being finished, not the whole request).
         if claim != nil, let why = claimProblem() {
-            Log.info("turn \(t.number): done/next refused — \(why)", "brain")
+            Log.info("turn \(t.number): done/next refused — \(forLog(why))", "brain")
             feedback.append("Not done yet: \(why)")
             history.append("done -> not accepted: \(PlannerPrompt.clip(why, 120))")
             DispatchQueue.main.async { [weak self] in self?.nextTurn() }
@@ -1905,7 +1998,7 @@ extension AgentRun {
             // "I moved them all": a spoken answer claims a job done as much as `done` does. Held once.
             if changedSomething, sayHeldTurn != t.number - 1, !AgentRun.reportsFailure(text), let why = claimProblem() {
                 sayHeldTurn = t.number
-                Log.info("turn \(t.number): the answer waits: \(why)", "brain")
+                Log.info("turn \(t.number): the answer waits: \(self.forLog(why))", "brain")
                 feedback.append("Not done yet: \(why)")
                 history.append("say -> not accepted: \(PlannerPrompt.clip(why, 120))")
                 DispatchQueue.main.async { [weak self] in self?.nextTurn() }
@@ -1986,7 +2079,7 @@ extension AgentRun {
                         return
                     }
                     if let why = claimProblem() {
-                        Log.info("turn \(t.number): bare check ok refused — \(why)", "brain")
+                        Log.info("turn \(t.number): bare check ok refused — \(self.forLog(why))", "brain")
                         feedback.append("Not done yet: \(why)")
                         DispatchQueue.main.async { [weak self] in self?.nextTurn() }
                         return
@@ -2158,7 +2251,7 @@ extension AgentRun {
                 guard !self.finished else { return }
                 self.emit(.timing("done check", nowMillis() - t0))
                 Log.info("done check by \(client.model.name): \(v.accepted == true ? "ACCEPT" : v.accepted == false ? "REJECT" : "unclear") "
-                         + "— \(v.reason) (\(Int(nowMillis() - t0)) ms)", "brain")
+                         + "— \(self.forLog(v.reason)) (\(Int(nowMillis() - t0)) ms)", "brain")
                 if v.accepted == false {
                     self.judgeRejections += 1
                     if self.judgeRejections >= 3 {
@@ -2236,7 +2329,7 @@ extension AgentRun {
         let chained: Bool = {
             guard let nextLine = t.queue.first, case .action(let n) = nextLine.cmd else { return false }
             if action.isContinuous && n.isContinuous { return true }
-            if case .shell = action, case .shell = n { return true }
+            if action.isLine, n.isLine { return true }
             return false
         }()
         if chained {
@@ -2452,7 +2545,7 @@ extension AgentRun {
     private static func lineKind(_ line: String) -> LineKind {
         guard case .command(.action(let a)) = CommandParser.parse(line.trimmingCharacters(in: .whitespaces)) else { return .other }
         switch a {
-        case .shell: return .run
+        case .shell, .findFiles, .readFile: return .run
         case .type, .typeInto: return .text
         default: return .other
         }
@@ -2517,6 +2610,7 @@ extension AgentRun {
         var counts = true
         switch action {
         case .shell(let c): key = "run:" + c
+        case .findFiles, .readFile: key = AgentRun.commandLine(action)
         case .open(let a), .switchTo(let a): key = "open:" + a.lowercased()
         default:
             guard let k = AgentRun.repeatKey(action, in: snap) else { return }

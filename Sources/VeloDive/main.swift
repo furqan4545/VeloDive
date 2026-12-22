@@ -56,7 +56,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         BrainModule.quickScreenProvider = { ControlModule.quickScreen(pid: $0, completion: $1) }
         // --render-ui draws PNGs and exits, --install-model checks one download (ModelInstallCheck.swift).
         let checking = CommandLine.arguments.contains("--render-ui") || CommandLine.arguments.contains("--install-model")
-        if !checking { BrainModule.startQuickPicks() }
+        if !checking { BrainModule.startQuickPicks(); BrainModule.startFiles() }
         let c = VeloDiveAppController(deps: deps, settings: settings)
         controller = c
         executor.onWaiting = { [weak c] waiting in c?.waitingForUser(waiting) }
@@ -94,6 +94,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) {
         SpeechModule.prepareForExit()
         BrainModule.stopQuickPicks()
+        BrainModule.stopFiles()
     }
 
     /// Closing the last window (Settings, the setup guide) must not quit a menu bar app.
@@ -143,6 +144,8 @@ final class RunHookedAgent: AgentRunning {
     func cancelForNewWords() { inner.cancelForNewWords() }
     func prepare() { inner.prepare() }
     func quickPicksChanged() { inner.quickPicksChanged() }
+    func choose(file path: String) { inner.choose(file: path) }
+    func pointAt(file path: String?) { inner.pointAt(file: path) }
     func setModels(planner: LLMClient?, vision: LLMClient?) { inner.setModels(planner: planner, vision: vision) }
     var memoryStatus: String { return inner.memoryStatus }
     func memoryReadableFile() -> URL? { return inner.memoryReadableFile() }

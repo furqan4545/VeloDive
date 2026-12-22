@@ -78,6 +78,13 @@ enum SettingsPane: String, CaseIterable {
     }
 }
 
+/// The files an answer or a question is about, best first, and how many more fit (AgentEvent.files).
+struct FileList: Equatable {
+    var files: [FoundFile]
+    var more = 0
+    var isEmpty: Bool { files.isEmpty && more <= 0 }
+}
+
 /// What the listening HUD shows.
 enum HUDState: Equatable {
     /// Live level bars. `hint` is the secondary line ("Release to send").
@@ -88,14 +95,41 @@ enum HUDState: Equatable {
     /// Needs a yes/no. Confirm/Cancel buttons; Esc cancels; "yes"/"no" by voice or typed.
     case confirming(prompt: String, secondsLeft: Int)
     /// The result or the answer, whole, under what was heard and the steps it took.
-    case done(summary: String, heard: String?, steps: PlanProgress? = nil)
+    /// `files`: the ones it is about, as buttons under it (FileRows.swift).
+    case done(summary: String, heard: String?, steps: PlanProgress? = nil, files: FileList? = nil)
     case problem(Problem)
     /// Quiet, short-lived note ("Didn't catch that"). The glyph says what kind (a crossed-out
     /// mic for "nothing heard", a mic for "hands-free listening is on").
     case notice(String, detail: String?, glyph: Glyph = .micSlash)
     /// VeloDive needs to know something before it acts. The person's next request is the answer
     /// (the memory keeps the question): said out loud, or typed in the box under the question.
-    case question(String, heard: String? = nil, steps: PlanProgress? = nil)
+    /// `answer`: what a file says, shown like any reply above it; the question is then VeloDive's offer ("Should I
+    /// put January 6 in the calendar?").
+    case question(String, heard: String? = nil, steps: PlanProgress? = nil, files: FileList? = nil, answer: String? = nil)
+
+    /// The files on show with it.
+    var files: FileList? {
+        switch self {
+        case .done(_, _, _, let f), .question(_, _, _, let f, _): return f?.isEmpty == false ? f : nil
+        default: return nil
+        }
+    }
+
+    /// The reply on show: a result, or the answer above an offer.
+    var reply: String? {
+        switch self {
+        case .done(let r, _, _, _): return r
+        case .question(_, _, _, _, let a): return a
+        default: return nil
+        }
+    }
+
+    /// The person's next words belong to it: a question, or files to talk about. It takes typing and clicks, and
+    /// always shows.
+    var isOpen: Bool {
+        if case .question = self { return true }
+        return files != nil
+    }
 
     var isFinal: Bool {
         switch self {

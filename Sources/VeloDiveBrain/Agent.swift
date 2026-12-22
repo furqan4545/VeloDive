@@ -74,6 +74,9 @@ final class Agent: AgentRunning {
     func forgetMemory() {
         guard Thread.isMainThread else { DispatchQueue.main.async { self.forgetMemory() }; return }
         cutOff = nil
+        asking = nil
+        FileTalk.shared.forget()
+        FileJob.forget()
         memory.forgetAll()
     }
 
@@ -84,6 +87,10 @@ final class Agent: AgentRunning {
     }
 
     var isRunning: Bool { return current != nil }
+
+    /// VeloDive ended with a question of its own in the middle of a talk about a file ("What should I write to
+    /// them?"): what the next request is told about that file.
+    private var asking: (text: String, notes: [String], reads: Bool)?
 
     func run(text: String, mode: ActMode, dryRun: Bool, onEvent: @escaping (AgentEvent) -> Void) {
         guard Thread.isMainThread else {
@@ -103,9 +110,15 @@ final class Agent: AgentRunning {
         // "again" repeats the request just before it, never one from before another request
         // (a scroll, then a planner run, then "more" must not scroll).
         if again == nil { repeatable = nil }
+        // The files on show or just read, when these words can be about them. A request that builds on
+        // what a file says always asks before it sends anything.
+        let answering = memory.askedJustNow
+        let open = answering ? asking : nil
+        asking = nil
+        let about = FileTalk.shared.block(for: text, answering: answering) ?? open
         let config = AgentRun.Config(
             text: text, mode: mode, dryRun: dryRun,
-            confirmRisky: settings.confirmRisky || BrainModule.alwaysAskRisky, maxTurns: settings.maxTurns,
+            confirmRisky: settings.confirmRisky || BrainModule.alwaysAskRisky, fileWords: about?.reads == true || open?.reads == true, maxTurns: settings.maxTurns,
             useVision: settings.useVisionFallback,
             planner: planner ?? vision, vision: vision,
             again: again,
@@ -119,12 +132,21 @@ final class Agent: AgentRunning {
             frontApp: NSWorkspace.shared.frontmostApplication.flatMap { $0.processIdentifier == getpid() ? nil : $0.localizedName },
             memoryGeneration: memory.generation,
             cutOff: prior,
-            quick: settings.quickPicks && again == nil && prior == nil && !memory.askedJustNow
-                && (!dryRun || Agent.quickDryRuns))
+            quick: settings.quickPicks && again == nil && prior == nil && !answering
+                && (!dryRun || Agent.quickDryRuns),
+            answersQuestion: answering)
         let run = AgentRun(config: config, screen: screen, executor: executor, onEvent: onEvent)
+        run.fileBlock = about.flatMap { $0.text.isEmpty ? nil : $0.text }
+        run.notes += about?.notes ?? []
         run.onFinish = { [weak self] r, instantActions in
             guard let self = self else { return }
             if self.current === r { self.current = nil }
+            if !r.wasAboutFiles {
+                FileTalk.shared.movedOn()
+                // "What should I write to them?": the answer is still about that file, whatever its words are.
+                // (Kept here, not in FileTalk: there "next month" would be one more word about which file.)
+                if r.askedQuestion != nil, r.aboutAFile { self.asking = (r.fileBlock ?? "", about?.notes ?? [], r.config.fileWords) }
+            }
             let at = dryRun ? nil : self.remember(r)
             // Stopped before it finished, or handed back by words that had nothing to do ("no,
             // no, wait"): the next words may build on it. Never after Forget Everything.
@@ -153,6 +175,10 @@ final class Agent: AgentRunning {
         var entry = MemoryEntry(said: said, meant: r.understood ?? r.config.text, outcome: r.finalSummary ?? "",
                                 ok: r.finalSuccess, at: Date().timeIntervalSince1970,
                                 asked: r.askedQuestion, app: r.config.frontApp)
+        // Its answer quotes the file (FileJob), or a file's words were in it.
+        let told = r.wasAboutFiles ? FileTalk.shared.current?.told : nil
+        if r.config.fileWords || told.map({ (r.finalSummary ?? "").contains($0) }) == true { entry.file = .words }
+        else if r.aboutAFile { entry.file = .name }
         if r.askedQuestion != nil { entry.outcome = r.doneBeforeAsking }
         // Stopped part-way: say what it had already done, so "it" and corrections can refer to it.
         if r.wasStopped, r.askedQuestion == nil, !r.doneParts.isEmpty {
@@ -197,6 +223,21 @@ final class Agent: AgentRunning {
     }
 
     func quickPicksChanged() { QuickPicker.shared.refresh() }
+
+    func choose(file path: String) {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.choose(file: path) }; return }
+        FileTalk.shared.choose(path)
+    }
+
+    func pointAt(file path: String?) {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.pointAt(file: path) }; return }
+        FileTalk.shared.point(at: path)
+    }
+
+    func filesOnShow(_ up: Bool) {
+        guard Thread.isMainThread else { DispatchQueue.main.async { self.filesOnShow(up) }; return }
+        FileTalk.shared.onScreen = up
+    }
 
     /// Takes effect from the next run.
     func setModels(planner: LLMClient?, vision: LLMClient?) {

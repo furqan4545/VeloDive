@@ -39,8 +39,15 @@ let package = Package(
             ]
         ),
 
+        // Files: every file name on the Mac in one list kept up to date, and the text inside files.
+        .target(
+            name: "VeloDiveFiles",
+            dependencies: ["VeloDiveShared"],
+            linkerSettings: [.linkedFramework("CoreServices"), .linkedFramework("Quartz"), .linkedFramework("Vision")]
+        ),
+
         // Brain: local LLM detection + clients, instant commands, planner loop, safety rules.
-        .target(name: "VeloDiveBrain", dependencies: ["VeloDiveShared"]),
+        .target(name: "VeloDiveBrain", dependencies: ["VeloDiveShared", "VeloDiveFiles"]),
 
         // Eyes and hands: accessibility reader, screenshots, executor, input guard, permissions.
         .target(
@@ -63,11 +70,11 @@ let package = Package(
 
         .executableTarget(
             name: "VeloDive",
-            dependencies: ["VeloDiveShared", "VeloDiveSpeech", "VeloDiveBrain", "VeloDiveControl", "VeloDiveApp"]
+            dependencies: ["VeloDiveShared", "VeloDiveSpeech", "VeloDiveFiles", "VeloDiveBrain", "VeloDiveControl", "VeloDiveApp"]
         ),
         .executableTarget(
             name: "velodive-cli",
-            dependencies: ["VeloDiveShared", "VeloDiveSpeech", "VeloDiveBrain", "VeloDiveControl"]
+            dependencies: ["VeloDiveShared", "VeloDiveSpeech", "VeloDiveFiles", "VeloDiveBrain", "VeloDiveControl"]
         ),
     ]
 )

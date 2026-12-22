@@ -51,7 +51,7 @@ extension VeloDiveAppController {
             if case .say = action { ackWaiting = nil } else { sayWaitingAcknowledgement() }
         case .instant:
             sayWaitingAcknowledgement()
-        case .said, .asked, .needsConfirmation, .finished:
+        case .said, .asked, .answered, .files, .needsConfirmation, .finished:
             ackWaiting = nil
         case .started, .result, .timing:
             break

@@ -97,9 +97,11 @@ final class EventPoster {
 
     /// Types text as unicode key events (at most 20 UTF-16 units each, never splitting a
     /// character), so any character works on any layout. Newlines become Return and tabs
-    /// Tab key presses, because apps that read key codes ignore a unicode "\n".
+    /// Tab key presses, because apps that read key codes ignore a unicode "\n". Text after the line break
+    /// means it is a new line in the text: Shift-Return, which chat apps don't take for Send (softBreaks). In a
+    /// spreadsheet that goes up a cell, so a list there is typed with plain Returns.
     @discardableResult
-    func typeText(_ text: String, to target: PostTarget, cancelled: () -> Bool) -> Bool {
+    func typeText(_ text: String, to target: PostTarget, softBreaks: Bool = true, cancelled: () -> Bool) -> Bool {
         var chunk = ""
         var units = 0
         func flush() -> Bool {
@@ -111,13 +113,14 @@ final class EventPoster {
             usleep(3_000)     // some apps drop very fast synthetic keys
             return true
         }
-        for ch in text {
+        for (i, ch) in zip(text.indices, text) {
             if ch == "\n" || ch == "\r\n" || ch == "\r" || ch == "\t" {
                 guard flush(), !cancelled() else { return false }
                 let code: CGKeyCode = ch == "\t" ? 48 : 36
-                keyEvent(code, down: true, flags: [], target)
+                let flags: CGEventFlags = softBreaks && ch != "\t" && text.index(after: i) < text.endIndex ? .maskShift : []
+                keyEvent(code, down: true, flags: flags, target)
                 usleep(4_000)
-                keyEvent(code, down: false, flags: [], target)
+                keyEvent(code, down: false, flags: flags, target)
                 usleep(4_000)
                 continue
             }

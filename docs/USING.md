@@ -72,6 +72,31 @@ on that app's own window.
 **"click Send"** finds the one button or link named Send in the front app and presses it.
 If there isn't exactly one, the AI takes over.
 
+## Files
+
+Say what you remember about a file, in your own words:
+
+- "open the lease", "find Sam ID png in my downloads", "where is my CV"
+- "find the invoice from last month", "the spreadsheet I made on Monday", "photos from the weekend"
+- "find the invoice for the beauty client": when the name isn't enough, the AI looks at what is
+  written inside the files that could fit.
+- "find the file that starts with Supabase invoice and tell me how much is due": VeloDive opens it,
+  reads it (PDF, Word, Excel, scans and text files) and answers.
+
+One clear match opens at once. When several fit, or only close names do, they show as buttons:
+click one, or say or type "the second one", "the PDF", "the one from November", or point at one and
+say "this one". "Open both", "the first two" and "show more" work too. A long list is never read out
+loud. After an answer you can go on with "and when is it due?" or "write to them that I'll pay next
+month". Once the window has closed and you are in another app, "this" means what is in that app, not
+the file; its name still works.
+
+More than one at a time: "open all the invoices from last month", "find my November invoices and move
+them to a folder called Bills".
+
+VeloDive keeps a list of the names of your files (not what is in them) on this Mac only, so that
+finding one takes no time. The first time you ask about a file, macOS asks whether VeloDive may look in
+your Desktop, Documents and Downloads. The very first list takes a minute or two to finish.
+
 ## Everything else goes to the AI
 
 For example: "reply to this email saying I'm in", "make the title bold", "turn on dark
@@ -136,7 +161,13 @@ chose that:
 - presses Return, or types a line ending in Return, in a terminal (Terminal, iTerm2,
   Ghostty, Warp, WezTerm, Alacritty, kitty) or in a message box (Mail, Messages, Slack,
   WhatsApp, Discord, Telegram, Teams, Outlook, Signal and others);
-- types into a password field, or quits an app.
+- types into a password field, or quits an app;
+- opens something that runs, such as a script or an installer.
+
+When a request builds on what a file says ("write to them about it"), VeloDive always asks before it
+sends, pays or deletes anything, opens something that runs, or opens a web or mail address you didn't
+say. It does that also when the setting is off, and for the next requests that build on it: what is
+written in a file is not always from you.
 
 **To answer:** Confirm, or "yes" said or typed, goes ahead. Cancel, Esc, or "no" said or
 typed, stops the request without doing that step. Return never confirms. No answer in 15
@@ -154,6 +185,7 @@ like "quit Safari" or "close this tab", runs at once.
 |---|---|
 | Settings | macOS preferences for `com.velodive.mac` |
 | Voice models you download | `~/Library/Application Support/VeloDive/Models` |
+| The list of file names | `~/Library/Application Support/VeloDive/files.index` |
 | The log | `~/Library/Logs/VeloDive/velodive.log` (and one older copy, `velodive.log.1`) |
 | Test results, with `--allow-cli` only | `~/Library/Logs/VeloDive/cli-results.jsonl` and `status.json` |
 

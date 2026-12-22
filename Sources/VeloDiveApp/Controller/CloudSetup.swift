@@ -5,6 +5,13 @@
 import AppKit
 import VeloDiveShared
 
+/// What leaves this Mac with an online model. One sentence, so every place that offers one says the same.
+enum OnlineWords {
+    static func sent(to company: String) -> String {
+        "Your words, screenshots, and the names and text of files VeloDive looks at go to \(company)."
+    }
+}
+
 extension VeloDiveAppController {
     /// At launch: list the connected providers' models again (they change), quietly.
     func setUpCloud() {
@@ -95,7 +102,8 @@ extension VeloDiveAppController {
         case .deepSeek: account = "DeepSeek account"
         default: account = "OpenAI account"
         }
-        alert.informativeText = "Create a key at \(provider.keySite) and paste it here. Requests are billed to that \(account)."
+        alert.informativeText = "Create a key at \(provider.keySite) and paste it here. Requests are billed to that \(account). "
+            + OnlineWords.sent(to: provider.company)
             + " VeloDive keeps the key on this Mac, readable only by your user account."
         let field = NSSecureTextField(frame: NSRect(x: 0, y: 0, width: 340, height: 22))
         switch provider {

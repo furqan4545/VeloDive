@@ -145,6 +145,14 @@ extension Executor {
         return r
     }
 
+    /// Cells: Return goes down, Shift-Return up.
+    static func isSheet(_ pid: pid_t) -> Bool {
+        let id = NSRunningApplication(processIdentifier: pid)?.bundleIdentifier ?? ""
+        if ["com.microsoft.Excel", "com.apple.iWork.Numbers", "com.apple.Numbers"].contains(id) { return true }
+        guard let w = AppFacts.element(AXUIElementCreateApplication(pid), kAXFocusedWindowAttribute), let title = AppFacts.string(w, kAXTitleAttribute) else { return false }
+        return title.contains("Google Sheets") || title.contains(".xlsx") || title.contains(".ods")
+    }
+
     /// Types with unicode key events: HID in foreground; to the pid in background when the
     /// app takes them, else real keys (directly when it is in front, else one step in
     /// front). Verifies by reading the field when it can. Never says "typed" when the
@@ -152,6 +160,7 @@ extension Executor {
     func typeWithKeys(_ text: String, pid: pid_t, field: AXUIElement?, secure: Bool, _ s: Step) -> ActionResult {
         guard !text.isEmpty else { return ActionResult(ok: true, message: "Nothing to type.") }
         let appName = RunningApps.name(of: pid)
+        let soft = !(text.contains(where: { $0.isNewline }) && Executor.isSheet(pid))
         // Where the keys go: the caret and the field's length, so the read-back looks at the
         // typed part only (also at the end of a long field). No caret known, or a selection
         // the keys replace: the whole value too.
@@ -185,11 +194,11 @@ extension Executor {
         }
         if !s.background {
             if let notFront = bringForward(pid, s) { return notFront }
-            guard poster.typeText(text, to: .hid, cancelled: { s.cancelled }) else { return ActionResult(ok: false, message: "Stopped.") }
+            guard poster.typeText(text, to: .hid, softBreaks: soft, cancelled: { s.cancelled }) else { return ActionResult(ok: false, message: "Stopped.") }
             return sent(seen(0.3))
         }
         if Executor.takesPidKeys(pid) {
-            guard poster.typeText(text, to: .pid(pid), cancelled: { s.cancelled }) else { return ActionResult(ok: false, message: "Stopped.") }
+            guard poster.typeText(text, to: .pid(pid), softBreaks: soft, cancelled: { s.cancelled }) else { return ActionResult(ok: false, message: "Stopped.") }
             let v = seen(0.4)
             if v != false { return sent(v) }
             if seen(0.3) == true { return sent(true) }          // late, not lost: never type it again
@@ -198,7 +207,7 @@ extension Executor {
             if RunningApps.isActive(pid) { return sent(false) }
             // Dropped by the inactive app: one step in front.
         }
-        let step = oneStepInFront(pid, s) { self.poster.typeText(text, to: .hid, cancelled: { s.cancelled }) }
+        let step = oneStepInFront(pid, s) { self.poster.typeText(text, to: .hid, softBreaks: soft, cancelled: { s.cancelled }) }
         guard step.ok else {
             if s.cancelled { return ActionResult(ok: false, message: "Stopped.") }
             return ActionResult(ok: false, message: "\(appName) did not take the typing, and it could not be brought forward.")
