@@ -14,7 +14,8 @@ extension VeloDiveAppController {
         }
         guard let m = value("--install-model").flatMap({ LocalModel(rawValue: $0) }) else { return false }
         setvbuf(stdout, nil, _IOLBF, 0)
-        installLocalModel(m)
+        // With the old voice in the test home: what a launch does there.
+        if m == .kokoro, OldVoice.isHere { moveOnFromOldVoice() } else { installLocalModel(m) }
         if let s = value("--cancel-after").flatMap(Double.init) {
             Timer.scheduledTimer(withTimeInterval: s, repeats: false) { [weak self] _ in
                 print("cancel")
@@ -27,8 +28,10 @@ extension VeloDiveAppController {
             let i = self.store.modelInstalls[m]
             let now = i.map { $0.error.map { "error: " + $0 } ?? $0.caption } ?? "-"
             if now != shown { print(now); shown = now }
-            guard self.modelInstallProcesses[m] == nil, i?.active != true, !self.store.startingGlimmer,
+            guard self.modelInstallProcesses[m] == nil, i?.active != true, i?.error != nil || !(m == .kokoro && OldVoice.isHere), !self.store.startingGlimmer,
                   self.store.llmScan != .scanning else { return }
+            if m == .kokoro { print("voice: \(self.settings.talkBackVoice), old voice here: \(OldVoice.isHere)") }
+            self.deps.speaker?.shutdown()
             print("on this Mac: \(self.store.localModels.map { $0.rawValue }.sorted()), left over: \(self.store.modelParts[m] ?? 0), "
                 + "short commands to Kinglet: \(self.settings.quickPicks), longer jobs: \(self.store.planner?.name ?? "none")")
             exit(i?.error == nil ? 0 : 1)

@@ -1,9 +1,10 @@
 #!/bin/zsh
-# Downloads one of VeloDive's two models into ~/models, outside the iCloud-synced Desktop:
+# Downloads one of VeloDive's two models, or its voice, into ~/models, outside the iCloud-synced Desktop:
 #   setup.sh glimmer   Muse Glimmer 1.5 (Meta, Apache 2.0) and llama.cpp's ready-made server (MIT)
 #   setup.sh kinglet   Kinglet 2B (lfm1.0) with OpenDive's scoring code (MIT, in kinglet/opendive)
+#   setup.sh kokoro    Kokoro-82M (hexgrad, Apache 2.0), the voice of its replies, and the same server as glimmer
 #
-# VeloDive runs it from the AI Model page (LocalModelSetup.swift) and reads its lines:
+# VeloDive runs it from the AI Model page and the voice step (LocalModelSetup.swift) and reads its lines:
 #   "STEP n/3 text", "GOT <bytes> <all bytes>" about once a second, "WAIT <site>" while a site can't be
 #   reached and it keeps trying (about 15 minutes, counted afresh whenever something arrives), "ERROR why", "DONE".
 # <model>.files lists every file: SHA-256, size, address, place in ~/models. Nothing is used before its size and
@@ -21,7 +22,7 @@ fail() { print -r -- "ERROR $1"; exit 2 }
 [ -f "$LIST" ] || fail "This copy of VeloDive is missing its model list. Download VeloDive again."
 [ "$(uname -m)" = arm64 ] || fail "This model needs a Mac with Apple silicon."
 [ "$(sw_vers -productVersion | cut -d. -f1)" -ge 14 ] || fail "This model needs macOS 14 or later."
-mkdir -p "$M/.velodive" 2> /dev/null && [ -w "$M/.velodive" ] || fail "Couldn't write to $M."
+mkdir -p "$M/.velodive" 2> /dev/null && [ -w "$M/.velodive" ] && [ -w "$M" ] || fail "Couldn't write to $M."
 
 # One installer per model: two would write into the same file. One that a crashed VeloDive left goes first.
 stop_tree() { local k=($(pgrep -P $1)) c; kill -TERM $1 2> /dev/null || true; for c in $k; do stop_tree $c; done }
@@ -34,7 +35,8 @@ fi
 print $$ > "$OWNER"
 
 size() { zstat +size "$1" 2> /dev/null || print 0 }
-place() { [ "$1" = engine ] && print -r -- "$M/.velodive/engine.tar.gz" || print -r -- "$M/$1" }
+# The engine is part of two downloads that may run at the same time: each gets its own copy of it.
+place() { [ "$1" = engine ] && print -r -- "$M/.velodive/engine-$KIND.tar.gz" || print -r -- "$M/$1" }
 ENGINE=$M/llama.cpp-b13546
 total=0
 got() {        # bytes of this model on this Mac so far, finished files and parts
@@ -103,7 +105,7 @@ ticker=$!
 trap 'kill $ticker 2> /dev/null' EXIT
 trap 'exit 143' TERM INT
 
-if [ "$KIND" = glimmer ]; then
+if [ "$KIND" != kinglet ]; then
     step 1 "Getting the engine"
     works() { "$ENGINE/llama-server" --version > /dev/null 2>&1 }
     if ! works; then           # not here yet, or damaged
@@ -113,9 +115,14 @@ if [ "$KIND" = glimmer ]; then
         tar -xzf "$(place engine)" -C "$tmp" || fail "The engine didn't unpack. Check this Mac's free space."
         bin=("$tmp"/**/llama-server(.N))
         [ -n "$bin" ] || fail "The engine didn't unpack."
-        rm -rf "$ENGINE.new"; mv "${bin[1]:h}" "$ENGINE.new"; rm -rf "$ENGINE"; mv "$ENGINE.new" "$ENGINE"
+        "${bin[1]}" --version > /dev/null 2>&1 || { rm -rf "$tmp"; fail "The engine doesn't run on this version of macOS." }
+        # The other download may be putting it there at this moment: one at a time, and only if it isn't there yet.
+        # (A lock older than 20 s is one that a crash left.)
+        lock=$M/.velodive/engine.lock
+        for i in {1..20}; do mkdir "$lock" 2> /dev/null && break; sleep 1; done
+        if ! works; then rm -rf "$ENGINE"; mv "${bin[1]:h}" "$ENGINE" || { rmdir "$lock"; fail "Couldn't write to $M." }; fi
+        rmdir "$lock" 2> /dev/null || true
         rm -rf "$tmp"; rm -f "$(place engine)"
-        works || fail "The engine doesn't run on this version of macOS."
     fi
 else
     step 1 "Installing Python and its packages"
@@ -159,7 +166,7 @@ step 3 "Finishing"
 if [ "$KIND" = glimmer ]; then
     mkdir -p "$M/glimmer-tools"
     install -m 755 "$HERE/glimmer-server.sh" "$M/glimmer-tools/glimmer-server.sh"
-else
+elif [ "$KIND" = kinglet ]; then
     rm -rf "$K/opendive"; ditto "$HERE/kinglet/opendive" "$K/opendive"
     mkdir -p "$M/kinglet-tools"
     install -m 644 "$HERE/kinglet/kinglet_server.py" "$M/kinglet-tools/kinglet_server.py"

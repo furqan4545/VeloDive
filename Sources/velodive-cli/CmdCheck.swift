@@ -7,16 +7,20 @@
 //                                                    would make onto the picture (nothing is posted)
 //   velodive-cli shot <app> --out <file.jpg>        a picture of that app's window, as the model
 //                                                    sees it (even behind other windows)
+//   velodive-cli speak [--male] [--out <folder>] "<text>" …   says it silently with VeloDive's voice: when its
+//                                                    first sound came, and the sound as WAV files
 //   velodive-cli ack "<words>" ["<words>" …]       whether VeloDive says "On it" at once, "Let me
 //                                                    check", or waits for the brain (Acknowledgement)
 //   velodive-cli shell "<command>" … [--run]        whether the model's run line would run (ShellGuard),
 //                                                    and with --run its output, as the model gets it
 
+import AVFoundation
 import Foundation
 import AppKit
 import VeloDiveShared
 import VeloDiveBrain
 import VeloDiveControl
+import VeloDiveSpeech
 import ImageIO
 
 enum CheckCommand {
@@ -52,8 +56,44 @@ enum CheckCommand {
         exit(0)
     }
 
-    /// velodive-cli spoken "<text>": what the voice is given to read (numbers in words).
-    static func spoken(_ s: String) -> String { SpokenText.forVoice(s) }
+    /// velodive-cli spoken "<text>": what the voice is given to read (numbers in words), and in which pieces.
+    static func spoken(_ s: String) -> String {
+        let t = SpokenText.forVoice(s)
+        return t + "\n     " + SpokenText.pieces(t).map { $0.text }.joined(separator: " | ")
+    }
+
+    /// velodive-cli speak [--male] [--out <folder>] "<text>" …: says each text as a reply, silently, with
+    /// VeloDive's own voice code; prints when its first sound came, and keeps the sound as WAV files.
+    static func speak(_ raw: [String]) {
+        let args = Args(raw, flags: ["--male"], values: ["--out"])
+        let sp = KokoroSpeaker.shared
+        guard sp.available else { print("the voice isn't installed (\(LocalModel.kokoro.folder))"); exit(1) }
+        var left = args.positional, n = 0, sound: [Float] = [], asked = 0.0, first = 0.0
+        sp.onSound = { if sound.isEmpty { first = nowMillis() - asked }; sound += $0 }
+        func next() {
+            guard !left.isEmpty else { sp.shutdown(); exit(0) }
+            sound = []
+            asked = nowMillis()
+            sp.speak(SpokenText.forVoice(left[0]), voice: args.has("--male") ? ReplyVoice.male : ReplyVoice.female)
+        }
+        sp.onSpeakingChanged = { on in
+            guard !on, !sound.isEmpty else { return }
+            print("\(Int(first)) ms, \(String(format: "%.1f", Double(sound.count) / 24_000)) s: \(left.removeFirst())")
+            if let dir = args.value("--out"), let f = AVAudioFormat(standardFormatWithSampleRate: 24_000, channels: 1),
+               let b = AVAudioPCMBuffer(pcmFormat: f, frameCapacity: AVAudioFrameCount(sound.count)) {
+                b.frameLength = b.frameCapacity
+                for (i, x) in sound.enumerated() { b.floatChannelData![0][i] = x }
+                let url = URL(fileURLWithPath: dir).appendingPathComponent(String(format: "%02d.wav", n))
+                try? AVAudioFile(forWriting: url, settings: f.settings).write(from: b)
+            }
+            n += 1
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.1) { next() }
+        }
+        sp.warmUp()
+        DispatchQueue.main.asyncAfter(deadline: .now() + 3) { next() }
+        RunLoop.main.run()
+        exit(1)
+    }
 
     /// velodive-cli answer "<line>" …: after a `say`, is this line more of the answer or a command?
     static func answer(_ raw: [String]) {

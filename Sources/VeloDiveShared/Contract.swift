@@ -810,16 +810,17 @@ public enum AgentEvent {
     case finished(success: Bool, summary: String)
 }
 
-/// VeloDive's spoken replies (CaramelSpeaker.swift: Caramel-2 on this Mac). Main queue.
+/// VeloDive's spoken replies (KokoroSpeaker.swift: Kokoro on this Mac). Main queue.
 public protocol ReplySpeaking: AnyObject {
-    /// The voice is installed on this Mac (the model and its server script).
+    /// The voice is installed on this Mac (its files and its engine).
     var available: Bool { get }
     var isSpeaking: Bool { get }
-    /// Main queue, when speaking starts and when it ends (or is stopped).
+    /// Main queue, when speaking starts and when it ends (or is stopped); false also for a line that
+    /// couldn't be said at all.
     var onSpeakingChanged: ((Bool) -> Void)? { get set }
     /// Loads the voice in the background so the first reply comes quickly.
     func warmUp()
-    /// Says `text` (cutting off anything still being said). `voice`: "caramel-2-female" or "caramel-2-male".
+    /// Says `text` (cutting off anything still being said). `voice`: ReplyVoice.
     func speak(_ text: String, voice: String)
     func stop()
     /// Quitting: stop, and end the voice server VeloDive started.
@@ -835,8 +836,8 @@ public protocol ReplySpeaking: AnyObject {
     func speakNow(_ text: String, voice: String) -> Bool
     /// The line is ready to play at once (prepared).
     func isPrepared(_ text: String, voice: String) -> Bool
-    /// true while a request runs: no line is made then (the voice server can't drop a sentence it
-    /// started, so it would hold up the request's reply and take the GPU from the brain).
+    /// true while a request runs: no line is made then (it would hold up the request's reply and take
+    /// the GPU from the brain).
     func holdPreparing(_ hold: Bool)
     /// Forgets the lines still to make (talk-back or "On it" turned off).
     func cancelPreparing()
@@ -858,11 +859,16 @@ extension ReplySpeaking {
     public func holdOutput(_ hold: Bool) {}
 }
 
-/// The two voices of Caramel-2 that VeloDive talks back with (Settings.talkBackVoice); one
-/// download holds both.
+/// The two of Kokoro's voices that VeloDive talks back with (Settings.talkBackVoice), by their names
+/// in the model; one download holds both.
 public enum ReplyVoice {
-    public static let female = "caramel-2-female"
-    public static let male = "caramel-2-male"
+    public static let female = "af_heart"
+    public static let male = "am_michael"
+
+    /// The voice a saved setting means. Up to 1.0.12 it was "caramel-2-female" or "caramel-2-male".
+    public static func from(saved: String?) -> String {
+        saved == male || saved == "caramel-2-male" ? male : female
+    }
 }
 
 public protocol AgentRunning: AnyObject {
@@ -982,7 +988,7 @@ public struct AppDependencies {
     public var makeListener: (() -> ContinuousListening)?
     /// The voiceprint maker for "Only listen to my voice" (nil = not in this build). Added 20 Dec 2026.
     public var voice: VoiceMatching?
-    /// Spoken replies (Caramel-2; nil = not in this build). Added 20 Dec 2026.
+    /// Spoken replies (Kokoro; nil = not in this build). Added 20 Dec 2026.
     public var speaker: ReplySpeaking?
     /// Online models: Claude and OpenAI keys, Sign in with ChatGPT (nil = not in this build).
     public var cloud: CloudConnecting?

@@ -131,7 +131,7 @@ final class StatusMenuController: NSObject, NSMenuDelegate {
         return "Downloading \(p.name) — \(pct)%"
     }
 
-    /// Muse Glimmer and Kinglet: "Downloading Muse Glimmer 1.5 — 42%", "Can't reach huggingface.co. Trying
+    /// Muse Glimmer, Kinglet and the voice: "Downloading Muse Glimmer 1.5 — 42%", "Can't reach huggingface.co. Trying
     /// again…", "Muse Glimmer 1.5 didn't download", "Starting Muse Glimmer 1.5…".
     static func downloadLine(_ installs: [LocalModel: ModelStore.ModelInstall], starting: Bool) -> String? {
         let running = LocalModel.allCases.first { installs[$0]?.active == true }

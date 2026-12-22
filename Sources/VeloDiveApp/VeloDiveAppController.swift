@@ -77,11 +77,6 @@ public final class VeloDiveAppController: NSObject {
     var pendingSwitch: (tag: String, name: String, scan: Int, role: ModelRole)?
     /// That download was asked for every step (the setup window): when it can see, it clicks too.
     var pendingEverything = false
-    /// Installing the natural voice (NaturalVoiceSetup.swift).
-    var voiceInstallProcess: Process?
-    var voiceInstallTimer: Timer?
-    var voiceInstallCancelled = false
-    var voiceInstallLog: [String] = []
     /// Downloading Muse Glimmer and Kinglet (LocalModelSetup.swift).
     var modelInstallProcesses: [LocalModel: Process] = [:]
     var modelInstallsCancelled: Set<LocalModel> = []
@@ -377,7 +372,6 @@ public final class VeloDiveAppController: NSObject {
         if store.download != nil { lines.append("A listening model is downloading.") }
         if let pull = store.pull, pull.active { lines.append("\(pull.name) is downloading.") }
         for m in LocalModel.allCases where store.modelInstalls[m]?.active == true { lines.append("\(m.name) is downloading.") }
-        if store.voiceInstall?.active == true { lines.append("The natural voice is being installed.") }
         if store.voiceTrainProgress != nil { lines.append("VeloDive is learning your voice.") }
         if store.voicePack.isBusy { lines.append("The voice engine for Only Listen to My Voice is downloading.") }
         return lines
@@ -475,7 +469,6 @@ public final class VeloDiveAppController: NSObject {
         deps.inputGuard.stop()
         if recording { _ = deps.recorder.stop(); recording = false }
         stopHandsFreeForQuit()
-        if voiceInstallProcess != nil { cancelNaturalVoiceInstall() }
         for m in modelInstallProcesses.keys { stopLocalModelInstall(m) }
         deps.speaker?.shutdown()
         aiCursor?.stop()

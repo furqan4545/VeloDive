@@ -123,7 +123,7 @@ enum UIRenderer {
             ("onboarding-6-speaking-download", .speaking, .local, { m in m.store.talkBackAvailable = false; m.store.replyVoice = nil }),
             ("onboarding-6-speaking-installing", .speaking, .local, { m in
                 m.store.talkBackAvailable = false; m.store.replyVoice = nil
-                m.store.voiceInstall = .init(step: 3, steps: 4, text: "Downloading the voice (about 2.4 GB)", fraction: 0.37)
+                m.store.modelInstalls = [.kokoro: .init(step: 2, text: "Downloading…", got: 107_000_000, total: 288_104_898)]
             }),
             ("onboarding-6-speaking-playing", .speaking, .local, { m in
                 m.store.talkBackAvailable = true; m.store.replyVoice = ReplyVoice.female
@@ -701,8 +701,6 @@ final class FakeModel: AppModel {
     func chooseSpeechModelFile() {}
     func downloadSpeechModel(from link: String) {}
     func stopSpeaking() {}
-    func installNaturalVoice() {}
-    func cancelNaturalVoiceInstall() {}
     func cancelPull() {}
     func startOllama() {}
     func requestPermission(_ p: Permission) {}

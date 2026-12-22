@@ -81,7 +81,7 @@ final class ModelStore {
     var startingGlimmer = false { didSet { if startingGlimmer != oldValue { notify() } } }
     /// When a start of Glimmer's server last failed (nowMillis); no new start for 10 minutes.
     var glimmerGaveUpAt: Double = -1e12 { didSet { if glimmerGaveUpAt != oldValue { notify() } } }
-    /// The two models VeloDive downloads itself, Muse Glimmer and Kinglet (LocalModelSetup.swift):
+    /// What VeloDive downloads itself, Muse Glimmer, Kinglet and its voice (LocalModelSetup.swift):
     /// which are on this Mac, what a stopped download left, and the downloads running now.
     /// A model at work can look at the screen (Kinglet can't).
     var seesScreen: Bool { [planner, vision].contains { $0?.vision == true } }
@@ -106,6 +106,7 @@ final class ModelStore {
         var caption: String {
             if let site = waitingFor { return "Can't reach \(site). Trying again…" }
             guard let f = fraction else { return text }
+            if total < 1_000_000_000 { return "\(got / 1_000_000) of \(total / 1_000_000) MB · \(Int(f * 100))%" }
             return String(format: "%.1f of %.1f GB · %d%%", Double(got) / 1e9, Double(total) / 1e9, Int(f * 100))
         }
     }
@@ -113,24 +114,15 @@ final class ModelStore {
     var voiceTeaching = false { didSet { notify() } }
     /// The voice check's last word for Settings: what it learned, or why it can't run.
     var voiceNote: String? { didSet { notify() } }
-    /// The Caramel-2 voice for spoken replies is installed (TalkBack.swift).
+    /// The voice for spoken replies is installed (TalkBack.swift).
     var talkBackAvailable = false { didSet { if talkBackAvailable != oldValue { notify() } } }
     /// The voice replies are spoken in (ReplyVoice), nil when replies aren't spoken.
     var replyVoice: String? { didSet { if replyVoice != oldValue { notify() } } }
-    /// The voice can run on this Mac (Apple silicon: it runs on MLX).
+    /// The voice can run on this Mac (LocalModel.lacking).
     var naturalVoicePossible = true
     /// VeloDive is talking now; sampleVoice: the voice whose sample is playing.
     var talking = false { didSet { if talking != oldValue { notify() } } }
     var sampleVoice: String? { didSet { if sampleVoice != oldValue { notify() } } }
-    /// Installing the natural voice (NaturalVoiceSetup.swift).
-    struct VoiceInstall: Equatable {
-        var step = 0, steps = 4
-        var text = "Starting…"
-        var fraction: Double?   // the download step only
-        var error: String?
-        var active: Bool { error == nil }
-    }
-    var voiceInstall: VoiceInstall? { didSet { if voiceInstall != oldValue { notify() } } }
     /// Bring your own listening model (SpeechCustom.swift): what went wrong, and busy while a
     /// file is checked or a link is looked up.
     var customSpeechNote: String? { didSet { if customSpeechNote != oldValue { notify() } } }
@@ -290,9 +282,6 @@ protocol AppModel: AnyObject {
     /// What the listening model has heard of the reading so far.
     var teachHeard: String { get }
     func stopSpeaking()
-    /// Downloads and sets up the natural voice (Caramel-2, about 2.4 GB); progress in store.voiceInstall.
-    func installNaturalVoice()
-    func cancelNaturalVoiceInstall()
     func startOllama()
 
     func requestPermission(_ p: Permission)

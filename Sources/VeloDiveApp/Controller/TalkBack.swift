@@ -1,6 +1,6 @@
-// Talking back (CaramelSpeaker in VeloDiveSpeech, the Caramel-2 voice): VeloDive says its questions,
+// Talking back (KokoroSpeaker in VeloDiveSpeech, the Kokoro voice): VeloDive says its questions,
 // answers and short results out loud when Settings › General › Replies › Speak replies out loud
-// is on (the default once the voice is installed in ~/models/caramel-2).
+// is on (the default once the voice is installed in ~/models/Kokoro-82M-GGUF).
 //
 // The mic must not hear VeloDive: hands-free pauses while it speaks and listens again just after,
 // or its own voice would come back as a new request. The talk key, Esc twice, "stop" and a new
@@ -19,6 +19,7 @@ extension VeloDiveAppController {
         guard let sp = deps.speaker else { return }
         sp.onSpeakingChanged = { [weak self] on in self?.speakingChanged(on) }
         talkBackSettingChanged()
+        moveOnFromOldVoice()
     }
 
     /// Settings › Replies (or the setup window's voice step) changed.
@@ -50,8 +51,8 @@ extension VeloDiveAppController {
     /// Plays a short line in `voice` (the first line waits for the voice to load).
     func playVoiceSample(_ voice: String) {
         guard let sp = deps.speaker, sp.available else { return }
-        store.sampleVoice = voice
         sp.speak("Hi, I'm Velo. This is how I'll sound when I talk back to you.", voice: voice)
+        store.sampleVoice = voice       // after speak: it ends the line before it, which clears this
     }
 
     func speakReply(_ text: String) {
@@ -69,6 +70,7 @@ extension VeloDiveAppController {
         acknowledging = false
         replyAfterAcknowledgement = nil
         deps.speaker?.stop()
+        store.sampleVoice = nil     // also when its first sound hadn't come yet
     }
 
     var isSpeaking: Bool { deps.speaker?.isSpeaking ?? false }

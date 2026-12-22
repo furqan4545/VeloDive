@@ -28,7 +28,7 @@ and screen stay on your Mac unless you choose an online model.
 | **Fastest way first** | Before acting it picks the fastest sure way: a terminal command (`run mkdir -p …`, `run mv -n …`, whose output it reads back exactly), then a keyboard shortcut, then a button, clicking last. Files and folders take seconds instead of minutes of clicking. It makes, moves and deletes files (rm, or the Trash) inside your home folder; it never uses sudo, never touches macOS or your main folders themselves, and can't read your keys or send files off the Mac. |
 | **Works in the background** | Acts through macOS accessibility, so your pointer and keyboard stay yours while it works. A glowing AI cursor shows where it acts. Pick **Act in the Foreground** in the menu to watch it use the real mouse. |
 | **Drawing and moving things** | Real held-mouse strokes: `drag` paths and `draw circle / ellipse / rect / line / curve`, up to 12 strokes in one reply. `watch 5` shows the model 10 numbered pictures from 5 seconds, for videos, animations and games. |
-| **Talks back** | Caramel-2 voice (female or male), made on your Mac. Says "On it" the moment it takes a clear request, then the answer or result. |
+| **Talks back** | Kokoro voice (female or male), made on your Mac; a reply starts in about half a second. Says "On it" the moment it takes a clear request, then the answer or result. |
 | **Asks when unsure** | Unclear words get a question ("Did you mean Stronger by Kanye West?"), never a guess. **Ask Before Risky Actions** confirms sends, deletes, buys and Terminal commands; switch it off to let it work alone. |
 | **Your choice of brain** | Default: **Muse Glimmer 1.5** (30B, sees pictures) in llama.cpp on your Mac. Also Ollama, LM Studio and Jan models, or online: your ChatGPT plan, or an OpenAI, Claude, OpenRouter or DeepSeek key. |
 | **Remembers** | Recent requests word for word, plus a summary that keeps people, names and facts. All on your Mac. |
@@ -129,7 +129,7 @@ The setup window walks you through the rest, one step per screen:
 2. **Permissions:** Microphone, Accessibility and Screen Recording (all three are needed).
 3. **Hearing:** it finds a speech model you already have, or downloads one (Parakeet Small, 90 MB).
 4. **Only my voice** (optional): read three sentences to make your voiceprint. Its voice engine is a one-time download (about 48 MB), fetched when you turn it on.
-5. **Speaking:** installs the Caramel-2 voice (2.4 GB, into `~/models/caramel-2`).
+5. **Speaking:** downloads the Kokoro voice (290 MB with its engine, into `~/models`).
 6. **Try it:** hold fn + ⌃ and say "open Safari".
 
 **Keys:** fn + ⌃ talk · ⌃⌥K type a command · ⌃⌥H hands-free · Esc Esc stop.
@@ -159,7 +159,7 @@ Logs: `~/Library/Logs/VeloDive/velodive.log`.
 
 ```
 Sources/VeloDiveShared    types, settings, the "On it" rules
-Sources/VeloDiveSpeech    mic, hands-free, speech models, the Caramel-2 voice
+Sources/VeloDiveSpeech    mic, hands-free, speech models, the Kokoro voice
 Sources/VeloDiveBrain     understanding, planning, the step loop, safety rules, memory
 Sources/VeloDiveControl   reading apps, screen pictures, clicking, typing, drawing
 Sources/VeloDiveApp       menu, the bar, AI cursor, setup window, Settings
@@ -175,8 +175,8 @@ More detail: [docs/USING.md](docs/USING.md) (what you can say, safety rules) ·
 
 [transcribe.cpp](https://github.com/handy-computer/transcribe.cpp) and
 [ggml](https://github.com/ggml-org/ggml) run the speech models,
-[llama.cpp](https://github.com/ggml-org/llama.cpp) runs Muse Glimmer, and
-[Caramel-2](https://github.com/naklecha/caramel-2) is the voice.
+[llama.cpp](https://github.com/ggml-org/llama.cpp) runs Muse Glimmer and the voice, and
+[Kokoro-82M](https://huggingface.co/hexgrad/Kokoro-82M) by hexgrad (Apache 2.0) is that voice.
 [Freefall](https://github.com/walidboulanouar/freefall) showed the way; VeloDive is a
 from-scratch rebuild of its ideas as one native app (adapted snippets are marked in the code).
 Licence texts: [NOTICE](NOTICE). VeloDive is [MIT](LICENSE).

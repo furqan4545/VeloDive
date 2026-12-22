@@ -555,9 +555,7 @@ if [ -d "$VENDOR_LICENSES" ]; then
     ditto "$VENDOR_LICENSES" "$APP_TMP/Contents/Resources/Licenses/transcribe.cpp"
 fi
 if [ -f "$ROOT/NOTICE" ]; then cp "$ROOT/NOTICE" "$APP_TMP/Contents/Resources/NOTICE"; fi
-# The natural voice's installer and server (NaturalVoiceSetup.swift copies them to ~/models/caramel-tools).
-ditto "$ROOT/Resources/NaturalVoice" "$APP_TMP/Contents/Resources/NaturalVoice"
-# Muse Glimmer's and Kinglet's installer, server scripts and Kinglet's code (LocalModelSetup.swift).
+# The installer of Muse Glimmer, Kinglet and Kokoro (the voice), server scripts and Kinglet's code (LocalModelSetup.swift).
 ditto "$ROOT/Resources/LocalModels" "$APP_TMP/Contents/Resources/LocalModels"
 # Only listen to my voice, in the full app only (VELODIVE_VOICE_PACK=1): sherpa-onnx's C API and its
 # onnxruntime (dlopen'ed from Contents/Frameworks/voice; they find each other through @loader_path)

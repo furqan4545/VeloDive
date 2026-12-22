@@ -1,6 +1,6 @@
 // The voice step's "it's talking" lines (21 Dec 2026, the user: "when they play, there should be
 // nice lines of playing, it should be animated"): rounded bars that follow how loud VeloDive's
-// voice is right now (CaramelSpeaker's output level), tallest in the middle, coloured from the
+// voice is right now (KokoroSpeaker's output level), tallest in the middle, coloured from the
 // brand's sky to dusk. While the voice loads, before its first sound, a soft wave runs through
 // them. Reduce Motion: still bars.
 

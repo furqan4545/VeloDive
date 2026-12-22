@@ -192,7 +192,7 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
 
     // MARK: The pair: Muse Glimmer (longer jobs) and Kinglet (short commands)
 
-    private var appleSilicon: Bool { model.store.naturalVoicePossible }
+    private var canRun: Bool { model.store.naturalVoicePossible }
     /// Muse Glimmer is what does the longer jobs here, or is about to be.
     private var besideGlimmer: Bool {
         let s = model.store
@@ -202,12 +202,12 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
     }
     /// Why `m` can't run on this Mac, nil when it can.
     private func tooSmall(_ m: LocalModel) -> String? {
-        guard appleSilicon else { return "Needs Apple silicon" }
+        guard canRun else { return "Needs \(LocalModel.lacking ?? "Apple silicon")" }
         return m.missingMemory(besideGlimmer: besideGlimmer, memory: model.store.memory).map { "Needs \($0) GB of memory" }
     }
     /// Both at once.
     private var pairFits: Bool {
-        appleSilicon && LocalModel.kinglet.missingMemory(besideGlimmer: true, memory: model.store.memory) == nil
+        canRun && LocalModel.kinglet.missingMemory(besideGlimmer: true, memory: model.store.memory) == nil
     }
     private var glimmerFits: Bool { tooSmall(.glimmer) == nil }
     /// Kinglet takes the short commands right now.
@@ -246,7 +246,7 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
         let models = s.llmReport?.models.map { "\($0.id)\($0.vision)" }.joined(separator: "|") ?? "-"
         let servers = s.llmReport?.servers.map { "\($0.kind)\($0.running)\($0.installedAppPath ?? "")" }.joined() ?? ""
         let pull = s.pull.map { "\($0.tag)\($0.finished)\($0.error ?? "")\($0.fraction > 0)" } ?? "-"
-        let pair = LocalModel.allCases.map { m in
+        let pair = LocalModel.brains.map { m in
             "\(s.localModels.contains(m))\(s.modelParts[m] ?? 0)\(s.modelInstalls[m].map { "\($0.step)\($0.fraction != nil)\($0.error ?? "")" } ?? "-")"
         }.joined() + "\(model.settings.quickPicks)\(s.startingGlimmer)\(s.glimmerGaveUpAt)\(s.kingletFailed)"
         return "\(pair)#\(s.llmScan)#\(models)#\(servers)#\(pull)#\(s.planner?.id ?? "")#\(s.vision?.id ?? "")#\(s.startingOllama)#\(s.modelCatalog.map { $0.id }.joined())#\(nameProblem ?? "")"
@@ -263,7 +263,7 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
         let err = model.store.pull?.error
         if let e = err, e != lastPullError { A11y.announce("Didn't download: \(e)", high: true) }
         lastPullError = err
-        for m in LocalModel.allCases {
+        for m in LocalModel.brains {
             let i = model.store.modelInstalls[m]
             if let e = i?.error, e != lastInstallErrors[m] { A11y.announce("\(m.name) didn't download: \(e)", high: true) }
             lastInstallErrors[m] = i?.error
@@ -386,7 +386,7 @@ final class LocalModelsPage: OnboardingPage, NSTextFieldDelegate {
         views.append(herePanel)
 
         // VeloDive's own pair needs no other app; the smaller models come through Ollama.
-        let pairToGet = LocalModel.allCases.filter { !s.localModels.contains($0) }
+        let pairToGet = LocalModel.brains.filter { !s.localModels.contains($0) }
         let smaller = s.modelCatalog.filter { s.installed($0) == nil }
         let step = ollamaUp ? nil : ollamaStep(report)
         let addPair = { (title: String, pair: [LocalModel]) in
@@ -1343,10 +1343,10 @@ final class OnboardingVoicePage: OnboardingPage, NSTextFieldDelegate {
 
 // MARK: - 5. How VeloDive talks (text to speech)
 
-/// VeloDive's voice: Caramel-2, one download with a female (the default) and a male voice. Not
+/// VeloDive's voice: Kokoro, one download with a female (the default) and a male voice. Not
 /// here yet: Download. Here: Play each one (with live lines while it talks) and pick one.
 final class OnboardingSpeakingPage: OnboardingPage {
-    private weak var installBar: NSProgressIndicator?
+    private var installBar: (bar: NSProgressIndicator, caption: NSTextField)?
     /// Kept across rebuilds so the lines don't restart when the store changes.
     private let wave = WaveformView(height: 28)
     private var lastSample: String?
@@ -1363,10 +1363,10 @@ final class OnboardingSpeakingPage: OnboardingPage {
     }
 
     /// Ready: a voice is picked, or the voice is downloading (it's picked when it's done). A Mac
-    /// without Apple silicon can't run it, and moves on without.
+    /// that can't run it moves on without.
     static func ready(_ model: AppModel) -> Bool {
         let s = model.store
-        return s.replyVoice != nil || s.voiceInstall?.active == true || !s.naturalVoicePossible
+        return s.replyVoice != nil || s.modelInstalls[.kokoro]?.active == true || !s.naturalVoicePossible
     }
     override var primaryEnabled: Bool { OnboardingSpeakingPage.ready(model) }
     override var blockedHint: String? {
@@ -1376,14 +1376,18 @@ final class OnboardingSpeakingPage: OnboardingPage {
 
     override func signature() -> String {
         let s = model.store
-        let i = s.voiceInstall.map { "\($0.step)\($0.text)\($0.error ?? "")\($0.fraction != nil)" } ?? "-"
+        let i = s.modelInstalls[.kokoro].map { "\($0.step)\($0.error ?? "")\($0.fraction != nil)" } ?? "-"
         return "\(s.replyVoice ?? "-")#\(s.talkBackAvailable)#\(s.sampleVoice ?? "-")#\(s.talking)#\(i)#\(s.naturalVoicePossible)"
     }
 
     override func refresh(force: Bool = false) {
         super.refresh(force: force)
         let s = model.store
-        if let f = s.voiceInstall?.fraction { installBar?.doubleValue = f }
+        if let i = s.modelInstalls[.kokoro], let live = installBar {
+            if let f = i.fraction { live.bar.doubleValue = f }
+            if live.caption.stringValue != i.caption { live.caption.stringValue = i.caption }
+            live.bar.setAccessibilityValueDescription(i.caption)
+        }
         wave.mode = s.sampleVoice == nil ? .idle : (s.talking ? .playing : .loading)
         if s.sampleVoice != lastSample {
             if let v = s.sampleVoice { A11y.announce("Playing the \(v == ReplyVoice.male ? "male" : "female") voice") }
@@ -1394,9 +1398,11 @@ final class OnboardingSpeakingPage: OnboardingPage {
     override func build() -> [NSView] {
         let s = model.store
         guard s.naturalVoicePossible else {
+            let lacking = LocalModel.lacking ?? "Apple silicon"
+            let needs = lacking == "Apple silicon" ? "a Mac with Apple silicon" : lacking
             let panel = GlassPanel()
-            panel.setRows([Glass.row(symbol: "info.circle", title: "Talking back needs a Mac with Apple silicon",
-                                     subtitle: "VeloDive's voice runs on Apple silicon. On this Mac, VeloDive shows its replies on screen instead.",
+            panel.setRows([Glass.row(symbol: "info.circle", title: "Talking back needs \(needs)",
+                                     subtitle: "On this Mac, VeloDive shows its replies on screen instead.",
                                      accessory: nil, width: width)])
             return [panel]
         }
@@ -1428,7 +1434,7 @@ final class OnboardingSpeakingPage: OnboardingPage {
             accessory = UI.hstack([play, use], spacing: Space.s)
         }
         var lines: [NSView] = []
-        var sub = "Caramel-2 · sounds like a person"
+        var sub = "Kokoro · starts talking in about half a second"
         if playing {
             wave.removeFromSuperview()
             lines.append(UI.hstack([wave, UI.spacer()]))
@@ -1443,23 +1449,22 @@ final class OnboardingSpeakingPage: OnboardingPage {
         let textWidth = width - Space.l * 2 - 34 - Space.m - 150 - Space.m
         var lines: [NSView] = []
         let accessory: NSView
-        if let i = s.voiceInstall, i.active {
-            let caption = "Step \(i.step) of \(i.steps): \(i.text)"
-            let (v, bar, _) = Glass.progress(fraction: i.fraction ?? 0, caption: caption, name: "VeloDive's voice", width: min(textWidth, 260))
+        if let i = s.modelInstalls[.kokoro], i.active {
+            let (v, bar, cap) = Glass.progress(fraction: i.fraction ?? 0, caption: i.caption, name: "VeloDive's voice", width: min(textWidth, 260))
             bar.isIndeterminate = i.fraction == nil
             if i.fraction == nil { bar.startAnimation(nil) }
-            installBar = bar
+            installBar = (bar, cap)
             lines.append(v)
             lines.append(Glass.note("It keeps downloading while you continue.", width: textWidth))
-            let cancel = GlassButton("Cancel", style: .secondary, small: true) { [weak self] in self?.model.cancelNaturalVoiceInstall() }
+            let cancel = GlassButton("Cancel", style: .secondary, small: true) { [weak self] in self?.model.cancelLocalModelInstall(.kokoro) }
             cancel.setAccessibilityLabel("Cancel downloading VeloDive's voice")
             accessory = cancel
         } else {
-            let failed = s.voiceInstall?.error
+            let failed = s.modelInstalls[.kokoro]?.error
             let b = GlassButton(failed != nil ? "Try Again" : "Download", style: .primary, small: true) { [weak self] in
-                self?.model.installNaturalVoice()
+                self?.model.installLocalModel(.kokoro)
             }
-            b.setAccessibilityLabel("Download VeloDive's voice, about 2.4 gigabytes, with the female and male voices")
+            b.setAccessibilityLabel("Download VeloDive's voice, about 290 megabytes, with the female and male voices")
             accessory = b
             if let e = failed {
                 var why = e
@@ -1468,7 +1473,7 @@ final class OnboardingSpeakingPage: OnboardingPage {
             }
         }
         return Glass.row(symbol: "arrow.down.circle", title: "VeloDive's Voice",
-                         subtitle: "Caramel-2 · female and male voices in one download · about 2.4 GB\nMade on this Mac. Nothing you hear is sent anywhere.",
+                         subtitle: "Kokoro · female and male voices · \(LocalModel.kokoro.sizeText)\nMade on this Mac. Nothing you hear is sent anywhere.",
                          lines: lines, accessory: accessory, width: width)
     }
 }
@@ -1534,7 +1539,7 @@ final class ReadyPage: OnboardingPage {
                 button = "Go to Permissions"
             case .speaking:
                 title = "Pick a voice first"
-                text = s.voiceInstall?.error.map { "The voice didn't finish downloading: \($0)" } ?? "VeloDive needs its voice to talk back to you."
+                text = s.modelInstalls[.kokoro]?.error.map { "The voice didn't finish downloading: \($0)" } ?? "VeloDive needs its voice to talk back to you."
                 button = "Go to Voice Step"
             default:
                 title = "Set up a listening model first"

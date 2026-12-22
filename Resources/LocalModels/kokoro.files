@@ -1,0 +1,3 @@
+6f759624a0ade5488b1ca745b7c5a4ac44815dadfd4cdfad76263ecd2410b339 17874146 https://github.com/ggml-org/llama.cpp/releases/download/b13546/llama-b13546-bin-macos-arm64.tar.gz engine
+be19298184f1a2577eb20e4689f1e2b315cbf474c39e113f192991fef3c85c6e 61774240 https://huggingface.co/ggml-org/Kokoro-82M-GGUF/resolve/ed4a98eab16351c7d803ff011e88267a5b036666/Kokoro-82M-F32.gguf Kokoro-82M-GGUF/Kokoro-82M-F32.gguf
+071d20f53b7c5d64b08a24bff5dfb77c2ea0df843a7c6c2356998a735ec6929d 208456512 https://huggingface.co/ggml-org/Kokoro-82M-GGUF/resolve/ed4a98eab16351c7d803ff011e88267a5b036666/mmproj-Kokoro-82M-F16.gguf Kokoro-82M-GGUF/mmproj-Kokoro-82M-F16.gguf

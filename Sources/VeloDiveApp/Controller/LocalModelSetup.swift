@@ -1,5 +1,5 @@
 // Downloading the two models VeloDive is made for from the AI Model page: Muse Glimmer (longer jobs)
-// and Kinglet (short commands). Contents/Resources/LocalModels/setup.sh does the work; it is copied
+// and Kinglet (short commands); and Kokoro, the voice of its replies, from the voice step. Contents/Resources/LocalModels/setup.sh does the work; it is copied
 // to ~/models/.velodive first, so an app that is moved or updated meanwhile doesn't pull it away.
 // Its lines ("STEP 2/3 …", "GOT <bytes> <all bytes>", "ERROR why", "DONE") show in
 // store.modelInstalls. A download that stopped goes on from where it was the next time; one that a
@@ -10,7 +10,7 @@ import AppKit
 import VeloDiveShared
 
 extension VeloDiveAppController {
-    /// Which of the two are on this Mac, and what a stopped download left.
+    /// Which of them are on this Mac, and what a stopped download left.
     func refreshLocalModels() {
         let here = Set(LocalModel.allCases.filter { $0.isInstalled })
         store.localModels = here
@@ -137,6 +137,7 @@ extension VeloDiveAppController {
     /// The person's Cancel.
     func cancelLocalModelInstall(_ m: LocalModel) {
         setUnfinished(m, false)
+        if m == .kokoro { settings.defaults.set(true, forKey: VeloDiveAppController.newVoiceDeclinedKey) }
         stopLocalModelInstall(m)
     }
 
@@ -204,6 +205,17 @@ extension VeloDiveAppController {
             store.glimmerGaveUpAt = -1e12
             glimmerIsNew = true
             if let before = glimmerTakesOverFrom, before == store.planner?.id { useGlimmer() } else { rescanLLMs() }
+        case .kokoro:
+            settings.defaults.removeObject(forKey: VeloDiveAppController.newVoiceDeclinedKey)
+            if OldVoice.isHere {
+                // The same person's replies, with the voice they had picked (female or male).
+                talkBackSettingChanged()
+                OldVoice.putInTrash()
+                tell("VeloDive has a new voice", "It answers much sooner. The old one is in the Trash.", .check)
+            } else {
+                useReplyVoice(ReplyVoice.female)
+                playVoiceSample(ReplyVoice.female)
+            }
         }
     }
 

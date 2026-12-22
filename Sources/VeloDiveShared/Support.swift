@@ -241,7 +241,7 @@ public final class Settings {
             Key.wakeWord: "",
             Key.voiceOnlyMine: false,
             Key.talkBack: true,
-            Key.talkBackVoice: "caramel-2-female",
+            Key.talkBackVoice: ReplyVoice.female,
             Key.talkBackAcknowledge: true,
             Key.voiceStrictness: VoiceStrictness.normal.rawValue,
             Key.onboardingDone: false,
@@ -272,7 +272,7 @@ public final class Settings {
         public static let wakeWord = "wakeWord"
         /// Hands-free acts only on phrases in the person's voice (their voiceprint).
         public static let voiceOnlyMine = "voiceOnlyMine"
-        /// Speak replies out loud (CaramelSpeaker), and with which voice.
+        /// Speak replies out loud (KokoroSpeaker), and with which voice.
         public static let talkBack = "talkBack"
         public static let talkBackVoice = "talkBackVoice"
         public static let talkBackAcknowledge = "talkBackAcknowledge"
@@ -416,9 +416,9 @@ public final class Settings {
         get { defaults.bool(forKey: Key.talkBack) }
         set { set(newValue, Key.talkBack) }
     }
-    /// ReplyVoice: "caramel-2-female" (the default) or "caramel-2-male".
+    /// ReplyVoice: the female one (the default) or the male one.
     public var talkBackVoice: String {
-        get { defaults.string(forKey: Key.talkBackVoice) ?? "caramel-2-female" }
+        get { ReplyVoice.from(saved: defaults.string(forKey: Key.talkBackVoice)) }
         set { set(newValue, Key.talkBackVoice) }
     }
     /// Say a short "On it" the moment a request is taken (when replies are spoken). 21 Dec 2026.
