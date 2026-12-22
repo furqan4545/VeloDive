@@ -19,10 +19,11 @@ import AppKit
 import VeloDiveShared
 
 enum Understand {
-    /// Past this the run goes on with the words as heard. Muse Glimmer reads the picture for
-    /// about 7 s and thinks for about 6 more even at its lightest, so it gets longer.
+    /// Past this VeloDive asks the person to say it again. Muse Glimmer usually needs 20-45 s, but a
+    /// longer request with a busy Mac took 57-59 s live (22 Dec), and at 60 s a perfectly clear
+    /// one was cut off and answered "Sorry, I couldn't work out what you meant".
     static func deadline(_ model: LLMModelInfo) -> TimeInterval {
-        return model.isMuseGlimmer ? 60 : 30
+        return model.isMuseGlimmer ? 120 : 30
     }
 
     /// Full thinking gets this long before the same question goes again with light thinking.
