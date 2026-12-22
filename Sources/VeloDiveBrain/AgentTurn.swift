@@ -1722,6 +1722,17 @@ extension AgentRun {
         }
     }
 
+    /// "You did a great job." with ", and I'm proud of you." added to it: the old full stop goes, as a person
+    /// would do it (23 Dec 2026: Claude's box got "great job., and"). nil when nothing needs changing.
+    static func joined(_ text: String, _ facts: [String]) -> String? {
+        guard let old = FocusCheck.focusedValue(facts)?.trimmingCharacters(in: .whitespacesAndNewlines), old.hasSuffix("."), !old.hasSuffix(".."),
+              text.hasPrefix(old), let next = text.dropFirst(old.count).first(where: { $0 != " " }), ",;".contains(next) else { return nil }
+        let last = old.split(whereSeparator: { $0.isWhitespace }).last.map { $0.dropLast().lowercased() } ?? ""
+        let short: Set<String> = ["etc", "inc", "ltd", "co", "corp", "jr", "sr", "st", "ave", "no", "vs", "approx", "dept"]
+        guard last.count > 1, !last.contains("."), !short.contains(last) else { return nil }
+        return String(old.dropLast()) + String(text.dropFirst(old.count)).trimmingCharacters(in: .whitespaces)
+    }
+
     /// Returns a problem, or nil and rewrites grid clicks into global points.
     private func validate(_ action: inout Action, _ snap: ScreenSnapshot, _ shot: Screenshot?) -> String? {
         func check(_ n: Int, needsEnabled: Bool) -> String? {
@@ -1731,7 +1742,9 @@ extension AgentRun {
         }
         switch action {
         case .press(let n): return check(n, needsEnabled: true)
-        case .typeInto(let n, _): return check(n, needsEnabled: true)
+        case .typeInto(let n, let text):
+            if let joined = AgentRun.joined(text, lastFacts) { action = .typeInto(n, joined) }
+            return check(n, needsEnabled: true)
         case .scroll(_, _, let n?): return check(n, needsEnabled: false)
         case .click(.grid(let x, let y), let b, let c):
             guard let s = shot else { return "click x y needs a screenshot: write look first, or press an element #N" }
@@ -2670,8 +2683,8 @@ extension AgentRun {
     func runSummary() -> String {
         guard !doneParts.isEmpty else { return "Done" }
         let did = AgentRun.joinSummary(doneParts)
-        let plain = doneParts.count <= 2 && !did.contains("Running “") && did.count <= 120
-        return plain ? did : "Done: \(PlannerPrompt.clip(PlannerPrompt.oneLine(config.text), 220))"
+        let plain = doneParts.count <= 2 && !did.contains("Running “")
+        return plain ? did : "Done: \(PlannerPrompt.oneLine(config.text))"
     }
 
     /// The person a messaging request names: "text mom I'm late" -> "mom", "send a message to

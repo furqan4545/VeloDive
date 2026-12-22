@@ -11,9 +11,9 @@ enum StepLabel {
         case .press(let n):
             guard let e = snapshot?.element(n) else { return "Pressing a button" }
             let title = e.title.trimmingCharacters(in: .whitespacesAndNewlines)
-            return title.isEmpty ? "Pressing a button" : "Pressing “\(PlannerPrompt.clip(title, 40))”"
+            return title.isEmpty ? "Pressing a button" : "Pressing “\(title)”"
         case .open(let s):
-            if let search = AgentRun.searchWords(s) { return "Searching \(search.site) for “\(PlannerPrompt.clip(search.query.replacingOccurrences(of: "+", with: " "), 40))”" }
+            if let search = AgentRun.searchWords(s) { return "Searching \(search.site) for “\(search.query.replacingOccurrences(of: "+", with: " "))”" }
             if s.hasPrefix("http"), let host = URL(string: s)?.host { return "Opening \(host.replacingOccurrences(of: "www.", with: ""))" }
             if s.hasPrefix("/") || s.hasPrefix("~") { return "Opening \((s as NSString).lastPathComponent)" }
             return a.humanDescription

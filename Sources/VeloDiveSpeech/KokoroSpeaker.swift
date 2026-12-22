@@ -166,13 +166,11 @@ public final class KokoroSpeaker: NSObject, ReplySpeaking {
 
     // MARK: Text
 
-    /// What is worth saying out loud: no markup, no quotes around everything, at most ~80 words.
+    /// What is worth saying out loud: no markup, no quotes around everything. All of it, however long.
     static func speakable(_ text: String) -> String {
         var s = text.replacingOccurrences(of: "**", with: "").replacingOccurrences(of: "`", with: "")
             .replacingOccurrences(of: "#", with: "").replacingOccurrences(of: "\n", with: " ")
         s = s.trimmingCharacters(in: .whitespacesAndNewlines)
-        let words = s.split(separator: " ")
-        if words.count > 80 { s = words.prefix(80).joined(separator: " ") + "…" }
         return s
     }
 

@@ -259,6 +259,7 @@ enum UIRenderer {
 
     // MARK: - HUD
 
+    static let longTyped = "Hi Sam, thank you for the great work this week. The new website looks clean, it loads fast, and the customers I spoke to found everything on their first try. Please add the opening hours to the contact page, and send me the final photos by Friday."
     static let longReply = """
     You can leave early, but it costs you. Here is what the contract says:
     - **Notice:** you must tell them in writing at least 60 days before you go.
@@ -279,6 +280,10 @@ enum UIRenderer {
             ("hud-5c-reply-long", .done(summary: UIRenderer.longReply, heard: "What does this contract say about leaving early? Give me the details.")),
             ("hud-5d-reply-very-long", .done(summary: (1...6).map { _ in UIRenderer.longReply }.joined(separator: "\n"), heard: "Explain all of it")),
             ("hud-5e-reply-odd", .done(summary: "Saved it as Supercalifragilisticexpialidocious_Quarterly_Report_Final_v12_really_final.numbers", heard: "save")),
+            // The whole text, never "…" (23 Dec 2026): what they said, the steps and the result.
+            ("hud-5h-typed", .done(summary: "Typed “You did a great job, and I'm proud of you. Write this as well.”", heard: "You did a great job, and I'm proud of you. Write this as well.")),
+            ("hud-5i-typed-long", .done(summary: "Typed “\(UIRenderer.longTyped)”", heard: "Open Notes and write: \(UIRenderer.longTyped)",
+                                        steps: PlanProgress(steps: ["Opening Notes", "Typing “\(UIRenderer.longTyped)”"], current: 2, trail: true))),
             ("hud-5f-done-steps", .done(summary: "Your Desktop is tidy: 14 files are in 4 folders.", heard: "clean up my desktop, it's a mess",
                                         steps: PlanProgress(steps: ["Look at what is on the Desktop", "Make a folder for each kind", "Move the files", "Check the Desktop"], current: 4))),
             ("hud-5g-reply-long-steps", .done(summary: UIRenderer.longReply, heard: "Open the contract in my Downloads and tell me what it says about leaving early",

@@ -175,6 +175,7 @@ final class PlanChecklistView: NSView {
         let summaryText = PlanChecklistView.summary(before: range.lowerBound, after: p.steps.count - range.upperBound)
         let reshape = lines.count != range.count || (summary != nil) != (summaryText != nil)
         if reshape { rebuild(count: range.count, withSummary: summaryText != nil) }
+        let tall = lines.map { $0.label.intrinsicContentSize.height }
         for (line, i) in zip(lines, range) {
             let state: PlanMarker.State = i < p.current ? .done : (i == p.current ? .current : .next)
             line.marker.state = state
@@ -195,7 +196,7 @@ final class PlanChecklistView: NSView {
             t.timingFunction = CAMediaTimingFunction(name: .easeOut)
             layer?.add(t, forKey: "planChange")
         }
-        return reshape
+        return reshape || lines.map { $0.label.intrinsicContentSize.height } != tall      // a longer step wraps
     }
 
     private func rebuild(count: Int, withSummary: Bool) {
@@ -216,7 +217,7 @@ final class PlanChecklistView: NSView {
         }
     }
 
-    /// [marker centred in the visual column] [12 pt] [one truncating line]
+    /// [marker beside the first line, centred in the visual column] [12 pt] [the step, all of it]
     private func row(_ marker: PlanMarker?, _ label: NSTextField) -> NSView {
         let box = NSView()
         box.translatesAutoresizingMaskIntoConstraints = false
@@ -226,20 +227,24 @@ final class PlanChecklistView: NSView {
             NSLayoutConstraint.activate([
                 m.centerXAnchor.constraint(equalTo: box.centerXAnchor),
                 m.centerYAnchor.constraint(equalTo: box.centerYAnchor),
-                box.heightAnchor.constraint(greaterThanOrEqualTo: m.heightAnchor),
+                box.heightAnchor.constraint(equalToConstant: PlanChecklistView.lineHeight),
             ])
         } else {
             box.heightAnchor.constraint(equalToConstant: 1).isActive = true
         }
-        return UI.hstack([box, label, UI.spacer()], spacing: Space.m, alignment: .centerY)
+        return UI.hstack([box, label, UI.spacer()], spacing: Space.m, alignment: .top)
     }
+
+    /// One line of a step: the marker's box is as tall, so it sits beside the first line.
+    private static let lineHeight: CGFloat = 16
 
     private static func line(width: CGFloat) -> NSTextField {
         let l = UI.label("", .secondary)
         l.font = .systemFont(ofSize: 12.5)
-        l.maximumNumberOfLines = 1
-        l.lineBreakMode = .byTruncatingTail
-        l.cell?.truncatesLastVisibleLine = true
+        l.maximumNumberOfLines = 0
+        l.lineBreakMode = .byWordWrapping
+        l.cell?.wraps = true
+        l.preferredMaxLayoutWidth = width
         l.widthAnchor.constraint(lessThanOrEqualToConstant: width).isActive = true
         l.setAccessibilityRole(.staticText)
         return l

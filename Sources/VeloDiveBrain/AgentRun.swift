@@ -1220,7 +1220,7 @@ final class AgentRun {
         if verdict == .allow, config.confirmRisky, let q = askFirst { verdict = .confirm(q) }
         if case .confirm(let q) = verdict, case .key(let combo) = action,
            KeyCombo.parts(combo).contains(where: { $0 == "delete" || $0 == "forwarddelete" }), let name = lastTargetName {
-            verdict = .confirm(q + " Selected: “\(PlannerPrompt.clip(name, 80))”.")
+            verdict = .confirm(q + " Selected: “\(name)”.")
         }
         // What the HUD, logs and CLI results see: never text typed into a password field.
         let shown = AgentRun.shown(action, snapshot)
@@ -1817,9 +1817,12 @@ final class AgentRun {
         case .switchTo(let s): return "Switched to \(s)"
         case .quit(let s): return "Quit \(s)"
         case .press(let n):
-            if let title = snapshot?.element(n)?.title, !title.isEmpty { return "Pressed “\(PlannerPrompt.clip(title, 30))”" }
+            if let title = snapshot?.element(n)?.title, !title.isEmpty { return "Pressed “\(title)”" }
             return "Pressed it"
-        case .type(let t), .typeInto(_, let t): return "Typed “\(PlannerPrompt.clip(t, 40))”"
+        // Whole, on screen and out loud (23 Dec 2026: "…proud of y…" was read as "proud of Y").
+        case .type(let t), .typeInto(_, let t):
+            let words = t.trimmingCharacters(in: .whitespacesAndNewlines)
+            return words.isEmpty || words.allSatisfy { $0 == "•" } ? "Typed it" : "Typed “\(words)”"
         case .key(let k): return "Pressed \(Safety.pretty(k))"
         case .menu(let path): return "Did \(path)"
         case .click: return "Clicked"

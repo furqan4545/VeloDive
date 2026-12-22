@@ -193,7 +193,7 @@ enum Safety {
         let said = label.split(separator: " ")
         if ["link", "row", "cell", "heading"].contains(role.lowercased()), said.count > 5, !isRisky(String(said[0])) { return .allow }
         if isRisky(label) {
-            return .confirm("Press “\(label.count > 60 ? String(label.prefix(60)) + "…" : label)” in \(appName(s))\(conversation(s))?")
+            return .confirm("Press “\(label)” in \(appName(s))\(conversation(s))?")
         }
         return .allow
     }
@@ -206,7 +206,7 @@ enum Safety {
               let raw = s.windowTitle?.trimmingCharacters(in: .whitespaces), !raw.isEmpty,
               raw.caseInsensitiveCompare(s.appName) != .orderedSame else { return "" }
         let t = raw.replacingOccurrences(of: "\n", with: " ")
-        return " (chat with “\(t.count > 40 ? String(t.prefix(40)) + "…" : t)”)"
+        return " (chat with “\(t)”)"
     }
 
     static func isEmailApp(_ s: ScreenSnapshot?) -> Bool {

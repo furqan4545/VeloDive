@@ -288,15 +288,15 @@ final class HUDView: NSView {
             stop.setAccessibilityLabel("Stop VeloDive")
             stop.alphaValue = hovering ? 1 : 0
             stopButton = stop
-            addHeard(heard, lines: 4)
-            addRow(visual: makeSpinner(), title: step, subtitle: nil, trailing: stop, titleLines: 3)
+            addHeard(heard, lines: 0)
+            addRow(visual: makeSpinner(), title: step, subtitle: nil, trailing: stop, titleLines: 20)
             stepRow = content.arrangedSubviews.last
             if let r = roleNote { addRoleRow(r) }
             if let p = plan, p.showsChecklist { addPlanRow(p) }
             if let picture = aiView { addAIRow(picture) }
         case .confirming(let prompt, let left):
             let icon = UI.symbol(.warning, size: 18, weight: .medium, tint: Palette.warning, label: "Needs confirmation")
-            addRow(visual: icon, title: prompt, subtitle: HUDView.confirmHint(left), trailing: nil, titleLines: 3)
+            addRow(visual: icon, title: prompt, subtitle: HUDView.confirmHint(left), trailing: nil, titleLines: 0)
             let cancel = GlassButton("Cancel", style: .secondary, small: true) { [weak self] in self?.onCancel?() }
             // Not a default (Return) button: this confirms something risky, and people should
             // read it rather than press Return out of habit (alerts.md › Buttons; buttons.md ›
@@ -306,12 +306,12 @@ final class HUDView: NSView {
             confirm.setAccessibilityHelp("Or say yes")
             content.addFullWidth(buttonRow([cancel, confirm]))
         case .done(let summary, let heard, let steps):
-            addHeard(heard, lines: isReading ? 6 : 4)
+            addHeard(heard, lines: 0)
             addDoneSteps(steps)
             if isReading { addLongReply(summary, below: steps) } else { addReply(summary) }
         case .problem(let p):
             let icon = UI.symbol(.warning, size: 18, weight: .medium, tint: Palette.warning, label: "Problem")
-            addRow(visual: icon, title: p.message, subtitle: p.fix, trailing: nil, titleLines: 6, subtitleLines: 6)
+            addRow(visual: icon, title: p.message, subtitle: p.fix, trailing: nil, titleLines: 0, subtitleLines: 0)
             if let title = p.actionTitle, let action = p.action {
                 let b = GlassButton(title, style: .secondary, small: true) { [weak self] in self?.onProblemAction?(action) }
                 content.addFullWidth(buttonRow([b]))
@@ -320,13 +320,13 @@ final class HUDView: NSView {
             let icon = UI.symbol(glyph, size: 16, weight: .regular, tint: .secondaryLabelColor, label: nil)
             addRow(visual: icon, title: text, subtitle: detail, trailing: nil, titleLines: 2, subtitleLines: 2, quiet: true)
         case .question(let text, let heard, let steps):
-            addHeard(heard, lines: 4)
+            addHeard(heard, lines: 0)
             addDoneSteps(steps)
             // The accent, not the warning colour: a question is not a problem.
             let icon = UI.symbol(.question, size: 18, weight: .medium, tint: Brand.skyDeep, label: "Question")
             let close = GlassButton("Close", style: .plain, small: true) { [weak self] in self?.onCloseQuestion?() }
             close.setAccessibilityLabel("Close the question")
-            addRow(visual: icon, title: text, subtitle: nil, trailing: close, titleLines: 8)
+            addRow(visual: icon, title: text, subtitle: nil, trailing: close, titleLines: 0)
             if draft.question != text { draft = (text, "") }
             content.addFullWidth(AnswerField(draft: draft.text, onChange: { [weak self] in self?.draft = (text, $0) },
                                              onEscape: { [weak self] in self?.onCloseQuestion?() },
@@ -383,7 +383,8 @@ final class HUDView: NSView {
     /// A long reply: the whole width, scrolling when it is taller than the screen allows, and a
     /// button row like the other cards'.
     private func addLongReply(_ reply: String, below steps: PlanProgress?) {
-        let taken = steps.map { $0.showsChecklist ? CGFloat(min($0.steps.count, PlanChecklistView.maxSteps + 1)) * 21 + Space.m : 0 } ?? 0
+        // What stands above it (their words, the steps) takes from its height, so the window stays on the screen.
+        let taken = max(0, content.arrangedSubviews.reduce(0) { $0 + $1.fittingSize.height + Space.m } - 118)
         let text = ReplyTextView(ReplyText.attributed(reply), width: w - inset.left - inset.right, maxHeight: max(180, maxReplyHeight - taken))
         content.addFullWidth(text)
         replyView = text

@@ -112,7 +112,7 @@ extension VeloDiveAppController {
             askConfirmation(prompt, reply: reply)
         case .said(let text):
             lastSaid = VeloDiveAppController.lines(text)
-            step(VeloDiveAppController.firstSentence(VeloDiveAppController.lines(text)))
+            step(VeloDiveAppController.lines(text))
         case .asked(let question):
             lastAsked = question
             lastSaid = question

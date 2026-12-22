@@ -118,6 +118,8 @@ public enum SpokenText {
             for (sign, word) in [".": " dot ", "_": " underscore ", "-": " dash ", "+": " plus "] { name = name.replacingOccurrences(of: sign, with: word) }
             return name + " at " + g[2].replacingOccurrences(of: ".", with: " dot ")
         }
+        // "~/Documents/Taxes": the folders by name.
+        t = replace(t, #"(?:\$HOME|~|/Users/[\w.-]+)/([^\s“”"]*[^\s“”".,!?;:)/])/?"#) { $0[1].replacingOccurrences(of: "/", with: " slash ") }
         let end = #"(?=[.,!?;:)\]"']*(?:\s|$))"#
         t = replace(t, #"(?i)\b(?:https?://(?:www\.)?|www\.)([\w-]+(?:\.[\w-]+)*)(?::\d+)?(?:[/?#]\S*?)?"# + end) { $0[1].replacingOccurrences(of: ".", with: " dot ") }
         t = replace(t, #"\b((?:[\w-]+\.)+)(com|org|net|io|dev|edu|gov|tv|uk|de|fr|jp|kr|eu)\b(?:/\S*?)?"# + end) {

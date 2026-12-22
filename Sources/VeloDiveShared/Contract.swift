@@ -682,7 +682,7 @@ public enum Action: Equatable {
         case .quit(let s): return "Quitting \(s)"
         case .press(let n): return "Pressing #\(n)"
         case .typeInto(_, let t), .type(let t):
-            return "Typing “\(t.count > 40 ? String(t.prefix(40)) + "…" : t)”"
+            return "Typing “\(t.trimmingCharacters(in: .newlines))”"
         case .key(let k): return "Pressing \(k)"
         case .click(_, let b, let n): return n > 1 ? "Double-clicking" : (b == .right ? "Right-clicking" : "Clicking")
         case .scroll(let d, _, _): return "Scrolling \(d.rawValue)"

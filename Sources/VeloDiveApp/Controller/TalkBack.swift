@@ -110,46 +110,16 @@ extension VeloDiveAppController {
         speakReply(prompt)
     }
 
-    /// The end of a run, out loud: the question, the answer, a short result, or what went wrong.
+    /// The end of a run, out loud: the question, the answer, the result, or what went wrong. Always all of it
+    /// (23 Dec 2026, the user: "voice model should take full text regardless of any condition"); the talk key or Esc stops it.
     func speakRunResult(success: Bool, summary: String) {
         guard mayTalkBack else { return }
         if success, let q = lastAsked, !q.isEmpty { speakReply(q); return }
         if success {
             let reply = summary.isEmpty ? (lastSaid ?? "Done.") : summary
-            speakReply(VeloDiveAppController.spokenPart(reply, onScreen: settings.showHUD))
+            speakReply(reply)
             return
         }
-        speakReply(VeloDiveAppController.firstSentence(summary.isEmpty ? "That didn't work." : summary))
-    }
-
-    /// What is said of a reply: all of it up to ~45 words, else its first sentences, and that the
-    /// rest is on screen. Never a command line (live 22 Dec: "Running mkdir -p $HOME/Desktop/…" was
-    /// spoken as gibberish at the end of the clean-up).
-    static func spokenPart(_ reply: String, onScreen: Bool) -> String {
-        let t = reply.trimmingCharacters(in: .whitespacesAndNewlines)
-        let commandLike = t.hasPrefix("Running ") || ["$HOME", "/Users/", "~/", "mkdir ", " && "].contains(where: t.contains)
-        guard !t.isEmpty, !commandLike else { return "Done." }
-        func count(_ s: String) -> Int { s.split(whereSeparator: { $0.isWhitespace }).count }
-        guard count(t) > 45 else { return t }
-        var said = "", rest = t[...]
-        while let r = rest.range(of: #"[.!?:](\s+|$)|\n+"#, options: .regularExpression) {
-            let next = String(rest[..<r.upperBound])
-            if !said.isEmpty, count(said) + count(next) > 45 { break }
-            said += next
-            rest = rest[r.upperBound...]
-            if count(said) >= 45 { break }
-        }
-        if said.isEmpty { said = t.split(whereSeparator: { $0.isWhitespace }).prefix(40).joined(separator: " ") + "." }
-        said = said.trimmingCharacters(in: .whitespacesAndNewlines)
-        return onScreen && !rest.isEmpty ? said + "\nThe rest is on your screen." : said
-    }
-
-    /// "Stopped because you said no: Send it? More text" -> its first sentence, at most 25 words.
-    static func firstSentence(_ text: String) -> String {
-        let t = text.trimmingCharacters(in: .whitespacesAndNewlines)
-        var cut = t
-        if let r = t.range(of: #"[.!?](\s|$)"#, options: .regularExpression) { cut = String(t[..<r.upperBound]) }
-        let words = cut.split(separator: " ")
-        return words.count > 25 ? words.prefix(25).joined(separator: " ") + "…" : cut
+        speakReply(summary.isEmpty ? "That didn't work." : summary)
     }
 }
