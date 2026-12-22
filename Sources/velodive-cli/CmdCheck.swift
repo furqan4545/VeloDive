@@ -52,6 +52,15 @@ enum CheckCommand {
         exit(0)
     }
 
+    /// velodive-cli spoken "<text>": what the voice is given to read (numbers in words).
+    static func spoken(_ s: String) -> String { SpokenText.forVoice(s) }
+
+    /// velodive-cli answer "<line>" …: after a `say`, is this line more of the answer or a command?
+    static func answer(_ raw: [String]) {
+        for r in raw { print("\(BrainModule.continuesAnswer(r) ? "answer " : "command")  \(r)") }
+        exit(0)
+    }
+
     /// velodive-cli typed "<request>": the text the done check looks for in the focused field.
     static func typed(_ raw: [String]) {
         for r in raw { print("\(r)\n  -> checks for: \(BrainModule.lastTypedText(r).map { "“\($0)”" } ?? "nothing")") }

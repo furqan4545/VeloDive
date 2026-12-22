@@ -220,6 +220,14 @@ enum UIRenderer {
 
     // MARK: - HUD
 
+    static let longReply = """
+    You can leave early, but it costs you. Here is what the contract says:
+    - **Notice:** you must tell them in writing at least 60 days before you go.
+    - **Fee:** two months of rent, $3,200.00, unless they find a new tenant before you leave.
+    - **Deposit:** it comes back within 21 days, less any repairs. They have to send you a list of what they took off.
+    The cheapest way out is to give notice now and help them find someone for March 1. If a new tenant starts by then, you only lose the days in between.
+    """
+
     private static func renderHUD(_ dir: URL, suffix: String, appearance: NSAppearance) -> Int {
         let states: [(String, HUDState)] = [
             ("hud-1-listening", .listening(hint: "Let go of fn + ⌃ to send")),
@@ -227,6 +235,11 @@ enum UIRenderer {
             ("hud-3-acting", .acting(step: "Opening Safari", heard: "open safari and go to youtube.com")),
             ("hud-4-confirming", .confirming(prompt: "Press “Send” in Mail? It sends the message to Dana.", secondsLeft: 12)),
             ("hud-5-done", .done(summary: "Opened youtube.com in Safari", heard: "open safari and go to youtube.com")),
+            ("hud-3g-acting-long-request", .acting(step: "Looking at the screen", heard: "Go through the receipts in the Receipts folder on my desktop, put them in a spreadsheet with a total and open it. Then write an email to accountant@example.com with the total. Don't send it.")),
+            ("hud-5b-reply", .done(summary: "You owe $2,600.00: the $2,400.00 total plus 10 days late (January 15 to January 25) at $20.00 per day.", heard: "Hey, if I pay this invoice on January 25th, how much do I owe?")),
+            ("hud-5c-reply-long", .done(summary: UIRenderer.longReply, heard: "What does this contract say about leaving early? Give me the details.")),
+            ("hud-5d-reply-very-long", .done(summary: (1...6).map { _ in UIRenderer.longReply }.joined(separator: "\n"), heard: "Explain all of it")),
+            ("hud-5e-reply-odd", .done(summary: "Saved it as Supercalifragilisticexpialidocious_Quarterly_Report_Final_v12_really_final.numbers", heard: "save")),
             ("hud-6-problem", .problem(ProblemText.needsAccessibility())),
             ("hud-6-problem-no-model", .problem(ProblemText.noVoiceModel())),
             ("hud-7-notice", .notice("Didn’t catch that", detail: "Hold fn + ⌃ while you speak.")),

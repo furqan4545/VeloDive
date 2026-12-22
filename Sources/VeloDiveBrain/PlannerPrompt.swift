@@ -57,9 +57,12 @@ enum PlannerPrompt {
     look <folder> [from]   (what picture FILES show: next turn you see up to 26 of them at once, lettered A-Z, \
     with their names: look "$HOME/Desktop/Screenshots", then look "$HOME/Desktop/Screenshots" 27 for the next 26. \
     Only when the request is about what pictures show; never for sorting by name)
-    say <text>
+    say <text>             (the person reads it on screen and hears it: the whole answer, on one line. One or two \
+    sentences for a simple question. When they ask for details, a summary, a list or steps, give all of it, with \\n \
+    where a new line goes: say It costs you:\\n- Notice: 60 days\\n- Fee: two months of rent)
     next [short summary]   (the plan's current step is done: you get the next step)
-    done [summary]         (the person hears the summary: one short plain sentence, no commands or paths; \
+    done <summary>         (always write it, the person reads and hears it: what is different now, in one or two \
+    plain sentences, with the names and numbers that matter, no commands or paths; after say, plain done is enough; \
     done Moved 94 screenshots into Screenshots and 1 recording into Screen Recordings)
     thought <at most 15 words>   (optional, first line only: what you will do now; it is not run)
     check ok | check wrong <why>   (first line from turn 2: did your LAST action do what the goal needs?)
@@ -92,8 +95,10 @@ enum PlannerPrompt {
     the ad ends by itself; wait for the time it shows.
     - On search results, skip ads and sponsored items (marked Sponsored, Ad or Promoted, or \
     from another website): click the first real result.
-    - A question about what is on screen (views, prices, messages, times): read it from the \
-    picture, say it, then done.
+    - A question about what is on screen (views, prices, messages, times), or "explain this", \
+    "summarize this page", "what does it say": it is in the picture, so read it there, say the \
+    answer (all of it when they want details), then done. Never look for its file. Only when the \
+    part you need is off screen, scroll first.
     - A pop-up, sheet, alert, dialog or file panel comes first: an Open panel when the user \
     wants to write something -> its New Document button; a "save changes?" alert the user \
     did not ask about -> Don't Save only if the request means throwing the changes away, \
@@ -395,8 +400,8 @@ enum PlannerPrompt {
     /// Output cap for one turn (Ollama num_predict). A reply of commands is ~5-40 tokens, so a
     /// lower cap only stops a reply that rambles on (~80 tokens a second here). Answers, and
     /// requests with text to write, keep the full 400 so a long say or type line is never cut.
-    static let shortReplyTokens = 160
-    static let longReplyTokens = 400
+    static let shortReplyTokens = 400
+    static let longReplyTokens = 900        // a detailed answer is ~300-600
     /// A drawing: up to 12 stroke lines of ~30 tokens each come in one reply.
     static let drawReplyTokens = 1000
     /// The Command output block, all outputs together (characters).

@@ -86,7 +86,7 @@ extension VeloDiveAppController {
                 step(detail.isEmpty ? "Thinking" : detail)
             }
         case .step(let action):
-            if case .say(let s) = action { lastSaid = s }
+            if case .say(let s) = action { lastSaid = VeloDiveAppController.lines(s) }
             // VeloDive may post a real (HID) click now; the HUD sits top-centre over the user's
             // apps and must not catch it. Until the result comes back it lets clicks through.
             hud.passesClicksThrough = VeloDiveAppController.mayClick(action)
@@ -101,8 +101,8 @@ extension VeloDiveAppController {
             hud.passesClicksThrough = false
             askConfirmation(prompt, reply: reply)
         case .said(let text):
-            lastSaid = text
-            step(text)
+            lastSaid = VeloDiveAppController.lines(text)
+            step(VeloDiveAppController.firstSentence(VeloDiveAppController.lines(text)))
         case .asked(let question):
             lastAsked = question
             lastSaid = question
@@ -110,9 +110,12 @@ extension VeloDiveAppController {
         case .timing(let label, let ms):
             Log.debug("\(label): \(Int(ms)) ms", "run")
         case .finished(let success, let summary):
-            finishRun(success: success, summary: summary)
+            finishRun(success: success, summary: VeloDiveAppController.lines(summary))
         }
     }
+
+    /// The model writes a reply on one line, with \n where a new line goes.
+    static func lines(_ s: String) -> String { s.replacingOccurrences(of: "\\n", with: "\n") }
 
     /// The job of a turn the agent sent to `name`: the Clicker's model clicks, the Planner's
     /// plans. One model for both: the Brain's last word (VeloDiveModelRole), else planning first.
@@ -173,10 +176,12 @@ extension VeloDiveAppController {
             return
         }
         if success {
-            // An answer the agent said is the result worth reading; give it time.
-            let text = lastSaid ?? (summary.isEmpty ? "Done" : summary)
-            let words = Double(text.split(separator: " ").count)
-            showHUD(.done(summary: text, heard: currentHeard), hideAfter: min(8, max(2.5, words / 3)))
+            // The whole reply on screen (22 Dec 2026), with time to read it: ~3 words a second and
+            // a few seconds over, longer while the voice is still saying it (HUDController.holdsOpen).
+            // A long one has no timer: it opens at the reading size and stays until it is closed.
+            let text = summary.isEmpty ? (lastSaid ?? "Done") : summary
+            let words = Double(text.split(whereSeparator: { $0.isWhitespace }).count)
+            showHUD(.done(summary: text, heard: currentHeard), hideAfter: min(40, max(7, words / 3 + 5)))
             return
         }
         var problem = Problem(summary.isEmpty ? "That didn't work." : summary,

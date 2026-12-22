@@ -12,8 +12,13 @@ import AppKit
 import VeloDiveShared
 
 final class HUDPanel: NSPanel {
-    override var canBecomeKey: Bool { false }
+    /// Only a long reply may take the keyboard, and only when its text is clicked (to select and
+    /// copy, or Esc to close). The app underneath stays the active one.
+    var allowsKey = false
+    var onEscape: (() -> Void)?
+    override var canBecomeKey: Bool { allowsKey }
     override var canBecomeMain: Bool { false }
+    override func cancelOperation(_ sender: Any?) { onEscape?() }
 }
 
 final class HUDController {
@@ -33,6 +38,8 @@ final class HUDController {
     /// Hide This Window and Open Settings (wired by the app controller).
     var onHideWindow: (() -> Void)?
     var onOpenSettings: (() -> Void)?
+    /// VeloDive is still saying the reply: it stays on screen until the voice is done.
+    var holdsOpen: (() -> Bool)?
     private var placing = false
     /// On screen (from appear until hide starts): a show while it's arriving doesn't restart it.
     private var shown = false
@@ -77,6 +84,8 @@ final class HUDController {
             }
         }
         view.makeMenu = { [weak self] in self?.makeMenu() }
+        view.onCloseReply = { [weak self] in self?.hide() }
+        panel.onEscape = { [weak self] in if self?.view.isReading == true { self?.hide() } }
 
         displayObserver = NSWorkspace.shared.notificationCenter.addObserver(
             forName: A11y.displayOptionsChanged, object: nil, queue: .main) { [weak self] _ in
@@ -93,12 +102,16 @@ final class HUDController {
         let wasShowing = view.state
         let appearing = !shown
         if appearing { screen = HUDController.pointerScreen() }
+        // The text of a long reply: at most ~60 % of the screen, the rest scrolls.
+        view.maxReplyHeight = min(620, max(200, (screen ?? HUDController.pointerScreen()).visibleFrame.height * 0.6))
         view.show(state)
+        panel.allowsKey = view.isReading
         applyMouseHandling()
         layoutAndPlace(animated: !appearing)
         fadeGeneration += 1            // cancels a fade-out in progress
         if appearing { appear() }
-        scheduleHide(hideAfter)
+        if view.isReading, wasShowing != state { view.revealReply() }
+        scheduleHide(view.isReading ? nil : hideAfter)     // reading is never on a timer
         if announce, wasShowing.map({ HUDView.spokenText($0) }) != HUDView.spokenText(state) {
             let high: Bool
             switch state {
@@ -195,7 +208,10 @@ final class HUDController {
         hideTimer?.invalidate(); hideTimer = nil
         pendingHideDelay = delay
         guard let d = delay, !hovering else { return }
-        hideTimer = Timer.scheduledTimer(withTimeInterval: d, repeats: false) { [weak self] _ in self?.hide() }
+        hideTimer = Timer.scheduledTimer(withTimeInterval: d, repeats: false) { [weak self] _ in
+            guard let self = self else { return }
+            if self.holdsOpen?() == true { self.scheduleHide(1.5) } else { self.hide() }
+        }
     }
 
     /// Pointer over the HUD pauses the auto-hide, so a problem can be read at any pace
@@ -265,9 +281,13 @@ final class HUDController {
                                         on: screen ?? HUDController.pointerScreen())
         placing = true
         if animated && !A11y.reduceMotion && panel.frame.size != size {
+            // A long reply opens out of the card, from the corner the window sits in: slower, on a
+            // drawer's curve, so the eye can follow it. Everything else is quick.
+            let opening = view.isReading
             NSAnimationContext.runAnimationGroup({ ctx in
-                ctx.duration = 0.22
-                ctx.timingFunction = CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
+                ctx.duration = opening ? 0.42 : 0.22
+                ctx.timingFunction = opening ? CAMediaTimingFunction(controlPoints: 0.32, 0.72, 0, 1)
+                    : CAMediaTimingFunction(controlPoints: 0.23, 1, 0.32, 1)
                 panel.animator().setFrame(frame, display: true)
             }, completionHandler: { [weak self] in self?.panel.invalidateShadow() })
         } else {
@@ -328,6 +348,13 @@ final class HUDController {
             ObjectIdentifier(hideItem): { [weak self] in self?.onHideWindow?() },
             ObjectIdentifier(settingsItem): { [weak self] in self?.onOpenSettings?() },
         ]
+        if let reply = view.shownReply {
+            let copy = NSMenuItem(title: "Copy Reply", action: #selector(MenuTarget.run(_:)), keyEquivalent: "")
+            menuTarget.actions[ObjectIdentifier(copy)] = { HUDView.copy(reply) }
+            copy.target = menuTarget
+            m.addItem(copy)
+            m.addItem(.separator())
+        }
         for item in [back, hideItem] { item.target = menuTarget; m.addItem(item) }
         m.addItem(.separator())
         settingsItem.target = menuTarget

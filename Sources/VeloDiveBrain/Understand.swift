@@ -115,7 +115,8 @@ enum Understand {
     Reply with exactly one of these lines, never two of them (when the message tells you about a \
     cut-off request, also add the Earlier line it asks for; "Earlier: ignore" stands alone):
     Means: <what to do, as one clear instruction, every name spelled correctly>
-    Answer: <one or two short sentences> — when they ask about earlier requests, what VeloDive did, or \
+    Answer: <one or two short sentences; when they ask for details or a list, all of it, with \\n where a \
+    new line goes> — when they ask about earlier requests, what VeloDive did, or \
     something you remember, not about the screen ("what was my last request?", "what song did I \
     search?", "what have we done today?", "did that work?"). Answer from what you remember; if it isn't there, say you don't remember. This \
     holds even when the question says "this" or "here" ("what did I play here yesterday?" -> \

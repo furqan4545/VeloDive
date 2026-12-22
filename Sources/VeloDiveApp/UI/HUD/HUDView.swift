@@ -20,6 +20,10 @@ final class HUDView: NSView {
     /// The pill (listening, transcribing, notices) and the card (everything else).
     static let pillWidth: CGFloat = 320
     static let cardWidth: CGFloat = 360
+    /// A long reply opens to this width: ~62 characters a line at 14 pt.
+    static let readingWidth: CGFloat = 484
+    /// The most lines a reply may take in the card before it opens the reading size.
+    private static let cardReplyLines: CGFloat = 6
     private static let pillInset = NSEdgeInsets(top: 10, left: 12, bottom: 10, right: 16)
     private static let cardInset = NSEdgeInsets(top: 14, left: 16, bottom: 14, right: 16)
     /// The width and insets of the state on show.
@@ -39,6 +43,13 @@ final class HUDView: NSView {
     /// A drag began: the controller stops any resize animation and keeps its hands off.
     var onDragStart: (() -> Void)?
     private(set) var isDragging = false
+    /// Copy and Close on a long reply.
+    var onCloseReply: (() -> Void)?
+    /// The tallest a long reply's text may be on this screen (HUDController sets it).
+    var maxReplyHeight: CGFloat = 420
+    /// A long reply is open at the reading size: it stays until it is closed.
+    private(set) var isReading = false
+    private var replyView: ReplyTextView?
     /// The right-click menu (built by HUDController).
     var makeMenu: (() -> NSMenu?)?
     /// The pointer is over the window: Stop shows only then (it stays in VoiceOver's reach).
@@ -199,7 +210,8 @@ final class HUDView: NSView {
 
     private func sameShape(_ a: HUDState, _ b: HUDState) -> Bool {
         switch (a, b) {
-        case (.listening, .listening), (.transcribing, .transcribing), (.acting, .acting): return true
+        case (.listening, .listening), (.transcribing, .transcribing): return true
+        case (.acting(_, let h1), .acting(_, let h2)): return h1 == h2
         case (.confirming(let p1, _), .confirming(let p2, _)): return p1 == p2
         default: return false
         }
@@ -212,10 +224,8 @@ final class HUDView: NSView {
         case .transcribing(let detail):
             secondary?.stringValue = detail ?? ""
             secondary?.isHidden = detail == nil
-        case .acting(let step, let heard):
+        case .acting(let step, _):
             primary?.stringValue = step
-            secondary?.stringValue = heard.map { "“\($0)”" } ?? ""
-            secondary?.isHidden = heard == nil
         case .confirming(_, let left):
             secondary?.stringValue = HUDView.confirmHint(left)
         default:
@@ -233,7 +243,10 @@ final class HUDView: NSView {
         case .listening, .transcribing: isPill = true
         default: isPill = false
         }
-        w = isPill ? HUDView.pillWidth : HUDView.cardWidth
+        isReading = false
+        replyView = nil
+        if case .done(let reply, _) = s { isReading = HUDView.needsReading(reply) }
+        w = isPill ? HUDView.pillWidth : isReading ? HUDView.readingWidth : HUDView.cardWidth
         inset = isPill ? HUDView.pillInset : HUDView.cardInset
         widthConstraint.constant = w
         applyInsets()
@@ -256,7 +269,8 @@ final class HUDView: NSView {
             stop.setAccessibilityLabel("Stop VeloDive")
             stop.alphaValue = hovering ? 1 : 0
             stopButton = stop
-            addRow(visual: makeSpinner(), title: step, subtitle: heard.map { "“\($0)”" }, trailing: stop)
+            addHeard(heard, lines: 3)
+            addRow(visual: makeSpinner(), title: step, subtitle: nil, trailing: stop)
             stepRow = content.arrangedSubviews.last
             if let r = roleNote { addRoleRow(r) }
             if let p = plan, p.showsChecklist { addPlanRow(p) }
@@ -273,11 +287,11 @@ final class HUDView: NSView {
             confirm.setAccessibilityHelp("Or say yes")
             content.addFullWidth(buttonRow([cancel, confirm]))
         case .done(let summary, let heard):
-            let icon = UI.symbol(.check, size: 18, weight: .medium, tint: Palette.success, label: "Done")
-            addRow(visual: icon, title: summary, subtitle: heard.map { "“\($0)”" }, trailing: nil, titleLines: 2)
+            addHeard(heard, lines: isReading ? 6 : 4)
+            if isReading { addLongReply(summary) } else { addReply(summary) }
         case .problem(let p):
             let icon = UI.symbol(.warning, size: 18, weight: .medium, tint: Palette.warning, label: "Problem")
-            addRow(visual: icon, title: p.message, subtitle: p.fix, trailing: nil, titleLines: 3, subtitleLines: 3)
+            addRow(visual: icon, title: p.message, subtitle: p.fix, trailing: nil, titleLines: 6, subtitleLines: 6)
             if let title = p.actionTitle, let action = p.action {
                 let b = GlassButton(title, style: .secondary, small: true) { [weak self] in self?.onProblemAction?(action) }
                 content.addFullWidth(buttonRow([b]))
@@ -288,10 +302,73 @@ final class HUDView: NSView {
         case .question(let text, let hint):
             // The accent, not the warning colour: a question is not a problem.
             let icon = UI.symbol(.question, size: 18, weight: .medium, tint: Brand.skyDeep, label: "Question")
-            addRow(visual: icon, title: text, subtitle: hint, trailing: nil, titleLines: 3)
+            addRow(visual: icon, title: text, subtitle: hint, trailing: nil, titleLines: 8)
         }
         setAccessibilityLabel(HUDView.spokenText(s))
     }
+
+    // MARK: - The conversation (ReplyViews.swift)
+
+    /// What the person said, at the top from the first step to the reply.
+    private func addHeard(_ heard: String?, lines: Int) {
+        guard let h = heard?.trimmingCharacters(in: .whitespacesAndNewlines), !h.isEmpty else { return }
+        let bubble = HeardBubble(h, width: (w - inset.left - inset.right) * 0.86, lines: lines)
+        content.addFullWidth(UI.hstack([UI.spacer(), bubble], spacing: 0, alignment: .top))
+    }
+
+    /// The text column of a short reply in the card.
+    private static let cardReplyWidth = cardWidth - cardInset.left - cardInset.right - textIndent
+
+    /// More than fits the card comfortably: it opens at the reading size.
+    static func needsReading(_ reply: String) -> Bool {
+        let line = ReplyText.height(ReplyText.attributed("x"), width: cardReplyWidth)
+        return ReplyText.height(ReplyText.attributed(reply), width: cardReplyWidth) > line * cardReplyLines + 24
+    }
+
+    /// A short reply, all of it: [✓] [text].
+    private func addReply(_ reply: String) {
+        let icon = UI.symbol(.check, size: 16, weight: .medium, tint: Palette.success, label: "Done")
+        let box = NSView()
+        box.translatesAutoresizingMaskIntoConstraints = false
+        box.addSubview(icon)
+        icon.translatesAutoresizingMaskIntoConstraints = false
+        NSLayoutConstraint.activate([
+            box.widthAnchor.constraint(equalToConstant: 22), box.heightAnchor.constraint(equalToConstant: 18),
+            icon.centerXAnchor.constraint(equalTo: box.centerXAnchor), icon.centerYAnchor.constraint(equalTo: box.centerYAnchor),
+        ])
+        let text = ReplyTextView(ReplyText.attributed(reply), width: HUDView.cardReplyWidth, maxHeight: .greatestFiniteMagnitude)
+        content.addFullWidth(UI.hstack([box, text], spacing: Space.m, alignment: .top))
+        replyView = text
+    }
+
+    /// A long reply: the whole width, scrolling when it is taller than the screen allows, and a
+    /// button row like the other cards'.
+    private func addLongReply(_ reply: String) {
+        let text = ReplyTextView(ReplyText.attributed(reply), width: w - inset.left - inset.right, maxHeight: maxReplyHeight)
+        content.addFullWidth(text)
+        replyView = text
+        let copy = GlassButton("Copy", style: .secondary, small: true)
+        copy.onPress = { [weak copy] in
+            HUDView.copy(reply)
+            copy?.title = "Copied"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.6) { copy?.title = "Copy" }
+        }
+        copy.setAccessibilityLabel("Copy the reply")
+        let close = GlassButton("Close", style: .secondary, small: true) { [weak self] in self?.onCloseReply?() }
+        close.setAccessibilityHelp("Or press Esc after clicking the text")
+        content.addFullWidth(buttonRow([copy, close]))
+    }
+
+    static func copy(_ reply: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(reply, forType: .string)
+    }
+
+    /// The reply on show, for Copy Reply in the right-click menu.
+    var shownReply: String? { if case .done(let r, _)? = state { return r }; return nil }
+
+    /// The long reply's words appear from the top down while the window opens.
+    func revealReply() { if isReading { replyView?.reveal() } }
 
     /// One row: [visual] [title / subtitle] [trailing]. Text is vertically centred against
     /// the visual for one-line states and top-aligned when it wraps.
@@ -514,7 +591,7 @@ final class HUDView: NSView {
         case .transcribing: return "Transcribing"
         case .acting(let step, _): return step
         case .confirming(let prompt, _): return "\(prompt). Say yes or no, or choose Confirm or Cancel."
-        case .done(let summary, _): return "Done. \(summary)"
+        case .done(let reply, _): return reply
         case .problem(let p): return [p.message, p.fix].compactMap { $0 }.joined(separator: " ")
         case .notice(let t, let d, _): return [t, d].compactMap { $0 }.joined(separator: ". ")
         case .question(let q, let hint): return "VeloDive asks: \(q) \(hint)"

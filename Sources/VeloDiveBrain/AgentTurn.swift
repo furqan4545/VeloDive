@@ -65,6 +65,9 @@ final class TurnState {
     var refused = 0
     var rejected = 0
     var said: [String] = []
+    /// A `say` was just read: the lines after it are the rest of the answer (AgentRun.continuesAnswer).
+    var saying = false
+    var sayTail: [String] = []
     var doneSummary: String??       // set when `done` was accepted
     var looked = false
     /// Every action this turn reported itself verified (read back / saw the change).
@@ -962,6 +965,20 @@ extension AgentRun {
             return
         }
         var trimmed = line.trimmingCharacters(in: .whitespaces)
+        // The lines after a `say` are the rest of that answer (a list, more paragraphs), until the
+        // next command.
+        if t.saying, !trimmed.isEmpty {
+            if AgentRun.continuesAnswer(trimmed) {
+                if t.said.isEmpty { t.sayTail.append(trimmed) }      // the say itself is still queued
+                else {
+                    t.said[t.said.count - 1] += "\n" + trimmed
+                    lastAnswer = t.said[t.said.count - 1]
+                    emit(.said(t.said[t.said.count - 1]))
+                }
+                return
+            }
+            t.saying = false
+        }
         // A thinking model that ignored think:false (or an old server) writes its reasoning in
         // <think>...</think> first. That block is not a command line: skip it like a fence.
         if t.inThinking || trimmed.hasPrefix("<think>") {
@@ -1072,6 +1089,7 @@ extension AgentRun {
                 pump(t)
                 return
             }
+            if case .action(.say) = c { t.saying = true }
             t.queue.append((trimmed, c))
             pump(t)
         }
@@ -1408,8 +1426,12 @@ extension AgentRun {
                 t.looked = true
                 next(false); return
             }
-            t.said.append(text)
-            emit(.said(text))
+            let whole = ([text] + t.sayTail).joined(separator: "\n")
+            t.sayTail = []
+            t.said.append(whole)
+            lastAnswerTurn = t.number
+            lastAnswer = whole
+            emit(.said(whole))
             history.append("say \(PlannerPrompt.clip(text, 80))")
             next(true); return
         case .look:
@@ -1939,11 +1961,20 @@ extension AgentRun {
         }
     }
 
+    /// What the person reads and hears at the end: the answer said in this turn, else the model's
+    /// own summary, else an answer said the turn before, else what was done.
+    private func closingText(_ summary: String?, _ t: TurnState) -> String {
+        if let answer = t.said.last { return answer }
+        if let s = summary ?? pendingDone.flatMap({ $0 }), !s.isEmpty { return s }
+        if lastAnswerTurn >= t.number - 1, let answer = lastAnswer { return answer }
+        return runSummary()
+    }
+
     /// Ends the run on a finish claim that needs no more checking.
     private func finishClaim(_ summary: String?, _ t: TurnState, acted: Bool) {
         // With a plan, `next` / `done` finishes the current step; the run ends after the last one.
         if advancePlanStep(summary ?? pendingDone.flatMap { $0 }) { return }
-        let text = summary ?? pendingDone.flatMap { $0 } ?? t.said.last ?? runSummary()
+        let text = closingText(summary, t)
         // A claim made without seeing anything (no picture, no elements) proves nothing.
         let blind = t.screenshot == nil && (!t.snapshot.axAvailable || t.snapshot.elements.isEmpty)
         if blind && actedEver && !acted {
@@ -2063,7 +2094,7 @@ extension AgentRun {
 
     /// A finish claim VeloDive couldn't confirm: one more turn with a fresh look decides.
     private func lookAgain(_ summary: String?, _ t: TurnState, acted: Bool) {
-        pendingDone = .some(summary ?? t.said.last ?? runSummary())
+        pendingDone = .some(closingText(summary, t))
         let what = config.screenSharing && sharingOff == nil ? "picture" : "element list"
         feedback.append("VeloDive could not confirm your last commands. Write done only if the \(what) shows the "
                         + "request is complete; otherwise write the commands that finish it.")
@@ -2279,6 +2310,17 @@ extension AgentRun {
         return q.count <= 300 ? q : nil
     }
 
+    /// After a `say`: more of the answer, not a command. Bullets and numbers always are ("- Open
+    /// Settings"), and so is a sentence; the model's commands are bare lowercase words.
+    static func continuesAnswer(_ line: String) -> Bool {
+        if line.range(of: #"^([-*•]|\d{1,2}[.)])\s+"#, options: .regularExpression) != nil { return true }
+        if line.hasPrefix("<") || line.hasPrefix("```") { return false }
+        guard CommandParser.startsCommand(line) else { return true }
+        guard let first = line.first, first.isUppercase else { return false }
+        let word = line.prefix { $0.isLetter }.lowercased()
+        return !["done", "next", "finish", "finished", "complete", "say", "check", "note", "thought"].contains(word)
+    }
+
     /// "check ok | run ls -1 x | grep -i y | done" → ["check ok", "run ls -1 x | grep -i y", "done"].
     /// After a run or type line, a " | " whose next word is not one of VeloDive's own (grep, head,
     /// wc, cat …) belongs to that line: a shell pipe, or text that holds one. Inside a run line's
@@ -2485,8 +2527,13 @@ extension AgentRun {
 
     /// The run's summary when the model wrote a bare `done`: what it did, in plain words
     /// ("Opened TextEdit, then typed “I am Ali”"), not command lines.
+    /// One or two actions read well; a chain of them, or a command line, doesn't ("Typed “…”, then
+    /// pressed ⇥, then clicked"): then the request itself, which is what got done.
     func runSummary() -> String {
-        return doneParts.isEmpty ? "Done" : AgentRun.joinSummary(doneParts)
+        guard !doneParts.isEmpty else { return "Done" }
+        let did = AgentRun.joinSummary(doneParts)
+        let plain = doneParts.count <= 2 && !did.contains("Running “") && did.count <= 120
+        return plain ? did : "Done: \(PlannerPrompt.clip(PlannerPrompt.oneLine(config.text), 220))"
     }
 
     /// The person a messaging request names: "text mom I'm late" -> "mom", "send a message to

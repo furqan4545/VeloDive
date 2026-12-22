@@ -62,7 +62,7 @@ extension VeloDiveAppController {
             return
         }
         acknowledging = false
-        sp.speak(text, voice: settings.talkBackVoice)
+        sp.speak(SpokenText.forVoice(text), voice: settings.talkBackVoice)      // numbers in words
     }
 
     func stopSpeaking() {
@@ -112,17 +112,34 @@ extension VeloDiveAppController {
     func speakRunResult(success: Bool, summary: String) {
         guard mayTalkBack else { return }
         if success, let q = lastAsked, !q.isEmpty { speakReply(q); return }
-        if success, let s = lastSaid, !s.isEmpty { speakReply(s); return }
         if success {
-            // "Opened Safari" is worth hearing; a long list of steps is not.
-            // Never a command line read aloud (live 22 Dec: "Running mkdir -p $HOME/Desktop/…" was
-            // spoken as gibberish at the end of the clean-up).
-            let words = summary.split(separator: " ").count
-            let commandLike = summary.contains("$") || summary.contains("/") || summary.contains("“") || summary.hasPrefix("Running ")
-            speakReply(!summary.isEmpty && words <= 12 && !commandLike ? summary : "Done.")
+            let reply = summary.isEmpty ? (lastSaid ?? "Done.") : summary
+            speakReply(VeloDiveAppController.spokenPart(reply, onScreen: settings.showHUD))
             return
         }
         speakReply(VeloDiveAppController.firstSentence(summary.isEmpty ? "That didn't work." : summary))
+    }
+
+    /// What is said of a reply: all of it up to ~45 words, else its first sentences, and that the
+    /// rest is on screen. Never a command line (live 22 Dec: "Running mkdir -p $HOME/Desktop/…" was
+    /// spoken as gibberish at the end of the clean-up).
+    static func spokenPart(_ reply: String, onScreen: Bool) -> String {
+        let t = reply.trimmingCharacters(in: .whitespacesAndNewlines)
+        let commandLike = t.hasPrefix("Running ") || ["$HOME", "/Users/", "~/", "mkdir ", " && "].contains(where: t.contains)
+        guard !t.isEmpty, !commandLike else { return "Done." }
+        func count(_ s: String) -> Int { s.split(whereSeparator: { $0.isWhitespace }).count }
+        guard count(t) > 45 else { return t }
+        var said = "", rest = t[...]
+        while let r = rest.range(of: #"[.!?:](\s+|$)|\n+"#, options: .regularExpression) {
+            let next = String(rest[..<r.upperBound])
+            if !said.isEmpty, count(said) + count(next) > 45 { break }
+            said += next
+            rest = rest[r.upperBound...]
+            if count(said) >= 45 { break }
+        }
+        if said.isEmpty { said = t.split(whereSeparator: { $0.isWhitespace }).prefix(40).joined(separator: " ") + "." }
+        said = said.trimmingCharacters(in: .whitespacesAndNewlines)
+        return onScreen && !rest.isEmpty ? said + "\nThe rest is on your screen." : said
     }
 
     /// "Stopped because you said no: Send it? More text" -> its first sentence, at most 25 words.

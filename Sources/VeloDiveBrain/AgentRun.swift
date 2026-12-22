@@ -239,6 +239,9 @@ final class AgentRun {
     var judgeRejections = 0
     /// The turn whose claim VeloDive's ✗ already blocked once (the same claim again is believed).
     var claimBlockedFor = -1
+    /// The last answer the model said, and in which turn (a bare `done` in the next one ends on it).
+    var lastAnswer: String?
+    var lastAnswerTurn = -10
     /// How many finish claims the app's facts refused: from the third, the model is believed (a
     /// wrong check must never trap a run).
     var factsRefusals = 0

@@ -49,6 +49,10 @@ enum Brand {
     }
     /// The rim of a picked card or chip: sky, or a deeper sky under Increase Contrast (4.8:1).
     static var selectedRim: NSColor { increaseContrast ? rgb(0x2F6FAE) : sky }
+    /// The bubble with the person's own words in the listening window (label text on it: 9:1 or more).
+    static let heardFill = NSColor(name: nil) { a in
+        isDark(a) ? rgb(0x72B5EC, 0.26) : rgb(0x72B5EC, 0.30)
+    }
     /// Solid ground behind everything when Reduce Transparency is on (and in --render-ui).
     static let solidGround = NSColor(name: nil) { a in
         isDark(a) ? rgb(0x161C26) : rgb(0xF7F6F3)

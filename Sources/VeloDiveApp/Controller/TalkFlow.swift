@@ -621,9 +621,11 @@ extension VeloDiveAppController {
             }
         }
         hud.view.onClick = { [weak self] in
-            guard let self = self, let s = self.hud.view.state, s.isFinal else { return }
+            // A click on a long reply is someone reading it: Close (or Esc) closes that one.
+            guard let self = self, let s = self.hud.view.state, s.isFinal, !self.hud.view.isReading else { return }
             self.hud.hide()
         }
+        hud.holdsOpen = { [weak self] in self?.isSpeaking ?? false }
         // Right-click › Hide This Window: off until turned on again in Settings › General
         // (questions and problems still show).
         hud.onHideWindow = { [weak self] in
