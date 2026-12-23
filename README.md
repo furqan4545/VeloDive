@@ -12,6 +12,11 @@ screenshots, and the names and text of files VeloDive looks at go to that compan
 **[⬇ Download VeloDive for Mac](https://github.com/furqan4545/VeloDive/releases/latest/download/VeloDive.dmg)**
 (macOS 10.15 or later, Apple silicon and Intel; signed and notarized by Apple). It updates itself.
 
+**Website:** [velodive.com](https://velodive.com) · **Guides:** [all guides](https://velodive.com/blog) ·
+[VeloDive vs Skydive](https://velodive.com/blog/velodive-vs-openai-skydive) ·
+[free Skydive alternatives](https://velodive.com/blog/openai-skydive-alternatives) ·
+[control a Mac by voice](https://velodive.com/blog/control-mac-with-voice)
+
 <p align="center">
   <img src="docs/media/onboarding.gif" width="560" alt="VeloDive's setup window, step by step">
 </p>
