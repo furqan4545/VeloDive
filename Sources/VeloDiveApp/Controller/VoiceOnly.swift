@@ -15,15 +15,13 @@ extension VeloDiveAppController {
 
     /// Whether a hands-free phrase is the person's: done(true) acts on it. Main queue in and out.
     /// Off, not learned yet, or a phrase too short to tell: it goes through (a "stop" must not be lost).
-    /// `soFar`: the phrase is still going on (only whether "Listening" may show hangs on it), so it isn't logged.
-    func voiceAllows(_ samples: [Float], soFar: Bool = false, _ done: @escaping (Bool) -> Void) {
+    func voiceAllows(_ samples: [Float], _ done: @escaping (Bool) -> Void) {
         guard settings.voiceOnlyMine, let voice = deps.voice, let print = settings.voicePrint else {
             done(true)
             return
         }
         let strictness = settings.voiceStrictness
         let seconds = SpeechGate.seconds(samples)
-        let quiet = soFar
         DispatchQueue.global(qos: .userInitiated).async {
             let t0 = nowMillis()
             let v = voice.voiceprint(samples)
@@ -31,7 +29,6 @@ extension VeloDiveAppController {
             let problem = v == nil ? voice.problem : nil
             DispatchQueue.main.async { [weak self] in
                 guard let v = v else {
-                    if quiet { done(true); return }
                     Log.info(String(format: "voice: couldn't check a %.1f s phrase (%@); acting on it", seconds,
                                     problem ?? "too short"), "handsfree")
                     if let p = problem { self?.store.voiceNote = p }
@@ -40,11 +37,32 @@ extension VeloDiveAppController {
                 }
                 let match = VoicePrintMath.similarity(v, print)
                 let need = VoiceGateRule.threshold(strictness, seconds: seconds)
-                if quiet { done(match >= need); return }
                 Log.info(String(format: "voice: %@ %.1f s phrase (match %.2f, needs %.2f, %@, %d ms)",
                                 match >= need ? "your voice," : "ignored a", seconds, match, need,
                                 strictness.rawValue, ms), "handsfree")
                 done(match >= need)
+            }
+        }
+    }
+
+    enum VoiceSoFar { case mine, perhaps, other }
+
+    /// The same for a phrase that is still going on (only whether "Listening" shows hangs on it; not logged). A short
+    /// piece has a lower bar than the whole phrase will have, so a voice that only passes that one is "perhaps":
+    /// a similar voice on the TV would open the window and then be thrown away.
+    func voiceSoFar(_ samples: [Float], _ done: @escaping (VoiceSoFar) -> Void) {
+        guard settings.voiceOnlyMine, let voice = deps.voice, let print = settings.voicePrint else {
+            done(.mine)
+            return
+        }
+        let strictness = settings.voiceStrictness
+        DispatchQueue.global(qos: .userInitiated).async {
+            let v = voice.voiceprint(samples)
+            DispatchQueue.main.async {
+                guard let v = v else { done(.mine); return }      // can't tell: the phrase will be acted on too
+                let match = VoicePrintMath.similarity(v, print)
+                if match >= VoiceGateRule.threshold(strictness, seconds: 60) { done(.mine) }
+                else { done(match >= VoiceGateRule.threshold(strictness, seconds: SpeechGate.seconds(samples)) ? .perhaps : .other) }
             }
         }
     }

@@ -28,7 +28,7 @@ import VeloDiveShared
 final class HandsFreeListener: ContinuousListening {
     var onLevel: ((Float) -> Void)?
     var onSpeechStart: (() -> Void)?
-    var onSoFar: (([Float]) -> Void)?
+    var onSoFar: (([Float], Bool) -> Void)?
     var onUtterance: (([Float]) -> Void)?
 
     private let audioQueue = DispatchQueue(label: "com.velodive.speech.handsfree.mic", qos: .userInteractive)
@@ -480,10 +480,10 @@ final class HandsFreeListener: ContinuousListening {
                     guard let self = self, self.isLive(e) else { return }
                     self.onSpeechStart?()
                 }
-            case .soFar(let samples):
+            case .soFar(let samples, let whole):
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self, self.isLive(e) else { return }
-                    self.onSoFar?(samples)
+                    self.onSoFar?(samples, whole)
                 }
             case .utterance(let samples, _, _, let reason):
                 let seconds = Double(samples.count) / AudioAnalysis.sampleRate

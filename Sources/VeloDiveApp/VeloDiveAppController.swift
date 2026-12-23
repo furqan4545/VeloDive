@@ -199,8 +199,11 @@ public final class VeloDiveAppController: NSObject {
     var handsFreeShowsListening = false
     /// Counts phrases (a new one starts, or this one ends), so a look at an old one never opens the window.
     var handsFreePhrase = 0
-    /// When the look at the phrase going on began (0 = none running).
+    /// When the look now waiting for its answer began (0 = none), and no new one before then (slow speech model).
     var handsFreeLookAt: Double = 0
+    var handsFreeNoLookUntil: Double = 0
+    /// The last look at this phrase heard a voice that may be the person's (VoiceSoFar.perhaps).
+    var handsFreePerhaps = false
     #if DEBUG
     /// HandsFreeCheck: told every state the window would show, in place of showing it.
     var hudTrace: ((HUDState) -> Void)?

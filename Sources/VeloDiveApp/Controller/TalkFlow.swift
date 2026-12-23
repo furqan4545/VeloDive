@@ -375,6 +375,7 @@ extension VeloDiveAppController {
     func transcriptionEnded(_ token: Int) {
         guard let a = activeTranscription, a.token == token else { return }
         activeTranscription = nil
+        handsFreeLookAt = 0      // a hands-free look before it was answered, or cancelled by it
         transcribeWatchdog?.invalidate(); transcribeWatchdog = nil
         releaseRetiredEngines()
         // Hands-free phrases wait while push to talk transcribes (one transcription at a time).

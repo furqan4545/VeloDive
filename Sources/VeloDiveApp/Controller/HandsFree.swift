@@ -115,7 +115,7 @@ extension VeloDiveAppController {
             self?.deps.agent.prepare()
             self?.handsFreeSpeechStarted()
         }
-        l.onSoFar = { [weak self] samples in self?.handsFreeLook(samples) }
+        l.onSoFar = { [weak self] samples, whole in self?.handsFreeLook(samples, whole: whole) }
         l.onUtterance = { [weak self] samples in self?.handsFreeUtterance(samples) }
         do {
             try l.start()
@@ -292,13 +292,16 @@ extension VeloDiveAppController {
     private func handsFreeSpeechStarted() {
         handsFreeSpeechAt = nowMillis()
         handsFreePhrase += 1
+        handsFreePerhaps = false
     }
 
     /// The phrase so far, while it goes on: "Listening" shows once it is the person's voice (with Only Listen
     /// to My Voice on) and real words were understood in it, about a second after they start. Everything
     /// that is going to be thrown away stays out of sight. Whether the phrase is acted on is decided when it
-    /// ends (handsFreeUtterance), as ever.
-    private func handsFreeLook(_ soFar: [Float]) {
+    /// ends (handsFreeUtterance), as ever. `whole`: the sound still begins where the phrase does.
+    private func handsFreeLook(_ soFar: [Float], whole: Bool) {
+        // Each look needs new voiced sound: a quiet voice goes on, though the meter doesn't call it loud.
+        if handsFreeShowsListening { handsFreeLastLoud = nowMillis() }
         let phrase = handsFreePhrase
         // A run's steps or its question stay on screen; what's said is handled when it ends.
         let wanted: () -> Bool = { [weak self] in
@@ -308,20 +311,28 @@ extension VeloDiveAppController {
                 // Finished phrases and push to talk go first at the voice model.
                 && !self.handsFreeBusy && self.handsFreeQueue.isEmpty && self.activeTranscription == nil
         }
-        // One look at a time (an engine that was switched off under one never answers).
+        // One look at a time: they would queue up in front of the finished phrase. (An engine that was switched
+        // off under one never answers it.)
         let t0 = nowMillis()
-        guard wanted(), t0 - handsFreeLookAt > 3_000, SpeechGate.check(soFar) == .speech else { return }
+        guard wanted(), handsFreeLookAt == 0 || t0 - handsFreeLookAt > 20_000, t0 > handsFreeNoLookUntil,
+              SpeechGate.check(soFar) == .speech else { return }
         handsFreeLookAt = t0
-        voiceAllows(soFar, soFar: true) { [weak self] mine in
-            guard let self = self else { return }
-            guard mine, wanted(), let engine = self.engine else {
-                if self.handsFreeLookAt == t0 { self.handsFreeLookAt = 0 }
+        voiceSoFar(soFar) { [weak self] voice in
+            guard let self = self, self.handsFreeLookAt == t0 else { return }
+            let sure = voice == .mine || (voice == .perhaps && self.handsFreePerhaps)
+            if phrase == self.handsFreePhrase { self.handsFreePerhaps = voice != .other }
+            guard sure, wanted(), let engine = self.engine else {
+                self.handsFreeLookAt = 0
                 return
             }
+            let t1 = nowMillis()
             engine.transcribe(samples: soFar) { [weak self] result in
                 guard let self = self else { return }
                 if self.handsFreeLookAt == t0 { self.handsFreeLookAt = 0 }
-                guard wanted(), case .success(let raw) = result, self.wordsForVeloDive(raw) else { return }
+                // A slow model has no time to spare for looks: the person's request comes first.
+                let took = nowMillis() - t1
+                if took > 800 { self.handsFreeNoLookUntil = nowMillis() + took * 10 }
+                guard wanted(), case .success(let raw) = result, self.wordsForVeloDive(raw, whole: whole) else { return }
                 Log.info(String(format: "hands-free: your words, %.1f s in; the window shows (looked for %d ms)",
                                 SpeechGate.seconds(soFar), Int(nowMillis() - t0)), "handsfree")
                 self.showHandsFreeListening(hint: nowMillis() < self.handsFreeWakeArmedUntil
@@ -332,14 +343,17 @@ extension VeloDiveAppController {
 
     /// Whether the words understood so far would be taken as a request if the phrase ended here: the same rules
     /// as handleHandsFreeTranscript, but one word isn't enough yet (a sentence goes on, a noise doesn't).
-    private func wordsForVeloDive(_ raw: String) -> Bool {
+    private func wordsForVeloDive(_ raw: String, whole: Bool) -> Bool {
         var text = SpeechGate.cleanTranscript(raw)
         let wake = settings.wakeWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        let needsName = !wake.isEmpty && nowMillis() >= handsFreeWakeArmedUntil
+        // The name counts at the start of the phrase only, and an answer without it is short.
+        if needsName, !whole { return false }
         if let rest = HandsFreeText.strippingWakeWord(wake.isEmpty ? "VeloDive" : wake, from: text) {
             if SpeechGate.normalize(rest).isEmpty { return !text.isEmpty }   // the name: "Say what you want" comes next
             text = rest
-        } else if !wake.isEmpty, nowMillis() >= handsFreeWakeArmedUntil, !questionIsFresh || handsFreeBypassUsed {
-            return false   // with a wake word, talk around the Mac shows nothing until the word is heard
+        } else if needsName {
+            return false   // with a wake word, nothing shows until it is heard (a question on screen stays)
         }
         return SpeechGate.normalize(text).split(separator: " ").count >= 2 && whyIgnored(text) == nil
     }
@@ -476,6 +490,7 @@ extension VeloDiveAppController {
                 self.handsFreeEngineInUse = nil
                 self.releaseRetiredEngines()
             }
+            self.handsFreeLookAt = 0      // a look before it was answered, or cancelled by it
             // Push to talk or a stop replaced it (they already cleared `busy`).
             guard gen == self.handsFreeGeneration else { return }
             self.handsFreeBusy = false
@@ -496,7 +511,8 @@ extension VeloDiveAppController {
             }
         }
         // An engine unloaded under a transcription never answers: skip the phrase, don't stall.
-        let limit = max(8, 4 + seconds * 1.5)
+        // (A look still being worked on goes first.)
+        let limit = max(8, 4 + seconds * 1.5) + (handsFreeLookAt > 0 ? 8 : 0)
         handsFreeWatchdog?.invalidate()
         handsFreeWatchdog = Timer.scheduledTimer(withTimeInterval: limit, repeats: false) { _ in
             Log.error("hands-free: no transcription after \(Int(limit)) s; skipping that phrase", "handsfree")

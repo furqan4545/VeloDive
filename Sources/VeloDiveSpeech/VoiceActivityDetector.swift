@@ -64,7 +64,8 @@ enum VADEvent {
     /// (absolute index in the stream, before pre-roll).
     case speechStart(sample: Int)
     /// The phrase that is going on, up to now (its last 2.5 s at most, pre-roll included).
-    case soFar(samples: [Float])
+    /// `whole`: nothing was cut off, so it still begins where the phrase does.
+    case soFar(samples: [Float], whole: Bool)
     /// A finished phrase (pre-roll included). Indices are absolute stream positions.
     case utterance(samples: [Float], startSample: Int, endSample: Int, reason: VADEndReason)
     /// Speech that started but was too short to be a phrase.
@@ -204,7 +205,8 @@ final class VoiceActivityDetector {
                       (voicedFrames - voicedAtLook) * config.frameMillis >= config.lookNewVoicedMillis {
                 nextLook = position + config.samples(config.lookMillis)
                 voicedAtLook = voicedFrames
-                emit(.soFar(samples: Array(phrase.suffix(config.samples(config.lookKeepMillis)))))
+                let keep = config.samples(config.lookKeepMillis)
+                emit(.soFar(samples: Array(phrase.suffix(keep)), whole: phrase.count <= keep))
             }
             return
         }

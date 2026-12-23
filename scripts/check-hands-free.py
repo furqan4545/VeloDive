@@ -84,7 +84,11 @@ def main():
         write(mine, said("mine", "I usually check my messages in the morning, and then I start with the work that matters most. "
                                  "The quick brown fox jumps over the lazy dog near the river bank."))
         ask = said("ask", "Open Safari and go to the weather page for tomorrow.")
+        said_mac = os.path.join(tmp, "woman.aiff")      # another woman: one of macOS's own voices
+        subprocess.run(["say", "-v", "Samantha", "-o", said_mac, "Welcome back everyone. Today we are looking at the five best cameras you can buy this year."], check=True)
+        woman = read(said_mac)
         named = said("named", "VeloDive, open Safari and go to the weather page.")
+        middle = said("middle", "Yesterday I was telling my friend about VeloDive and how it opens every app for me.")
         other = said("other", "Welcome back to the channel everyone. Today we are looking at the five best cameras you can buy this year.", man=True)
         typing = read(option("--typing")) if option("--typing") else clicks(5, 0.16, 0.25)
 
@@ -94,6 +98,9 @@ def main():
             ("typing, any voice counts", typing[:5 * RATE], False, None, None, False),
             ("knocks on the desk", clicks(4, 0.7, 0.8), True, None, None, False),
             ("somebody else talks", quiet(0.5) + other, True, None, None, False),
+            ("another woman talks", quiet(0.5) + woman, True, None, None, False),
+            ("the person asks very quietly", quiet(0.5) + [v * 0.05 for v in ask], True, None, (0.5, 2.8), True),
+            ("the wake word in the middle of talk", quiet(0.5) + middle, True, "VeloDive", None, False),
             ("the person says um", quiet(0.5) + said("um", "Um."), True, None, None, False),
             ("the person asks", quiet(0.5) + ask, True, None, (0.5, 2.3), True),
             ("any voice counts, somebody asks", quiet(0.5) + ask, False, None, (0.5, 2.3), True),
@@ -117,7 +124,7 @@ def main():
             ok = ok and any(l.startswith("asked") for l in lines) == asks and not (shows and any(l.startswith("gone") for l in lines))
             return ok, name, "; ".join(lines) or "nothing shown, nothing asked" + (r.stderr[-300:] if r.returncode else "")
 
-        with concurrent.futures.ThreadPoolExecutor(5) as pool:
+        with concurrent.futures.ThreadPoolExecutor(6) as pool:
             results = list(pool.map(run, cases))
         for ok, name, what in results:
             print(("ok   " if ok else "BAD  ") + name + ": " + what)
