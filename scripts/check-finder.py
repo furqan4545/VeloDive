@@ -47,6 +47,8 @@ def run():
     t=talk("find the invoices from last month","the roof one"); check("by month",sorted(t[0]["files"])==["Invoice 0041.txt","Invoice 0042.txt"],t[0]); check("by what it's about",opened(t[1]).endswith("0042.txt"),t[1])
     t=talk("find the invoice for Glow Studio"); check("by the client's name",t[0]["files"]==["Invoice 0041.txt"],t[0])
     t=talk("find the invoice for the beauty client from last month"); check("by what is written inside","Invoice 0041.txt" in t[0]["files"][:1],t[0])
+    t=talk("find the rental agreement","yes"); check("the voice says no file name",t[0]["aloud"]=="I found it. Should I open it?" and t[1]["aloud"]=="Opened it.",t)
+    t=talk("find meeting notes","show me all of them"); check("all of them, not the next few",len(t[1]["files"])>24 and "all" in t[1]["asked"],(len(t[1]["files"]),t[1]["asked"]))
     t=talk("find the rental agreement","yes"); check("found, asks",t[0]["asked"].endswith("?") and t[0]["files"]==["Rental Agreement.txt"],t[0]); check("yes opens it",opened(t[1]).endswith("Rental Agreement.txt"),t[1])
     t=talk("find invoice","click:2"); check("a click opens that one",len(t[0]["files"])>2 and opened(t[1]).endswith(t[0]["files"][1]),t)
     t=talk("find invoice","point:3","open this one"); check("pointing",opened(t[1]).endswith(t[0]["files"][2]) if len(t[0]["files"])>2 else False,t)

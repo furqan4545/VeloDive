@@ -142,6 +142,8 @@ public struct FileFindings {
     public var total = 0
     /// true: they fit everything that was asked. false: nothing did, and these are the closest names.
     public var fits = false
+    /// The others that fit, when looking for the name again wouldn't find them (they have it written inside).
+    public var rest: [FoundFile] = []
     /// The first one fits and stands out: nothing else could be meant.
     public var clear = false
     /// What was asked for but had to be let go to find these ("PNG", "Downloads", "November"), in the person's kind of words.

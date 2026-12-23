@@ -146,6 +146,7 @@ final class RunHookedAgent: AgentRunning {
     func quickPicksChanged() { inner.quickPicksChanged() }
     func choose(file path: String) { inner.choose(file: path) }
     func pointAt(file path: String?) { inner.pointAt(file: path) }
+    func aloud(_ reply: String, to said: String, done: @escaping (String) -> Void) { inner.aloud(reply, to: said, done: done) }
     func setModels(planner: LLMClient?, vision: LLMClient?) { inner.setModels(planner: planner, vision: vision) }
     var memoryStatus: String { return inner.memoryStatus }
     func memoryReadableFile() -> URL? { return inner.memoryReadableFile() }
@@ -236,7 +237,7 @@ if CommandLine.arguments.contains("--install-voice-pack") {
 #endif
 
 #if DEBUG
-// --check-hands-free <sound> --model <file> [--mine <sound>] [--wake <word>]: when the listening window would show for a
+// --check-hands-free <sound> --model <file> [--mine <sound>] [--wake <word>] [--speaking <text>]: when the listening window would show for a
 // recording played in place of the microphone (Testing/HandsFreeCheck.swift). Prints one line for each thing that happens.
 if let i = CommandLine.arguments.firstIndex(of: "--check-hands-free") {
     func value(_ flag: String) -> String? {
@@ -259,7 +260,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--check-hands-free") {
         inputGuard: ControlModule.makeInputGuard(), screen: screen,
         makeListener: { SpeechModule.makeListener(playing: played) }, voice: SpeechModule.voiceMatcher)
     let lines = HandsFreeCheck.run(deps: deps, model: model, seconds: Double(played.count) / 16_000 + 3,
-                                   mine: sound(value("--mine")), wake: value("--wake"))
+                                   mine: sound(value("--mine")), wake: value("--wake"), speaking: value("--speaking"))
     print(lines.joined(separator: "\n"))
     SpeechModule.prepareForExit()
     exit(0)

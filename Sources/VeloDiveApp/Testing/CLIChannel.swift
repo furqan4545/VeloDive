@@ -266,6 +266,7 @@ final class CLIChannel {
             case .needsConfirmation(let prompt, _): record.add("confirm", prompt)
             case .said(let s): record.add("said", s)
             case .asked(let s): record.add("asked", s)
+            case .aloud: break
             case .answered(let s, let offer): record.add("answered", s + " " + offer)
             case .files(let files, let more): record.add(files: files.map(\.path), more: more)
             case .timing(let label, let ms): record.add("timing", label, ms: ms)

@@ -121,6 +121,21 @@ enum FileBrain {
         return p.isEmpty ? "anything" : p.joined(separator: " | ")
     }
 
+    // MARK: - The list on the screen
+
+    /// Words that came right after a list of files, and that the code can't place: about the list itself, or not?
+    static let listSystem = """
+    A Mac assistant found files for a person and shows them in a list on the screen. You get what it looked for, \
+    how many there are, and what the person says next. Reply with one word:
+    LIST: they want to see the found files: all of them, the rest of them, or the same list again
+    OTHER: anything else: one of the files opened or read, something done with the files, a question about them, \
+    other files looked for, or something that has nothing to do with them
+    """
+
+    static func listPrompt(said: String, looked: String, total: Int, shown: Int) -> String {
+        return "It looked for: \(line(looked))\nFound: \(total) files, \(shown == total ? "all of them in the list" : "\(shown) of them in the list")\nThe person says: \"\(PlannerPrompt.oneLine(said))\""
+    }
+
     // MARK: - What a file says
 
     struct Answer {

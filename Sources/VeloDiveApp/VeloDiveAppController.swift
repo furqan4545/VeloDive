@@ -110,6 +110,16 @@ public final class VeloDiveAppController: NSObject {
     var lastSaid: String?
     /// The question this run ended with (shown until the person answers or 30 s pass).
     var lastAsked: String?
+    /// What the voice says in place of it, and the same for a reply still to come (AgentEvent.aloud).
+    var lastAloud: String?
+    var nextAloud: String?
+    /// Bumped by everything that makes the voice stop: a line still being written for it isn't said any more.
+    var aloudID = 0
+    /// What the voice is saying or said last (words only), and when it ended.
+    var spoken = ""
+    var spokenUntil = 0.0
+    /// When "stop" ended it, while the person was still saying so.
+    var readingStoppedAt = 0.0
     /// What a file says, above that question (AgentEvent.answered); nil = the run only asked, or said something.
     var lastAnswer: String?
     /// The files this run answers or asks about (AgentEvent.files); nil = it sent none.

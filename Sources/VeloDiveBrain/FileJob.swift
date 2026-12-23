@@ -111,12 +111,13 @@ extension AgentRun {
             usually()
         }
         wasAboutFiles = true
-        if decideFiles(otherwise) { return true }
+        if decideAboutShown(otherwise) || aboutTheList({ [weak self] in if self?.decideNew(otherwise) == false { otherwise() } }) || decideNew(otherwise) { return true }
         wasAboutFiles = false
         return false
     }
 
-    private func decideFiles(_ otherwise: @escaping () -> Void) -> Bool {
+    /// The files on show: a click, "the second one", "it's from November".
+    private func decideAboutShown(_ otherwise: @escaping () -> Void) -> Bool {
         let talk = FileTalk.shared, now = Date()
         // A row was clicked. While its list is what is on show, that answers "Which one?"; otherwise it only opens.
         if let f = talk.takeChosen() {
@@ -156,7 +157,13 @@ extension AgentRun {
                 return true
             }
         }
-        guard let r = FileRequest.parse(config.text, now: now, isApp: AgentRun.isAppOrSite) else { return false }
+        return false
+    }
+
+    /// A request about files by itself.
+    private func decideNew(_ otherwise: @escaping () -> Void) -> Bool {
+        let talk = FileTalk.shared
+        guard let r = FileRequest.parse(config.text, now: Date(), isApp: AgentRun.isAppOrSite) else { return false }
         // Right after a cut-off request or VeloDive's own question, only words that are a whole
         // request about a file by themselves; the rest is for the understanding step.
         if config.cutOff != nil, !(r.clear && r.understood && r.order) { return false }
@@ -225,7 +232,7 @@ extension AgentRun {
             if r.clear, !r.weak, r.understood, r.search.about.isEmpty, !f.fits, (f.files.first?.fit ?? 0) < FileJob.closeEnough {
                 let inside = FileJob.written(r.search, r.search.words)
                 if let best = inside.first, inside.count <= 40 {
-                    f.files = Array(inside.prefix(r.many ? 40 : 12)); f.total = inside.count; f.fits = true; f.clear = inside.count == 1
+                    f.files = Array(inside.prefix(r.many ? 40 : 12)); f.rest = Array(inside.dropFirst(f.files.count)); f.total = inside.count; f.fits = true; f.clear = inside.count == 1
                     say = inside.count == 1 ? "No file is called that, but “\(best.name)” in \(best.place) has it written inside."
                         : "No file is called that, but \(inside.count) have it written inside."
                 }
@@ -277,7 +284,9 @@ extension AgentRun {
             if !f.clear || r.want == .find && r.question == nil && r.then == nil {
                 FileTalk.shared.show([best], for: r, offered: true)
                 doneParts.append("found \(best.path)")
-                ask("\(say ?? "I found “\(best.name)” in \(whereabouts(best, f)).") \((r.question ?? r.then) != nil ? "Is that the one?" : best.isFolder ? "Open it?" : "Should I open it?")", [best], more: 0)
+                let q = (r.question ?? r.then) != nil ? "Is that the one?" : best.isFolder ? "Open it?" : "Should I open it?"
+                ask("\(say ?? "I found “\(best.name)” in \(whereabouts(best, f)).") \(q)", [best], more: 0,
+                    aloud: "\(say == nil ? "I found it." : "No file is called that, but one has it written inside.") \(q)")
             } else {
                 FileTalk.shared.show([best], for: FileJob.plain(r))
                 use(best, want: r.want, question: r.question, then: r.then, clicked: false, otherwise)
@@ -293,16 +302,18 @@ extension AgentRun {
             all(meant, r, otherwise)
             return
         }
-        FileTalk.shared.show(f.files, for: r, offered: f.files.count == 1)
+        FileTalk.shared.show(f.files, for: r, offered: f.files.count == 1, total: f.total, rest: f.rest)
         doneParts.append("found \(f.total) files, like \(best.path)")
         let line: String
+        var aloud: String?
         if f.fits {
             line = "\(say ?? "I found \(f.total) \(plural(r.search.inWords())).")\(f.unfinished ? " I'm still going through your files for the first time, so there may be more." : "") Which one\(r.want == .read ? " should I read" : r.want == .open || r.many ? " should I open" : " do you mean")?"
         } else {
             let missing = f.letGo.isEmpty ? "I couldn't find \(r.search.inWords())." : "Nothing fits with \(f.letGo.joined(separator: " and "))."
+            if f.files.count == 1 { aloud = "\(say ?? missing)\(later) Did you mean this one?" }
             line = "\(say ?? missing)\(later) " + (f.files.count == 1 ? "Did you mean “\(best.name)” in \(whereabouts(best, f))?" : "Did you mean one of these?")
         }
-        ask(line, f.files, more: max(0, f.total - f.files.count))
+        ask(line, f.files, more: max(0, f.total - f.files.count), aloud: aloud)
     }
 
     // MARK: - With the AI's help
@@ -436,23 +447,62 @@ extension AgentRun {
             FileTalk.shared.show(files, for: r, seen: s.seen)
             ask("\(files.count) of them fit. Which one do you mean? You can say its number.", files, more: 0)
         case .more:
-            var next = s.request
-            next.search.limit = s.seen.count + 24
-            step(.findFiles(next.search.inWords()))
-            DispatchQueue.global(qos: .userInitiated).async { [weak self] in
-                let f = FileJob.finder.search(next.search)
-                DispatchQueue.main.async {
-                    guard let self = self, !self.finished else { return }
-                    let new = Array(f.files.filter { !s.seen.contains($0.path) }.prefix(24))
-                    guard !new.isEmpty else { self.ask("That's all of them. Which one do you mean?", s.files, more: 0); return }
-                    FileTalk.shared.show(new, for: s.request, seen: s.seen)
-                    self.ask("Here are \(new.count) more. Which one do you mean?", new, more: max(0, f.total - s.seen.count - new.count))
-                }
-            }
+            showMore(s, all: false)
         case .none:
             FileTalk.shared.refuse()
             ask("OK, none of those. Tell me another word from its name, what kind of file it is, or when you last had it open.", [], more: 0)
         }
+    }
+
+    /// The next ones of a list, or all of them at once ("show me all the files you found").
+    private func showMore(_ s: FileTalk.Shown, all: Bool) {
+        var next = s.request
+        next.search.limit = all ? max(s.total, s.seen.count + 24) : s.seen.count + 24
+        step(.findFiles(next.search.inWords()))
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            // Those found by what is written in them don't come back by name.
+            let f = s.rest.isEmpty ? FileJob.finder.search(next.search) : FileFindings()
+            let found = s.rest.isEmpty ? f.files : s.rest, total = s.rest.isEmpty ? f.total : s.total
+            DispatchQueue.main.async {
+                guard let self = self, !self.finished else { return }
+                let unseen = found.filter { !s.seen.contains($0.path) }
+                if all {
+                    // After "show more" the list has only the last ones: all of them means the first ones too.
+                    let list = s.rest.isEmpty && f.fits ? found : s.files + unseen
+                    FileTalk.shared.show(list, for: s.request, seen: s.seen, total: total)
+                    self.ask(unseen.isEmpty ? "I've already listed all \(list.count) files I found. Which one do you mean?"
+                             : "Here are all \(list.count) files I found. Which one do you mean?", list, more: max(0, total - list.count))
+                    return
+                }
+                let new = Array(unseen.prefix(24))
+                guard !new.isEmpty else { self.ask("That's all of them. Which one do you mean?", s.files, more: 0); return }
+                let left = max(0, total - s.seen.count - new.count)
+                FileTalk.shared.show(new, for: s.request, seen: s.seen, total: total, rest: s.rest)
+                self.ask("Here are \(new.count) more. Which one do you mean?", new, more: left)
+            }
+        }
+    }
+
+    /// Words right after a list that the code can't place ("show me all the files you found"): the AI says in about a
+    /// second whether they are about that list. Until 23 Dec 2026 they went to the big model, which
+    /// took 47 s and wrote out the 8 names it had been told of 33. false: nothing to ask, go on.
+    private func aboutTheList(_ goOn: @escaping () -> Void) -> Bool {
+        guard let s = FileTalk.shared.onShow, FileTalk.shared.fresh, FileTalk.shared.one == nil, !s.refused, s.files.count > 1, config.cutOff == nil,
+              let client = config.planner, PlanGate.canPlan(client.model), PlannerPrompt.words(config.text).count <= 16,
+              InstantCommands.parse(config.text, context: .live()) == nil else { return false }
+        if let r = FileRequest.parse(config.text, now: Date(), isApp: AgentRun.isAppOrSite), r.clear, r.understood, r.order { return false }
+        emit(.thinking("Thinking"))
+        let t0 = nowMillis()
+        fileCall = FileBrain.answer(client, system: FileBrain.listSystem,
+                                    user: FileBrain.listPrompt(said: config.text, looked: s.request.search.inWords(), total: s.total, shown: s.seen.count),
+                                    maxTokens: 6) { [weak self] reply, _ in
+            guard let self = self, !self.finished else { return }
+            self.fileCall = nil
+            let list = reply?.uppercased().contains("LIST") == true
+            Log.info("files: words after a list are \(list ? "about the list" : "something else") (\(Int(nowMillis() - t0)) ms)", "files")
+            if list { self.settleAsNew(); self.showMore(s, all: true) } else { goOn() }
+        }
+        return true
     }
 
     /// More than one is meant: each is opened, or all of them go to the big model with what is to be done.
@@ -489,6 +539,7 @@ extension AgentRun {
             guard let one = left.popFirst() else {
                 let names = done.map { "“\($0.name)”" }
                 let line = "Opened " + (names.count > 1 ? names.dropLast().joined(separator: ", ") + " and " + names[names.count - 1] : names.first ?? "nothing") + "."
+                emit(.aloud(done.count == 1 ? "Opened it." : "Opened \(done.count) files."))
                 emit(.said(line))
                 finish(!done.isEmpty, line)
                 return
@@ -538,6 +589,7 @@ extension AgentRun {
             FileTalk.shared.use(f, opened: true)
             // Asked something no text can answer: at least the file is on the screen.
             let line = question != nil ? "I opened “\(f.name)”, but it has no text I can read." : "Opened “\(f.name)”, in \(FileTalk.shared.place(of: f))."
+            self.emit(.aloud(question != nil ? "I opened it, but it has no text I can read." : "Opened it."))
             self.emit(.said(line))
             self.finish(true, self.config.dryRun ? "Dry run: would open \(f.path)" : line)
         }
@@ -556,13 +608,14 @@ extension AgentRun {
                 r.want = want; r.question = question; r.then = then
                 if let n = new {
                     FileTalk.shared.show([n], for: r, offered: true)
-                    self.ask("“\(f.name)” isn't where it was. It's in \(n.place) now. Is that the one?", [n], more: 0)
+                    self.ask("“\(f.name)” isn't where it was. It's in \(n.place) now. Is that the one?", [n], more: 0, aloud: "It isn't where it was, but I found it again. Is that the one?")
                     return
                 }
                 let left = (others?.files ?? []).filter { $0.path != f.path && FileManager.default.fileExists(atPath: $0.path) }
                 guard !left.isEmpty else { self.finish(false, "“\(f.name)” isn't there any more. It was moved or deleted."); return }
                 FileTalk.shared.show(left, for: r, offered: left.count == 1, seen: others?.seen ?? [])
-                self.ask("“\(f.name)” isn't there any more. " + (left.count == 1 ? "Did you mean “\(left[0].name)” in \(left[0].place)?" : "Which of the others do you mean?"), left, more: 0)
+                self.ask("“\(f.name)” isn't there any more. " + (left.count == 1 ? "Did you mean “\(left[0].name)” in \(left[0].place)?" : "Which of the others do you mean?"), left, more: 0,
+                         aloud: "That file isn't there any more. " + (left.count == 1 ? "Did you mean this one?" : "Which of the others do you mean?"))
             }
         }
     }
@@ -608,19 +661,23 @@ extension AgentRun {
 
     private func answer(_ f: FoundFile, _ t: FileText, opened: Bool, question: String, t0: Double) {
         let here = opened ? "I opened “\(f.name)”" : "I found “\(f.name)” in \(FileTalk.shared.place(of: f))"
-        func end(_ line: String, ok: Bool = true) {
+        let aloud = opened ? "I opened it" : "I found it"
+        func end(_ line: String, ok: Bool = true, aloud: String? = nil) {
             emit(.files([f], more: 0))
+            if let a = aloud { emit(.aloud(a)) }
             emit(.said(line))
             finish(ok, line)
         }
         guard !t.text.isEmpty else {
             FileTalk.shared.use(f, opened: opened)
-            end("\(here), but I couldn't read it. \(t.problem ?? "There is no text in it.")")
+            let why = t.problem ?? "There is no text in it."
+            end("\(here), but I couldn't read it. \(why)", aloud: "\(aloud), but I couldn't read it. \(why)")
             return
         }
         guard let client = config.planner, PlanGate.canPlan(client.model) else {
             FileTalk.shared.use(f, opened: opened)
-            end("\(here). To answer questions about it I need an AI model: open Settings › AI Model to pick one.")
+            end("\(here). To answer questions about it I need an AI model: open Settings › AI Model to pick one.",
+                aloud: "\(aloud). To answer questions about it I need an AI model. You can pick one in Settings.")
             return
         }
         let limit = 6000
@@ -637,7 +694,8 @@ extension AgentRun {
             guard let a = reply.flatMap(FileBrain.parseAnswer) else {
                 Log.info("files: no answer from the AI (\(error ?? "empty reply"))", "files")
                 FileTalk.shared.use(f, text: start, opened: opened)
-                end("\(here) and read it, but the AI model didn't answer. Ask me again in a moment.")
+                end("\(here) and read it, but the AI model didn't answer. Ask me again in a moment.",
+                    aloud: "\(aloud) and read it, but the AI model didn't answer. Ask me again in a moment.")
                 return
             }
             self.doneParts.append("read \(f.path): \(PlannerPrompt.clip(PlannerPrompt.oneLine(a.text), 160))")
@@ -660,8 +718,10 @@ extension AgentRun {
     /// The place of the best one, told apart from another found file of the same name.
     private func whereabouts(_ best: FoundFile, _ all: FileFindings) -> String { FilePlaces.apart(all.files).first ?? best.place }
 
-    private func ask(_ q: String, _ files: [FoundFile], more: Int) {
+    /// aloud: what the voice says, when the question names a file.
+    private func ask(_ q: String, _ files: [FoundFile], more: Int, aloud: String? = nil) {
         if !files.isEmpty { emit(.files(files, more: more)) }
+        if let a = aloud { emit(.aloud(a)) }
         askUser(q)
     }
 

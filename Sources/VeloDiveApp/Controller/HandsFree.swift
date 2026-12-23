@@ -332,7 +332,18 @@ extension VeloDiveAppController {
                 // A slow model has no time to spare for looks: the person's request comes first.
                 let took = nowMillis() - t1
                 if took > 800 { self.handsFreeNoLookUntil = nowMillis() + took * 10 }
-                guard wanted(), case .success(let raw) = result, self.wordsForVeloDive(raw, whole: whole) else { return }
+                guard case .success(let raw) = result else { return }
+                // "Stop", while VeloDive is reading something out: at once.
+                if self.isSpeaking, phrase == self.handsFreePhrase, HandsFreeText.isStop(SpeechGate.cleanTranscript(raw, keepShortWords: true)) {
+                    self.stopSpeaking()
+                    self.readingStoppedAt = nowMillis()
+                }
+                guard wanted(), self.wordsForVeloDive(raw, whole: whole) else { return }
+                // Talking over VeloDive: it stops and listens.
+                if self.isSpeaking {
+                    Log.info("hands-free: the person cut in; the voice stops", "handsfree")
+                    self.stopSpeaking()
+                }
                 Log.info(String(format: "hands-free: your words, %.1f s in; the window shows (looked for %d ms)",
                                 SpeechGate.seconds(soFar), Int(nowMillis() - t0)), "handsfree")
                 self.showHandsFreeListening(hint: nowMillis() < self.handsFreeWakeArmedUntil
@@ -345,6 +356,7 @@ extension VeloDiveAppController {
     /// as handleHandsFreeTranscript, but one word isn't enough yet (a sentence goes on, a noise doesn't).
     private func wordsForVeloDive(_ raw: String, whole: Bool) -> Bool {
         var text = SpeechGate.cleanTranscript(raw)
+        if isOwnVoice(text) { return false }
         let wake = settings.wakeWord.trimmingCharacters(in: .whitespacesAndNewlines)
         let needsName = !wake.isEmpty && nowMillis() >= handsFreeWakeArmedUntil
         // The name counts at the start of the phrase only, and an answer without it is short.
@@ -545,6 +557,12 @@ extension VeloDiveAppController {
         var text = SpeechGate.cleanTranscript(raw, keepShortWords: true)
         let now = nowMillis()
 
+        if isOwnVoice(text) {
+            Log.info("hands-free: VeloDive's own voice; ignored", "handsfree")
+            endHandsFreeListeningUI()
+            return
+        }
+
         // 1. The wake word, when one is set.
         let wake = settings.wakeWord.trimmingCharacters(in: .whitespacesAndNewlines)
         let armed = now < handsFreeWakeArmedUntil
@@ -625,6 +643,15 @@ extension VeloDiveAppController {
             }
         }
 
+        // 3b. "Stop" while it reads something out is about that; what is on the screen stays.
+        if isSpeaking || now - readingStoppedAt < 3_000, HandsFreeText.isStop(text) {
+            readingStoppedAt = 0
+            Log.info("hands-free: stop reading", "handsfree")
+            endHandsFreeListeningUI()
+            stopSpeaking()
+            return
+        }
+
         // 4. Not a request (whyIgnored).
         let request = SpeechGate.cleanTranscript(text)
         // "Never mind" to the question or the files on the screen sets them aside, as with the talk key.
@@ -669,6 +696,7 @@ enum HandsFreeText {
         "stop", "cancel", "wait", "abort", "stop it", "stop that", "cancel it", "cancel that",
         "never mind", "nevermind", "forget it", "hold on", "hang on", "wait wait", "stop stop",
         "stop stop stop", "no stop", "please stop", "stop please", "wait a second", "wait a minute",
+        "stop reading", "stop talking", "stop speaking", "stop reading that", "stop reading please", "be quiet", "enough", "that s enough", "that's enough", "shut up",
     ]
 
     private static let offPhrases: Set<String> = [

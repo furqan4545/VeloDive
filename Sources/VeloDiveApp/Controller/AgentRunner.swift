@@ -30,6 +30,8 @@ extension VeloDiveAppController {
         lastSaid = nil
         lastAsked = nil
         lastAnswer = nil
+        lastAloud = nil
+        nextAloud = nil
         currentFiles = nil
         openQuestion = nil      // this request is the answer, or something new
         lastFailure = nil
@@ -116,15 +118,20 @@ extension VeloDiveAppController {
         case .needsConfirmation(let prompt, let reply):
             hud.passesClicksThrough = false
             askConfirmation(prompt, reply: reply)
+        case .aloud(let text):
+            nextAloud = text
         case .said(let text):
+            (lastAloud, nextAloud) = (nextAloud, nil)
             lastSaid = VeloDiveAppController.lines(text)
             step(VeloDiveAppController.lines(text))
         case .asked(let question):
+            (lastAloud, nextAloud) = (nextAloud, nil)
             lastAsked = VeloDiveAppController.lines(question)
             lastAnswer = nil
             lastSaid = lastAsked
             Log.info("a question for the user (\(question.count) letters)", "run")     // it may name a file
         case .answered(let text, let offer):
+            (lastAloud, nextAloud) = (nextAloud, nil)
             // Kept apart all the way: the answer is shown like any reply, the offer is the question under it.
             lastSaid = VeloDiveAppController.lines(text)
             // One question, on one line: a new line in it would be read as the end of a sentence.

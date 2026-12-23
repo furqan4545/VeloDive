@@ -819,6 +819,8 @@ public enum AgentEvent {
     /// The files the answer or question is about, best first, and how many more fit: shown as buttons
     /// under it. Comes right before its .said, .asked or .answered.
     case files([FoundFile], more: Int)
+    /// What the voice says in place of the next .said or .asked, whose text names files ("Found it. Should I open it?").
+    case aloud(String)
     case timing(String, Double)                  // label, milliseconds (for logs/bench)
     case finished(success: Bool, summary: String)
 }
@@ -914,12 +916,16 @@ public protocol AgentRunning: AnyObject {
     func pointAt(file path: String?)
     /// The card with the files is up (also while the person is talking or typing about it), or it went away.
     func filesOnShow(_ up: Bool)
+    /// The line to say out loud for a reply that is too long to listen to, or names files (SpokenReply.swift).
+    /// `done` once, on the main queue, within about 2.5 s.
+    func aloud(_ reply: String, to said: String, done: @escaping (String) -> Void)
 }
 
 public extension AgentRunning {
     func choose(file path: String) {}
     func pointAt(file path: String?) {}
     func filesOnShow(_ up: Bool) {}
+    func aloud(_ reply: String, to said: String, done: @escaping (String) -> Void) { done(SpokenReply.lead(reply)) }
     func cancelForNewWords() { cancel() }
     func prepare() {}
     var memoryStatus: String { return "" }
@@ -982,6 +988,13 @@ public protocol ContinuousListening: AnyObject {
     /// Stop delivering phrases (e.g. while push-to-talk records) without closing the mic.
     func pause()
     func resume()
+    /// Paused because VeloDive speaks: goes on listening through a microphone that leaves out what the Mac itself
+    /// plays, so the person can cut in. Ends with resume() (after the phrase going on then) or the next pause().
+    func hearOverVoice()
+}
+
+public extension ContinuousListening {
+    func hearOverVoice() {}
 }
 
 // MARK: - App wiring

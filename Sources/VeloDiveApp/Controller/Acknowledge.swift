@@ -53,7 +53,7 @@ extension VeloDiveAppController {
             sayWaitingAcknowledgement()
         case .said, .asked, .answered, .files, .needsConfirmation, .finished:
             ackWaiting = nil
-        case .started, .result, .timing:
+        case .started, .result, .timing, .aloud:
             break
         }
     }

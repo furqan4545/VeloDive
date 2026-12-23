@@ -5,6 +5,7 @@
 //   --mine <sound>    the person's voice, as Teach VeloDive My Voice learns it ("Only Listen to My Voice" on)
 //   --model <file>    the speech model
 //   --wake <word>     the wake word
+//   --speaking <text> VeloDive is reading this out when the recording begins (nothing is heard)
 
 #if DEBUG
 import AppKit
@@ -23,14 +24,27 @@ public enum HandsFreeCheck {
         func setModels(planner: LLMClient?, vision: LLMClient?) {}
     }
 
+    /// A voice that takes its time and makes no sound.
+    private final class Speaker: ReplySpeaking {
+        var available: Bool { return true }
+        private(set) var isSpeaking = false
+        var onSpeakingChanged: ((Bool) -> Void)?
+        func warmUp() {}
+        func speak(_ text: String, voice: String) { stop(); isSpeaking = true; onSpeakingChanged?(true) }
+        func speakNow(_ text: String, voice: String) -> Bool { return false }
+        func stop() { if isSpeaking { isSpeaking = false; onSpeakingChanged?(false) } }
+        func shutdown() { stop() }
+    }
+
     public static func run(deps real: AppDependencies, model: SpeechModelInfo, seconds: Double,
-                           mine: [Float]?, wake: String?) -> [String] {
+                           mine: [Float]?, wake: String?, speaking: String? = nil) -> [String] {
         var lines: [String] = []
         let suite = "com.velodive.mac.check-hands-free.\(getpid())"
         guard let defaults = UserDefaults(suiteName: suite) else { return ["no settings"] }
         defer { UserDefaults.standard.removePersistentDomain(forName: suite) }
         let settings = Settings(defaults: defaults)
-        settings.talkBack = false
+        settings.talkBack = speaking != nil
+        settings.talkBackAcknowledge = false
         settings.wakeWord = wake ?? ""
         if let m = mine {
             guard let print = real.voice?.voiceprint(m) else { return ["no voiceprint: \(real.voice?.problem ?? "too short")"] }
@@ -44,7 +58,8 @@ public enum HandsFreeCheck {
         permissions.allGranted()
         deps.agent = agent
         deps.permissions = permissions
-        deps.speaker = nil
+        let speaker = Speaker()
+        deps.speaker = speaking == nil ? nil : speaker
         deps.cloud = nil
 
         let c = VeloDiveAppController(deps: deps, settings: settings)
@@ -73,9 +88,20 @@ public enum HandsFreeCheck {
         settings.handsFree = true
         began = nowMillis()
         c.applyHandsFree()
+        if let s = speaking {
+            c.setUpTalkBack()
+            wait(2) { c.store.handsFreeListening }
+            c.phase = .finished
+            c.speakReply(s)
+        }
+        var reading = speaker.isSpeaking
         let end = began + seconds * 1000
         while nowMillis() < end {
             RunLoop.main.run(until: Date().addingTimeInterval(0.02))
+            if reading, !speaker.isSpeaking {
+                reading = false
+                lines.append("quiet \(at())")
+            }
             if showing, !c.handsFreeShowsListening {
                 showing = false
                 lines.append("gone \(at())")

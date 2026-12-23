@@ -96,7 +96,7 @@ enum FilesCommand {
             }
             CLI.out("\n> " + words)
             let t0 = nowMillis()
-            var said = "", asked = "", steps: [String] = [], files: [String] = [], more = 0, over = false
+            var said = "", asked = "", aloud = "", steps: [String] = [], files: [String] = [], more = 0, over = false
             // Nothing was about a file: the app would now look at the screen and think. Not here.
             CLI.after(args.value("--planner") == nil ? 12 : 90) { if !over { agent.cancel() } }
             agent.run(text: words, mode: .background, dryRun: false) { e in
@@ -106,13 +106,14 @@ enum FilesCommand {
                 case .step(let a, _): steps.append(Fmt.command(a))
                 case .files(let f, let m): shown = f; files = f.map(\.name); more = m
                 case .said(let s): said = s
+                case .aloud(let s): aloud = s
                 case .asked(let q): asked = q
                 case .answered(let t, let offer): said = t; asked = t + " " + offer
                 case .needsConfirmation(_, let reply): steps.append("ASKS FIRST"); reply(false)
                 case .finished(let ok, let summary):
                     guard !over else { return }
                     over = true
-                    all.append(["words": words, "ok": ok, "summary": summary, "said": said, "asked": asked, "steps": steps,
+                    all.append(["words": words, "ok": ok, "summary": summary, "said": said, "asked": asked, "aloud": aloud, "steps": steps,
                                 "files": files, "more": more, "millis": nowMillis() - t0])
                     CLI.after(0.05) { turn(i + 1) }
                 default: break

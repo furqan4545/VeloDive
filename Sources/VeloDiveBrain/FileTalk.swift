@@ -23,6 +23,9 @@ final class FileTalk {
         var offered = false
         /// The person said none of these: only the search is kept, for "it's from November".
         var refused = false
+        /// How many fit in all, and those not shown yet when the search by name wouldn't bring them.
+        var total = 0
+        var rest: [FoundFile] = []
         /// Every file shown for this search so far: "show more" leaves them out.
         var seen: Set<String> = []
         var at = nowMillis()
@@ -67,8 +70,9 @@ final class FileTalk {
 
     static let keepMillis: Double = 10 * 60_000
 
-    func show(_ files: [FoundFile], for request: FileRequest, offered: Bool = false, seen: Set<String> = []) {
-        shown = Shown(files: files, request: request, offered: offered, seen: seen.union(files.map(\.path)))
+    func show(_ files: [FoundFile], for request: FileRequest, offered: Bool = false, seen: Set<String> = [], total: Int = 0, rest: [FoundFile] = []) {
+        let all = seen.union(files.map(\.path))
+        shown = Shown(files: files, request: request, offered: offered, total: max(total, all.count), rest: rest, seen: all)
         offers = false
         lastWasOne = false
         asked = true
@@ -143,8 +147,10 @@ final class FileTalk {
         guard back != .no else { return nil }
         var l: [String] = [], notes: [String] = []
         if let s = onShow, !s.refused, asked, s.files.count > 1 {
-            l.append("Files VeloDive found and is showing them now (\"this one\", \"the second one\" mean these):")
-            l += s.files.prefix(8).enumerated().map { "\($0.offset + 1). \(FileBrain.line($0.element.path))" }
+            let some = s.files.prefix(8)
+            l.append("VeloDive found \(s.total) files, and the person has the list on the screen (\"this one\", \"the second one\" mean these). "
+                     + "Never write the list out: they can see it.\(some.count < s.total ? " The first \(some.count):" : "")")
+            l += some.enumerated().map { "\($0.offset + 1). \(FileBrain.line($0.element.path))" }
         }
         var reads = false
         if let c = lately {

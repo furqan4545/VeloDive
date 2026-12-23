@@ -224,6 +224,10 @@ final class Agent: AgentRunning {
 
     func quickPicksChanged() { QuickPicker.shared.refresh() }
 
+    func aloud(_ reply: String, to said: String, done: @escaping (String) -> Void) {
+        Aloud.line(reply, to: said, client: planner ?? vision, done: done)
+    }
+
     func choose(file path: String) {
         guard Thread.isMainThread else { DispatchQueue.main.async { self.choose(file: path) }; return }
         FileTalk.shared.choose(path)

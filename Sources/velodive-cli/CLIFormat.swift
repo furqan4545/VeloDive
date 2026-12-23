@@ -241,6 +241,7 @@ enum Fmt {
         case .needsConfirmation(let t, _): return ("confirm", t, ["text": t])
         case .said(let t): return ("said", t, ["text": t])
         case .asked(let t): return ("asked", t, ["text": t])
+        case .aloud(let t): return ("aloud", t, ["text": t])
         case .answered(let t, let offer): return ("answered", t + " " + offer, ["text": t, "offer": offer])
         case .files(let files, let more):
             let names = files.enumerated().map { "\($0.offset + 1). \($0.element.name) (\($0.element.place))" }

@@ -92,7 +92,12 @@ def main():
         other = said("other", "Welcome back to the channel everyone. Today we are looking at the five best cameras you can buy this year.", man=True)
         typing = read(option("--typing")) if option("--typing") else clicks(5, 0.16, 0.25)
 
+        stop = quiet(1) + said("stop", "Stop reading.")
+        reads = "I found twenty files. Here is what each of them is about, one after the other, as you asked."
+        own = quiet(0.5) + said("own", "Here is what each of them is about.")
+
         # name, sound, only the person's voice, wake word, when the window may show (None = never), asked for something
+        # and, when VeloDive is reading something out meanwhile: what, and whether that ends
         cases = [
             ("typing", typing[:5 * RATE], True, None, None, False),
             ("typing, any voice counts", typing[:5 * RATE], False, None, None, False),
@@ -108,20 +113,26 @@ def main():
             ("typing goes on while they ask", add([v * 0.5 for v in (typing * 3)[:int(6.5 * RATE)]], ask, 3), True, None, (3, 4.7), True),
             ("wake word set, not said", quiet(0.5) + ask, True, "VeloDive", None, False),
             ("wake word said", quiet(0.5) + named, True, "VeloDive", (0.5, 2.8), True),
+            ("VeloDive reads, the person asks", quiet(1) + ask, True, None, (1, 2.8), True, reads, True),
+            ("VeloDive reads, the person says stop", stop, True, None, None, False, reads, True),
+            ("VeloDive reads, somebody else talks", quiet(0.5) + other, True, None, None, False, reads, False),
+            ("VeloDive reads, typing goes on", typing[:5 * RATE], True, None, None, False, reads, False),
+            ("VeloDive reads and hears itself", own, False, None, None, False, reads, False),
         ]
 
         def run(case):
-            name, sound, only_mine, wake, shows, asks = case
+            name, sound, only_mine, wake, shows, asks, speaking, ends = (*case, None, False)[:8]
             path = os.path.join(tmp, re.sub(r"\W+", "-", name) + ".wav")
             write(path, sound)
             args = [APP, "--check-hands-free", path, "--model", model]
-            args += (["--mine", mine] if only_mine else []) + (["--wake", wake] if wake else [])
+            args += (["--mine", mine] if only_mine else []) + (["--wake", wake] if wake else []) + (["--speaking", speaking] if speaking else [])
             r = subprocess.run(args, capture_output=True, text=True, timeout=120, env=dict(os.environ, CFFIXED_USER_HOME=home))
-            lines = [l for l in r.stdout.splitlines() if l.split(" ")[0] in ("window", "gone", "asked", "problem", "no", "the")]
+            lines = [l for l in r.stdout.splitlines() if l.split(" ")[0] in ("window", "gone", "asked", "quiet", "problem", "no", "the")]
             windows = [float(l.split()[1]) for l in lines if l.startswith("window")]
             ok = r.returncode == 0 and not any(l.split(" ")[0] in ("problem", "no", "the") for l in lines)
             ok = ok and (len(windows) == 1 and shows[0] <= windows[0] <= shows[1] if shows else not windows)
             ok = ok and any(l.startswith("asked") for l in lines) == asks and not (shows and any(l.startswith("gone") for l in lines))
+            ok = ok and any(l.startswith("quiet") for l in lines) == ends
             return ok, name, "; ".join(lines) or "nothing shown, nothing asked" + (r.stderr[-300:] if r.returncode else "")
 
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
