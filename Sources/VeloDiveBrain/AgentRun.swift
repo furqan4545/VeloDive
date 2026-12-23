@@ -344,6 +344,22 @@ final class AgentRun {
     /// there is one (`type in the body: "…"`), else the words up to "and", "in the" or a comma.
     static func lastTypedText(_ lowRequest: String) -> String? { typedText(lowRequest)?.text }
 
+    /// Words right before a quote that say it is what to write, whatever stands in it.
+    private static let givesWords = #"(?:^|\s)(?:saying|says?|that|reads?|reading|texts?|words?|message|body)\s*:?\s*$|:\s*$|^\s*(?:the\s+|this\s+)?(?:path|address|url|link|command)?\s*$"#
+
+    /// Where the words begin that make the quote after them a name (`about the Supabase invoice "…"`, `in the note "…"`), or nil.
+    private static func quoteName(_ before: String) -> String.Index? {
+        let thing = "(?:file|folder|document|doc|note|app|page|site|window|tab|field|box|invoice|bill|receipt|contract|report|letter|spreadsheet|presentation|pdf)"
+        return before.range(of: #"(?:^|\s)(?:(?:about|regarding|re|for|from|to|in|into|inside|on|onto|of|under|called|named|titled|attached|attaching)(?:\s+(?:the|my|this|that))?(?:\s+"# + thing
+            + #")?|(?:about|regarding|re|of|with|using|attach|attached|attaching)(?:\s+[^\s:"“”]+){0,4}\s+"# + thing + #")\s*$"#, options: .regularExpression)?.lowerBound
+    }
+
+    /// The quoted words are a file: a path, or a name that ends the way files do.
+    private static func isFile(_ s: String) -> Bool {
+        let t = s.trimmingCharacters(in: .whitespaces)
+        return namesFile(t) && (t.hasPrefix("/") || t.hasPrefix("~") || (t.split(separator: " ").last.map { namesFile(String($0)) } ?? false))
+    }
+
     /// `quoted`: the request gives the text in quotes; without quotes it is a guess from the words.
     static func typedText(_ lowRequest: String) -> (text: String, quoted: Bool)? {
         let r = lowRequest
@@ -366,16 +382,21 @@ final class AgentRun {
             let inner = want.unicodeScalars[want.unicodeScalars.index(after: q)...].prefix { !quotes.contains($0) }
             // `a draft email about "/Users/…/Invoice 1207.pdf"`, `my name in "notes.txt"`: a name, not what to write.
             // Looked for in the email, a finished one was refused and written over (live 23 Dec 2026).
-            if let name = before.range(of: #"(?:^|\s)(?:about|regarding|re|for|from|to|in|into|inside|on|onto|of|under|called|named|titled|attached|attaching)(?:\s+(?:the|my|this|that))?(?:\s+(?:file|folder|document|note|app|page|site|window|tab|field|box|invoice|pdf))?\s*$"#, options: .regularExpression) {
+            let words = String(String.UnicodeScalarView(inner)), named = quoteName(before)
+            if named != nil || (isFile(words) && before.range(of: givesWords, options: .regularExpression) == nil) {
                 from = inner.endIndex < want.unicodeScalars.endIndex ? want.unicodeScalars.index(after: inner.endIndex) : inner.endIndex
-                // `type in the box "hello"`: nothing else there to write, so it is the text after all.
-                let place = before[name].range(of: #"^\s*(?:in|into|inside|on|onto)\s"#, options: .regularExpression) != nil
-                if place, name.lowerBound == before.startIndex, String(want.unicodeScalars[from...]).allSatisfy({ !$0.isLetter && !$0.isNumber }) {
-                    want = String(String.UnicodeScalarView(inner)).trimmingCharacters(in: CharacterSet(charactersIn: " '‘’"))
-                    return want.count > 60 ? (String(want.prefix(40)), true) : (want.count >= 2 ? (want, true) : nil)
+                let after = String(want.unicodeScalars[from...]), more = after.unicodeScalars.contains(where: { quotes.contains($0) })
+                // `type in the box "hello"`, `… and press enter`: nothing else there to write, so it is the text after all.
+                // (`in "Shopping" that we need milk` says what to write after the name.)
+                let place = named == before.startIndex && before.range(of: #"^\s*(?:in|into|inside|on|onto)\s"#, options: .regularExpression) != nil
+                let ends = after.range(of: #"^[\s,.;!]*(?:$|(?:and|then)\s)"#, options: .regularExpression) != nil
+                if !(place && ends && !more && !isFile(words)) {
+                    if more { continue }
+                    want = String(before[..<(named ?? before.endIndex)])
+                    // `into the To field "…"`: only the place is left.
+                    if want.range(of: #"^\s*(?:(?:in|into|inside|on|onto|the|my|a)(?:\s+|$))*$"#, options: .regularExpression) != nil { return nil }
+                    break
                 }
-                if !want.unicodeScalars[from...].contains(where: { quotes.contains($0) }) { want = String(before[..<name.lowerBound]); break }
-                continue
             }
             want = String(String.UnicodeScalarView(inner))
             want = want.trimmingCharacters(in: CharacterSet(charactersIn: " '‘’"))

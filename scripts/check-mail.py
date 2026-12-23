@@ -33,6 +33,8 @@ one=" ".join(x for x in body.split("\n") if x)
 for role,h in (("textfield","22"),("textfield","56"),("searchfield","120"),("combobox","120")): case(f"a {role} {h} high gets one line",["type",role,h,body],want=one)
 meant='Write a draft email to billing@example.com about "/Users/sam/Paperwork/2026/Supabase Invoice 1207.pdf" ($45.80 due January 6, 2027) saying I\'ll pay next month, without sending it'
 case("the file's path isn't the email's text",["done",meant,link,body],want="accepted")
+for how in ("about the Supabase invoice ","and attach ","with the file ","using ","about the invoice at "):
+    case(f"nor after “{how.strip()}”",["done",meant.replace('about "',how+'"'),link,body],want="accepted")
 def typed(t,want):
     global bad,n; n+=1
     o=subprocess.run([sys.argv[1],"typed",t],capture_output=True,text=True,timeout=20).stdout.split("-> checks for: ")[-1].strip()
@@ -41,5 +43,8 @@ typed(meant,"")
 for t,w in (('write my name in "notes.txt"',"my name"),('write "on my way" to "Sam"',"on my way"),('write to "Sam" that I am late',""),('type in the body: "See you at 5"',"see you at 5"),
             ('write an email about "Lunch" saying "See you at 5"',"see you at 5"),('type "/usr/bin" in the terminal',"/usr/bin"),('type "team@example.com" in the To field, then type in the body: "Hi all"',"hi all"),
             ('in the file "notes.txt" type "hello"',"hello"),('open Notes and write I am Ali',"i am ali"),('type hello world',"hello world"),('write an email to sam@example.com saying "hi there"',"hi there"),('write a poem called "Rain"',""),('type in the box "hello"',"hello"),('write in the note "buy milk"',"buy milk"),
+            ('type in the box "hello" and press enter',"hello"),('write in the note "buy milk" and save it',"buy milk"),('write in "Shopping list" that we need milk',""),
+            ('type into the To field "team@example.com"',""),('write an email with the file "report.pdf" saying "here it is"',"here it is"),('write an email to a@b.co about the contract "Acme 2026" saying I agree',""),
+            ('write an email to Sam saying "I read report.pdf"',"i read report.pdf"),('type the path "/usr/bin" in the terminal',"/usr/bin"),
             ('write an email with "I will be late"',"i will be late"),('write into "notes.txt" that I am late',"")): typed(t,w)
 print(f"{n} cases, {bad} bad"); sys.exit(bad>0)
