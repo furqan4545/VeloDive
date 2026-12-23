@@ -447,7 +447,8 @@ extension AgentRun {
             FileTalk.shared.show(files, for: r, seen: s.seen)
             ask("\(files.count) of them fit. Which one do you mean? You can say its number.", files, more: 0)
         case .more:
-            showMore(s, all: false)
+            // "Show me all of them" is every one of them, not the next few.
+            showMore(s, all: !Set(PlannerPrompt.words(config.text)).isDisjoint(with: ["all", "everything", "every"]))
         case .none:
             FileTalk.shared.refuse()
             ask("OK, none of those. Tell me another word from its name, what kind of file it is, or when you last had it open.", [], more: 0)
@@ -470,8 +471,8 @@ extension AgentRun {
                     // After "show more" the list has only the last ones: all of them means the first ones too.
                     let list = s.rest.isEmpty && f.fits ? found : s.files + unseen
                     FileTalk.shared.show(list, for: s.request, seen: s.seen, total: total)
-                    self.ask(unseen.isEmpty ? "I've already listed all \(list.count) files I found. Which one do you mean?"
-                             : "Here are all \(list.count) files I found. Which one do you mean?", list, more: max(0, total - list.count))
+                    self.ask(unseen.isEmpty && list.count >= total ? "I've already listed all \(list.count) files I found. Which one do you mean?"
+                             : "Here are \(list.count < total ? "\(list.count) of the \(total)" : "all \(list.count)") files I found. Which one do you mean?", list, more: max(0, total - list.count))
                     return
                 }
                 let new = Array(unseen.prefix(24))
