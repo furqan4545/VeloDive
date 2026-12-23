@@ -4,5 +4,6 @@
 module CTranscribe {
     header "ctranscribe_shim.h"
     header "csherpa_voice.h"
+    header "objc_try.h"
     export *
 }

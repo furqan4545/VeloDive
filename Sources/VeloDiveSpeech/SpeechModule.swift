@@ -20,9 +20,9 @@ public enum SpeechModule {
 
     #if DEBUG
     /// Tests: the same listener, with a recording (16 kHz mono) played at real speed and then silence in place of
-    /// the microphone, which is never opened.
-    public static func makeListener(playing samples: [Float]) -> ContinuousListening {
-        return HandsFreeListener(playing: samples)
+    /// the microphone, which is never opened. `own`: VeloDive's voice as it is played meanwhile.
+    public static func makeListener(playing samples: [Float], own: [Float]? = nil) -> ContinuousListening {
+        return HandsFreeListener(playing: samples, own: own)
     }
     #endif
 

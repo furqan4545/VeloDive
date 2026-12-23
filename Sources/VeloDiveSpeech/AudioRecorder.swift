@@ -19,6 +19,7 @@
 
 import AVFoundation
 import CoreAudio
+import CTranscribe
 import Foundation
 import VeloDiveShared
 
@@ -155,7 +156,11 @@ final class AudioRecorder: AudioCapturing {
                 return noErr
             }
             e.attach(node)
-            e.connect(input, to: node, format: format)
+            if let why = VDCatch({ e.connect(input, to: node, format: format) }) {
+                Log.error("mic: the microphone changed while it was being set up (\(why))", "speech")
+                e.detach(node)
+                return nil
+            }
             sink = node
         } else {
             input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
@@ -190,6 +195,12 @@ final class AudioRecorder: AudioCapturing {
         // recording; begin() must not reset the capture while audio is flowing.
         if let e = engine, e.isRunning, currentCapture?.id == id { return }
         guard let engine = buildEngineIfNeeded(), let capture = currentCapture else {
+            if retriedStartID != id, Self.hasDefaultInputDevice() {
+                // Often only for a moment: the microphone is changing its format.
+                retriedStartID = id
+                audioQueue.asyncAfter(deadline: .now() + 0.3) { self.startEngine(id: id, requestedAt: requestedAt) }
+                return
+            }
             failStart(id, "no usable input device")
             return
         }

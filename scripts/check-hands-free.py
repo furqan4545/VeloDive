@@ -96,6 +96,18 @@ def main():
         reads = "I found twenty files. Here is what each of them is about, one after the other, as you asked."
         own = quiet(0.5) + said("own", "Here is what each of them is about.")
 
+        # VeloDive's own voice as it comes back to the microphone: later, quieter, and off the walls
+        aloud = said("aloud", "Here is what the lease says. It is for twelve months from the first of March, at two thousand four "
+                     "hundred dollars a month. The rent is due on the first, and there is a late fee of twenty dollars a day. You must "
+                     "give sixty days notice before you leave, and ending it early costs two months of rent.")[:int(12.5 * RATE)]
+        def room(sound):
+            out = [0.0] * len(sound)
+            for delay, part in ((0.034, 0.22), (0.041, -0.1), (0.057, 0.07), (0.083, 0.04), (0.12, 0.02)):
+                late = int(delay * RATE)
+                for i in range(late, len(sound)):
+                    out[i] += part * sound[i - late]
+            return out
+
         # name, sound, only the person's voice, wake word, when the window may show (None = never), asked for something
         # and, when VeloDive is reading something out meanwhile: what, and whether that ends
         cases = [
@@ -118,14 +130,20 @@ def main():
             ("VeloDive reads, somebody else talks", quiet(0.5) + other, True, None, None, False, reads, False),
             ("VeloDive reads, typing goes on", typing[:5 * RATE], True, None, None, False, reads, False),
             ("VeloDive reads and hears itself", own, False, None, None, False, reads, False),
+            ("its voice fills the room", room(aloud), True, None, None, False, reads, False, aloud),
+            ("its voice fills the room, any voice counts", room(aloud), False, None, None, False, reads, False, aloud),
+            ("the person talks over its voice", add(room(aloud), ask, 10), True, None, (10, 12), True, reads, True, aloud),
+            ("the person says stop over its voice", add(room(aloud), stop, 9), True, None, None, False, reads, True, aloud),
         ]
 
         def run(case):
-            name, sound, only_mine, wake, shows, asks, speaking, ends = (*case, None, False)[:8]
+            name, sound, only_mine, wake, shows, asks, speaking, ends, voice = (*case, None, False, None)[:9] if len(case) != 8 else (*case, None)
             path = os.path.join(tmp, re.sub(r"\W+", "-", name) + ".wav")
             write(path, sound)
+            if voice:
+                write(path[:-4] + "-own.wav", voice)
             args = [APP, "--check-hands-free", path, "--model", model]
-            args += (["--mine", mine] if only_mine else []) + (["--wake", wake] if wake else []) + (["--speaking", speaking] if speaking else [])
+            args += (["--mine", mine] if only_mine else []) + (["--wake", wake] if wake else []) + (["--speaking", speaking] if speaking else []) + (["--own", path[:-4] + "-own.wav"] if voice else [])
             r = subprocess.run(args, capture_output=True, text=True, timeout=120, env=dict(os.environ, CFFIXED_USER_HOME=home))
             lines = [l for l in r.stdout.splitlines() if l.split(" ")[0] in ("window", "gone", "asked", "quiet", "problem", "no", "the")]
             windows = [float(l.split()[1]) for l in lines if l.startswith("window")]

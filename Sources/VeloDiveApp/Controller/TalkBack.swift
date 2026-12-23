@@ -3,7 +3,7 @@
 // is on (the default once the voice is installed in ~/models/Kokoro-82M-GGUF).
 //
 // The mic must not hear VeloDive, or its own voice would come back as a new request: while it speaks,
-// hands-free listens through a microphone that leaves out what the Mac plays (HandsFreeListener). The
+// hands-free takes its voice out of what the microphone hears (OwnVoice.swift). The
 // person's own words, the talk key, Esc twice, "stop" and a new request cut it off. Requests from velodive-cli are never spoken (tests run quietly).
 
 import AppKit
@@ -95,12 +95,8 @@ extension VeloDiveAppController {
             // Hands-free's own "Listening" goes first (the pause below would leave it on screen).
             if handsFreeShowsListening { endHandsFreeListeningUI() }
             pauseHandsFreeForTalk()
-            // The person can cut in: their words stop the voice (handsFreeLook). Not over "On it", which is a second long.
-            // (Which of the two it is, is only known once this call is over.)
-            DispatchQueue.main.async { [weak self] in
-                guard let self = self, self.isSpeaking, !self.acknowledging, !self.recording, self.store.handsFreeListening, !self.store.voiceTeaching else { return }
-                self.listener?.hearOverVoice()
-            }
+            // The person can cut in: their words stop the voice (handsFreeLook).
+            if !recording, store.handsFreeListening, !store.voiceTeaching { listener?.hearOverVoice() }
         } else {
             acknowledging = false
             // A reply that came while "On it" played: now, right after it.

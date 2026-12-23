@@ -237,7 +237,7 @@ if CommandLine.arguments.contains("--install-voice-pack") {
 #endif
 
 #if DEBUG
-// --check-hands-free <sound> --model <file> [--mine <sound>] [--wake <word>] [--speaking <text>]: when the listening window would show for a
+// --check-hands-free <sound> --model <file> [--mine <sound>] [--wake <word>] [--speaking <text> [--own <sound>]]: when the listening window would show for a
 // recording played in place of the microphone (Testing/HandsFreeCheck.swift). Prints one line for each thing that happens.
 if let i = CommandLine.arguments.firstIndex(of: "--check-hands-free") {
     func value(_ flag: String) -> String? {
@@ -250,7 +250,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--check-hands-free") {
         exit(2)
     }
     NSApplication.shared.setActivationPolicy(.prohibited)      // no Dock icon, never in front
-    let screen = ControlModule.makeScreenReader()
+    let screen = ControlModule.makeScreenReader(), own = sound(value("--own"))
     let deps = AppDependencies(
         permissions: ControlModule.makePermissions(), recorder: SpeechModule.makeRecorder(), speechScanner: SpeechModule.makeScanner(),
         makeSpeechEngine: { SpeechModule.makeEngine(for: $0) }, speechCatalog: [], downloader: SpeechModule.makeDownloader(),
@@ -258,7 +258,7 @@ if let i = CommandLine.arguments.firstIndex(of: "--check-hands-free") {
         puller: BrainModule.makePuller(),
         agent: BrainModule.makeAgent(screen: screen, executor: ControlModule.makeExecutor(), settings: Settings.shared),
         inputGuard: ControlModule.makeInputGuard(), screen: screen,
-        makeListener: { SpeechModule.makeListener(playing: played) }, voice: SpeechModule.voiceMatcher)
+        makeListener: { SpeechModule.makeListener(playing: played, own: own) }, voice: SpeechModule.voiceMatcher)
     let lines = HandsFreeCheck.run(deps: deps, model: model, seconds: Double(played.count) / 16_000 + 3,
                                    mine: sound(value("--mine")), wake: value("--wake"), speaking: value("--speaking"))
     print(lines.joined(separator: "\n"))

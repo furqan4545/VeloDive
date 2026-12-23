@@ -438,7 +438,9 @@ public final class KokoroSpeaker: NSObject, ReplySpeaking {
             audio.attach(player)
             audio.connect(player, to: audio.mainMixerNode, format: format)
             // How loud it is (the setup window's waveform): RMS of each block, as 0...1 over -50...-10 dB.
-            player.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buf, _ in
+            // And what it is, by the clock: hands-free takes it out of what the microphone hears (OwnVoice.swift).
+            player.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buf, time in
+                OwnVoice.shared.played(buf, at: time, delay: self?.audio.outputNode.presentationLatency ?? 0)
                 guard let d = buf.floatChannelData?[0], buf.frameLength > 0 else { return }
                 var sum: Float = 0
                 for i in 0..<Int(buf.frameLength) { sum += d[i] * d[i] }

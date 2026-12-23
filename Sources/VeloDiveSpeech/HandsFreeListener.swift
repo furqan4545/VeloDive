@@ -22,6 +22,7 @@
 
 import AVFoundation
 import CoreAudio
+import CTranscribe
 import Foundation
 import VeloDiveShared
 
@@ -67,29 +68,35 @@ final class HandsFreeListener: ContinuousListening {
     private var vadEpoch = -1
 
     // While VeloDive speaks (23 Dec 2026, the user: "when I interrupt with a new command, it should stop reading, and
-    // listen"): a second engine whose input leaves out everything the Mac plays (Apple's voice processing, as in
-    // FaceTime; measured here: VeloDive's voice comes in at -30 dBFS on the plain microphone and under -80 on this one).
-    // Only then, and `paused` stays on meanwhile: it takes over a second to start, turns other sound down a
-    // little, and the voice check knows the person from the plain microphone. It has a detector of its own: its
-    // quiet is far quieter than the room's.
-    private var voiceEngine: AVAudioEngine?          // audioQueue only
-    private let voiceVAD = VoiceActivityDetector()   // vadQueue only
-    private var voiceVADEpoch = -1                   // vadQueue only
+    // listen"): its own voice is taken out of the sound (OwnVoice.swift) and the rest goes to a detector of its own,
+    // which wants a clearer voice. `paused` stays on meanwhile.
     private var overVoice = false                    // guarded by `lock`
     private var resumeAfterPhrase = false            // guarded by `lock`
-    private var overVoiceAudioAt = 0.0               // guarded by `lock`
+    private var resumeAskedAt = 0                    // guarded by `lock` (OwnVoice's numbers)
+    private let voiceVAD: VoiceActivityDetector = {  // these: vadQueue only
+        var c = VADConfig()
+        c.minStartDB = -43
+        c.startMillis = 160
+        return VoiceActivityDetector(config: c)
+    }()
+    private var voiceVADEpoch = -1
+    private let echo = EchoFilter()
+    private var uncleaned: [Float] = []              // not cleaned yet: what was playing then isn't known so soon
+    private var uncleanedAt = 0
 
     #if DEBUG
     /// Tests (SpeechModule.makeListener(playing:)): this recording in place of the microphone.
     private var recording: [Float]?
     private var player: DispatchSourceTimer?
 
-    init(playing samples: [Float]) { recording = samples }
+    /// `own`: what VeloDive says meanwhile, from the first sample on (a copy of it, as the room changes it, is in `playing`).
+    init(playing samples: [Float], own: [Float]? = nil) { recording = samples; self.own = own }
+    private var own: [Float]?
 
     /// 20 ms every 20 ms, kept to the clock; silence once the recording is over.
     private func play(_ samples: [Float]) {
         lock.lock(); let e = epoch; lock.unlock()
-        let began = nowMillis()
+        let began = nowMillis(), clock = OwnVoice.now() - 320
         var sent = 0
         let t = DispatchSource.makeTimerSource(queue: audioQueue)
         t.schedule(deadline: .now(), repeating: .milliseconds(20))
@@ -101,7 +108,9 @@ final class HandsFreeListener: ContinuousListening {
                 sent += 320
                 self.lock.lock(); self.lastAudioAt = nowMillis(); self.lock.unlock()
                 self.lock.lock(); let now = self.epoch, over = self.overVoice; self.lock.unlock()
-                self.vadQueue.async { self.process(chunk, epoch: over ? now : e, over: over) }
+                let number = clock + sent
+                if let o = self.own { OwnVoice.shared.add((sent..<(sent + 320)).map { $0 < o.count ? o[$0] : 0 }, at: number) }
+                self.vadQueue.async { if over { self.hear(chunk, from: number, epoch: now) } else { self.process(chunk, epoch: e) } }
             }
         }
         t.resume()
@@ -204,7 +213,6 @@ final class HandsFreeListener: ContinuousListening {
             if self.recording != nil { return }
             #endif
             self.stopWatchdog()
-            self.stopVoiceEngine()
             self.teardownEngine()     // releases the input device (the mic indicator goes off)
             self.refreshCachedChecks()
         }
@@ -213,14 +221,12 @@ final class HandsFreeListener: ContinuousListening {
 
     func pause() {
         lock.lock()
-        let over = overVoice
-        guard running, !paused || over else { lock.unlock(); return }
+        guard running, !paused || overVoice else { lock.unlock(); return }
         paused = true
         overVoice = false
         resumeAfterPhrase = false
         epoch += 1
         lock.unlock()
-        if over { audioQueue.async { self.stopVoiceEngine() } }
         Log.debug("hands-free paused", "speech")
     }
 
@@ -230,12 +236,8 @@ final class HandsFreeListener: ContinuousListening {
         if overVoice {
             // The person may be in the middle of what they cut in with: that phrase first.
             resumeAfterPhrase = true
+            resumeAskedAt = OwnVoice.now()
             lock.unlock()
-            // (A phrase of an earlier reply doesn't count: the detector is only emptied by this one's first sound.)
-            vadQueue.async {
-                self.lock.lock(); let e = self.epoch; self.lock.unlock()
-                if self.voiceVADEpoch != e || !self.voiceVAD.inSpeech { self.endOverVoice() }
-            }
             return
         }
         paused = false
@@ -245,87 +247,57 @@ final class HandsFreeListener: ContinuousListening {
     }
 
     func hearOverVoice() {
-        if #available(macOS 10.15, *) {} else { return }
         lock.lock()
         guard running, paused, !overVoice else { lock.unlock(); return }
         overVoice = true
         resumeAfterPhrase = false
         epoch += 1
-        let e = epoch
         lock.unlock()
-        // "Opened it." is over before anybody cuts in.
-        audioQueue.asyncAfter(deadline: .now() + 0.6) {
-            #if DEBUG
-            if self.recording != nil { return }
-            #endif
-            self.startVoiceEngine(epoch: e)
+    }
+
+    /// vadQueue. The plain microphone while VeloDive speaks, without VeloDive. `number`: OwnVoice's, of the first sample.
+    private func hear(_ chunk: [Float], from number: Int, epoch e: Int) {
+        guard isLive(e) else { return }
+        if voiceVADEpoch != e {
+            voiceVAD.reset(keepFloor: false)
+            voiceVADEpoch = e
+            echo.begin()
+            uncleaned = []
+        }
+        if uncleaned.isEmpty || abs(number - uncleanedAt - uncleaned.count) > 160 { uncleaned = []; uncleanedAt = number }
+        uncleaned += chunk
+        let size = EchoFilter.block
+        while uncleaned.count >= size {
+            var played = OwnVoice.shared.playing(from: uncleanedAt, count: size)
+            // The player tells what it played up to 0.1 s later; after that long it isn't playing.
+            if played == nil, OwnVoice.now() - uncleanedAt > 16 * 300 { played = OwnVoice.shared.playingAsKnown(from: uncleanedAt, count: size) }
+            guard let p = played else { return }
+            let withheld = echo.withheld
+            let clean = echo.clean(Array(uncleaned.prefix(size)), p)
+            // Sound passes again (it knows the room now, or VeloDive is done), maybe in the middle of what the person
+            // says: never the end of a sentence alone.
+            if withheld, !echo.withheld { voiceVAD.reset(keepFloor: true, holdUntilQuietMillis: 600) }
+            uncleaned.removeFirst(size)
+            uncleanedAt += size
+            process(clean, epoch: e, over: true)
+        }
+        // After its events are on their way: they belong to this epoch, and the next one drops them.
+        if !voiceVAD.inSpeech {
+            let at = uncleanedAt
+            DispatchQueue.main.async { self.vadQueue.async { if !self.voiceVAD.inSpeech { self.endOverVoice(heardUpTo: at, epoch: e) } } }
         }
     }
 
-    /// Nothing more is coming on the second engine: back to the plain microphone, if that was asked for.
-    private func endOverVoice() {
+    /// VeloDive is done and so is what the person cut in with: back to normal, if that was asked for.
+    private func endOverVoice(heardUpTo at: Int, epoch e: Int) {
         lock.lock()
-        guard overVoice, resumeAfterPhrase else { lock.unlock(); return }
+        guard overVoice, resumeAfterPhrase, epoch == e, at >= resumeAskedAt else { lock.unlock(); return }
         overVoice = false
         resumeAfterPhrase = false
         paused = false
         epoch += 1
         lock.unlock()
-        audioQueue.async { self.stopVoiceEngine() }
-        Log.debug("hands-free resumed", "speech")
-    }
-
-    private func isOverVoice(_ e: Int) -> Bool {
-        lock.lock(); defer { lock.unlock() }
-        return running && overVoice && epoch == e
-    }
-
-    /// audioQueue. A problem here only means that the person can't cut in by voice this time.
-    private func startVoiceEngine(epoch e: Int) {
-        guard isOverVoice(e), voiceEngine == nil else { return }
-        let t0 = nowMillis()
-        let v = AVAudioEngine()
-        let input = v.inputNode
-        do { try input.setVoiceProcessingEnabled(true) } catch {
-            Log.info("hands-free: no listening while VeloDive speaks (\(error.localizedDescription))", "speech")
-            return
-        }
-        input.isVoiceProcessingAGCEnabled = false
-        if #available(macOS 14.0, *) {
-            input.voiceProcessingOtherAudioDuckingConfiguration = .init(enableAdvancedDucking: false, duckingLevel: .min)
-        }
-        let format = input.outputFormat(forBus: 0)
-        // Its first channel is the cleaned one; the others are the bare microphones.
-        guard format.sampleRate > 0, format.channelCount > 0,
-              let mono = AVAudioFormat(commonFormat: .pcmFormatFloat32, sampleRate: format.sampleRate, channels: 1, interleaved: false),
-              let capture = ListenCapture(inputFormat: mono) else { return }
-        input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-            guard let self = self, let from = buffer.floatChannelData?[0],
-                  let one = AVAudioPCMBuffer(pcmFormat: mono, frameCapacity: buffer.frameLength), let to = one.floatChannelData?[0] else { return }
-            one.frameLength = buffer.frameLength
-            memcpy(to, from, Int(buffer.frameLength) * MemoryLayout<Float>.size)
-            let chunk = AudioRecorder.convert(one, with: capture.converter)
-            guard !chunk.isEmpty, self.isOverVoice(e) else { return }
-            self.lock.lock(); self.overVoiceAudioAt = nowMillis(); self.lock.unlock()
-            self.vadQueue.async { self.process(chunk, epoch: e, over: true) }
-        }
-        v.prepare()
-        do { try v.start() } catch {
-            input.removeTap(onBus: 0)
-            Log.info("hands-free: no listening while VeloDive speaks (\(error.localizedDescription))", "speech")
-            return
-        }
-        voiceEngine = v
-        guard isOverVoice(e) else { stopVoiceEngine(); return }      // the reply was over first
-        Log.debug("hands-free: listening while VeloDive speaks, ready in \(Int(nowMillis() - t0)) ms", "speech")
-    }
-
-    /// audioQueue.
-    private func stopVoiceEngine() {
-        guard let v = voiceEngine else { return }
-        voiceEngine = nil
-        v.inputNode.removeTap(onBus: 0)
-        v.stop()
+        Log.debug("hands-free resumed\(echo.ready ? "" : "; still learning how VeloDive sounds in this room")", "speech")
     }
 
     // MARK: - Engine (audioQueue)
@@ -342,17 +314,21 @@ final class HandsFreeListener: ContinuousListening {
             return nil
         }
         if !useTapFallback {
-            let node = AVAudioSinkNode { [weak self] _, frameCount, bufferList -> OSStatus in
+            let node = AVAudioSinkNode { [weak self] time, frameCount, bufferList -> OSStatus in
                 guard let self = self, let buffer = capture.copyIn(bufferList, frames: frameCount) else { return noErr }
-                self.handle(buffer, capture: capture)
+                self.handle(buffer, capture: capture, hostTime: time.pointee.mFlags.contains(.hostTimeValid) ? time.pointee.mHostTime : mach_absolute_time())
                 return noErr
             }
             e.attach(node)
-            e.connect(input, to: node, format: format)
+            if let why = VDCatch({ e.connect(input, to: node, format: format) }) {
+                Log.error("hands-free: the microphone changed while it was being set up (\(why))", "speech")
+                e.detach(node)
+                return nil
+            }
             sink = node
         } else {
-            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, _ in
-                self?.handle(buffer, capture: capture)
+            input.installTap(onBus: 0, bufferSize: 1024, format: format) { [weak self] buffer, time in
+                self?.handle(buffer, capture: capture, hostTime: time.isHostTimeValid ? time.hostTime : mach_absolute_time())
             }
             tapInstalled = true
         }
@@ -378,6 +354,12 @@ final class HandsFreeListener: ContinuousListening {
         guard isCurrentSession(s) else { return }
         if let e = engine, e.isRunning { return }
         guard let e = buildEngineIfNeeded() else {
+            // Often only for a moment: the microphone is changing its format.
+            startFailures += 1
+            if startFailures <= 3, AudioRecorder.hasDefaultInputDevice() {
+                audioQueue.asyncAfter(deadline: .now() + 0.5) { self.startEngine(session: s) }
+                return
+            }
             failStart(session: s, "no usable input device")
             return
         }
@@ -468,13 +450,7 @@ final class HandsFreeListener: ContinuousListening {
             let now = nowMillis()
             let silentFor = now - self.lastAudioAt
             let heardSinceRestart = self.lastAudioAt > self.lastRestartAt
-            let stuck = self.overVoice && self.resumeAfterPhrase && now - self.overVoiceAudioAt > 1_500
             self.lock.unlock()
-            // The second microphone went away in the middle of a phrase: its end never comes.
-            if stuck {
-                Log.info("hands-free: the microphone used while VeloDive speaks went quiet; back to the usual one", "speech")
-                self.endOverVoice()
-            }
             if heardSinceRestart { self.silentRestarts = 0 }
             guard silentFor > 3_000 else { return }
             if self.silentRestarts >= HandsFreeListener.maxSilentRestarts {
@@ -558,14 +534,19 @@ final class HandsFreeListener: ContinuousListening {
         }
     }
 
-    private func handle(_ buffer: AVAudioPCMBuffer, capture: ListenCapture) {
+    private func handle(_ buffer: AVAudioPCMBuffer, capture: ListenCapture, hostTime: UInt64) {
         // Convert even while paused: the resampler keeps its state continuous.
         let converted = AudioRecorder.convert(buffer, with: capture.converter)
         lock.lock()
         lastAudioAt = nowMillis()
-        let live = running && !paused
+        let live = running && !paused, over = running && overVoice
         let e = epoch
         lock.unlock()
+        if over, !converted.isEmpty {
+            let number = OwnVoice.number(hostTime: hostTime)
+            vadQueue.async { self.hear(converted, from: number, epoch: e) }
+            return
+        }
         guard live, !converted.isEmpty else { return }
         vadQueue.async { self.process(converted, epoch: e) }
     }
@@ -622,7 +603,5 @@ final class HandsFreeListener: ContinuousListening {
                 Log.debug("hands-free: ignored a \(speechMs) ms sound (\(voicedMs) ms voiced)", "speech")
             }
         }
-        // After its events are on their way: they belong to this epoch, and the next one drops them.
-        if over, !vad.inSpeech { DispatchQueue.main.async { self.vadQueue.async { if !vad.inSpeech { self.endOverVoice() } } } }
     }
 }
