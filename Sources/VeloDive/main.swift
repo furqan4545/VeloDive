@@ -235,6 +235,37 @@ if CommandLine.arguments.contains("--install-voice-pack") {
 }
 #endif
 
+#if DEBUG
+// --check-hands-free <sound> --model <file> [--mine <sound>] [--wake <word>]: when the listening window would show for a
+// recording played in place of the microphone (Testing/HandsFreeCheck.swift). Prints one line for each thing that happens.
+if let i = CommandLine.arguments.firstIndex(of: "--check-hands-free") {
+    func value(_ flag: String) -> String? {
+        guard let k = CommandLine.arguments.firstIndex(of: flag), k + 1 < CommandLine.arguments.count else { return nil }
+        return CommandLine.arguments[k + 1]
+    }
+    func sound(_ path: String?) -> [Float]? { path.flatMap { try? SpeechModule.loadAudio(contentsOf: URL(fileURLWithPath: $0)) } }
+    guard let played = sound(value("--check-hands-free")), let model = value("--model").flatMap({ SpeechModule.describeModel(atPath: $0) }) else {
+        print("needs a sound file and --model <file>")
+        exit(2)
+    }
+    NSApplication.shared.setActivationPolicy(.prohibited)      // no Dock icon, never in front
+    let screen = ControlModule.makeScreenReader()
+    let deps = AppDependencies(
+        permissions: ControlModule.makePermissions(), recorder: SpeechModule.makeRecorder(), speechScanner: SpeechModule.makeScanner(),
+        makeSpeechEngine: { SpeechModule.makeEngine(for: $0) }, speechCatalog: [], downloader: SpeechModule.makeDownloader(),
+        appleSpeechModel: { nil }, llmScanner: BrainModule.makeLLMScanner(), makeLLMClient: { BrainModule.makeClient(for: $0) },
+        puller: BrainModule.makePuller(),
+        agent: BrainModule.makeAgent(screen: screen, executor: ControlModule.makeExecutor(), settings: Settings.shared),
+        inputGuard: ControlModule.makeInputGuard(), screen: screen,
+        makeListener: { SpeechModule.makeListener(playing: played) }, voice: SpeechModule.voiceMatcher)
+    let lines = HandsFreeCheck.run(deps: deps, model: model, seconds: Double(played.count) / 16_000 + 3,
+                                   mine: sound(value("--mine")), wake: value("--wake"))
+    print(lines.joined(separator: "\n"))
+    SpeechModule.prepareForExit()
+    exit(0)
+}
+#endif
+
 // --ask-screen-recording: a short-lived copy that only asks for Screen Recording. macOS shows its
 // prompt once per running process, so after a closed or refused prompt the app starts this fresh
 // process to ask again (Permissions.askScreenRecordingInFreshProcess); macOS counts the request as

@@ -970,8 +970,11 @@ public protocol ContinuousListening: AnyObject {
     var isPaused: Bool { get }
     /// Mic level 0...1 about 20 times a second. Main queue.
     var onLevel: ((Float) -> Void)? { get set }
-    /// Someone started talking (for the HUD). Main queue.
+    /// A sound like speech started: talking, but also typing or a TV (onSoFar tells which). Main queue.
     var onSpeechStart: (() -> Void)? { get set }
+    /// The phrase going on right now, up to this moment (its last 2.5 s at most): first after about
+    /// 0.7 s, then every 0.4 s. Main queue. Added 23 Dec 2026.
+    var onSoFar: (([Float]) -> Void)? { get set }
     /// One finished phrase as 16 kHz mono Float32. Main queue.
     var onUtterance: (([Float]) -> Void)? { get set }
     func start() throws

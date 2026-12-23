@@ -1,6 +1,9 @@
 // Hands-free listening: the mic stays open (ContinuousListening from VeloDiveSpeech) and every
 // finished phrase becomes a request, with no key to hold.
 //
+//   sound  → nothing shows yet: typing, taps and a TV start a phrase too
+//          → while it goes on, a look every 0.4 s: the person's voice, with words in it? Only then
+//            "Listening" shows (handsFreeLook), so what is thrown away below is never seen
 //   phrase → transcribed on the same engine, one at a time (push to talk goes first)
 //          → wake word, when one is set: required, then stripped ("VeloDive" alone = listen for
 //            the next phrase without it)
@@ -112,6 +115,7 @@ extension VeloDiveAppController {
             self?.deps.agent.prepare()
             self?.handsFreeSpeechStarted()
         }
+        l.onSoFar = { [weak self] samples in self?.handsFreeLook(samples) }
         l.onUtterance = { [weak self] samples in self?.handsFreeUtterance(samples) }
         do {
             try l.start()
@@ -251,6 +255,7 @@ extension VeloDiveAppController {
         guard let l = listener, l.isRunning else { return }
         l.pause()
         handsFreeQueue.removeAll()
+        handsFreePhrase += 1
         handsFreeShowsListening = false
         handsFreeQuietTimer?.invalidate(); handsFreeQuietTimer = nil
     }
@@ -265,6 +270,7 @@ extension VeloDiveAppController {
     /// Drops queued phrases and makes a transcription still running come back to nothing.
     func resetHandsFreeWork() {
         handsFreeGeneration += 1
+        handsFreePhrase += 1
         handsFreeQueue.removeAll()
         handsFreeBusy = false
         handsFreeWatchdog?.invalidate(); handsFreeWatchdog = nil
@@ -281,15 +287,74 @@ extension VeloDiveAppController {
         return !recording && (phase == .idle || phase == .finished || handsFreeShowsListening)
     }
 
+    /// Any sound starts a phrase: typing, a tap on the desk, a TV. Nothing shows for it (23 Dec 2026, the
+    /// user: "only show the window when I'm actually speaking"); handsFreeLook decides that.
     private func handsFreeSpeechStarted() {
         handsFreeSpeechAt = nowMillis()
-        guard store.handsFreeListening, !recording else { return }
-        let armed = nowMillis() < handsFreeWakeArmedUntil
-        // With a wake word, talk around the Mac shows nothing until the word is heard.
-        guard settings.wakeWord.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || armed else { return }
+        handsFreePhrase += 1
+    }
+
+    /// The phrase so far, while it goes on: "Listening" shows once it is the person's voice (with Only Listen
+    /// to My Voice on) and real words were understood in it, about a second after they start. Everything
+    /// that is going to be thrown away stays out of sight. Whether the phrase is acted on is decided when it
+    /// ends (handsFreeUtterance), as ever.
+    private func handsFreeLook(_ soFar: [Float]) {
+        let phrase = handsFreePhrase
         // A run's steps or its question stay on screen; what's said is handled when it ends.
-        guard canShowHandsFreeHUD else { return }
-        showHandsFreeListening(hint: armed ? "Say what you want" : "Hands-free · VeloDive acts when you pause")
+        let wanted: () -> Bool = { [weak self] in
+            guard let self = self else { return false }
+            return self.store.handsFreeListening && !self.recording && phrase == self.handsFreePhrase
+                && !self.handsFreeShowsListening && self.canShowHandsFreeHUD
+                // Finished phrases and push to talk go first at the voice model.
+                && !self.handsFreeBusy && self.handsFreeQueue.isEmpty && self.activeTranscription == nil
+        }
+        // One look at a time (an engine that was switched off under one never answers).
+        let t0 = nowMillis()
+        guard wanted(), t0 - handsFreeLookAt > 3_000, SpeechGate.check(soFar) == .speech else { return }
+        handsFreeLookAt = t0
+        voiceAllows(soFar, soFar: true) { [weak self] mine in
+            guard let self = self else { return }
+            guard mine, wanted(), let engine = self.engine else {
+                if self.handsFreeLookAt == t0 { self.handsFreeLookAt = 0 }
+                return
+            }
+            engine.transcribe(samples: soFar) { [weak self] result in
+                guard let self = self else { return }
+                if self.handsFreeLookAt == t0 { self.handsFreeLookAt = 0 }
+                guard wanted(), case .success(let raw) = result, self.wordsForVeloDive(raw) else { return }
+                Log.info(String(format: "hands-free: your words, %.1f s in; the window shows (looked for %d ms)",
+                                SpeechGate.seconds(soFar), Int(nowMillis() - t0)), "handsfree")
+                self.showHandsFreeListening(hint: nowMillis() < self.handsFreeWakeArmedUntil
+                                            ? "Say what you want" : "Hands-free · VeloDive acts when you pause")
+            }
+        }
+    }
+
+    /// Whether the words understood so far would be taken as a request if the phrase ended here: the same rules
+    /// as handleHandsFreeTranscript, but one word isn't enough yet (a sentence goes on, a noise doesn't).
+    private func wordsForVeloDive(_ raw: String) -> Bool {
+        var text = SpeechGate.cleanTranscript(raw)
+        let wake = settings.wakeWord.trimmingCharacters(in: .whitespacesAndNewlines)
+        if let rest = HandsFreeText.strippingWakeWord(wake.isEmpty ? "VeloDive" : wake, from: text) {
+            if SpeechGate.normalize(rest).isEmpty { return !text.isEmpty }   // the name: "Say what you want" comes next
+            text = rest
+        } else if !wake.isEmpty, nowMillis() >= handsFreeWakeArmedUntil, !questionIsFresh || handsFreeBypassUsed {
+            return false   // with a wake word, talk around the Mac shows nothing until the word is heard
+        }
+        return SpeechGate.normalize(text).split(separator: " ").count >= 2 && whyIgnored(text) == nil
+    }
+
+    /// Words that are no request: nothing, fillers, speech-model hallucinations, one stray word, a yes/no to no
+    /// question, "stop" with nothing to stop. nil = they are one.
+    private func whyIgnored(_ request: String) -> String? {
+        let words = SpeechGate.normalize(request).split(separator: " ").count
+        if request.isEmpty || HandsFreeText.isFillerOnly(request) { return "nothing to do" }
+        if words == 1 && !HandsFreeText.isOneWordCommand(request) && !questionIsFresh { return "one word" }
+        if HandsFreeText.isStop(request) { return "nothing to stop" }
+        if pendingConfirmation == nil && !questionIsFresh && HandsFreeText.isBareAnswer(request) {
+            return "a yes or no with no question"
+        }
+        return nil
     }
 
     private func showHandsFreeListening(hint: String) {
@@ -351,6 +416,7 @@ extension VeloDiveAppController {
 
     private func handsFreeUtterance(_ samples: [Float]) {
         handsFreeUtteranceAt = nowMillis()
+        handsFreePhrase += 1
         guard store.handsFreeListening, !recording else { return }
         handsFreeQuietTimer?.invalidate(); handsFreeQuietTimer = nil
         guard SpeechGate.check(samples) == .speech else {
@@ -543,8 +609,7 @@ extension VeloDiveAppController {
             }
         }
 
-        // 4. Not a request: nothing, fillers, speech-model hallucinations, one stray word, a
-        //    yes/no to no question, "stop" with nothing to stop.
+        // 4. Not a request (whyIgnored).
         let request = SpeechGate.cleanTranscript(text)
         // "Never mind" to the question or the files on the screen sets them aside, as with the talk key.
         if !running, questionIsOpen, SpeechGate.isStopUtterance(request) {
@@ -552,18 +617,7 @@ extension VeloDiveAppController {
             stopEverything(reason: "Stopped")
             return
         }
-        let words = SpeechGate.normalize(request).split(separator: " ").count
-        var ignore: String?
-        if request.isEmpty || HandsFreeText.isFillerOnly(request) {
-            ignore = "nothing to do"
-        } else if words == 1 && !HandsFreeText.isOneWordCommand(request) && !questionIsFresh {
-            ignore = "one word"
-        } else if HandsFreeText.isStop(request) {
-            ignore = "nothing to stop"
-        } else if pendingConfirmation == nil && !questionIsFresh && HandsFreeText.isBareAnswer(request) {
-            ignore = "a yes or no with no question"
-        }
-        if let why = ignore {
+        if let why = whyIgnored(request) {
             Log.debug("hands-free: ignored (\(why))", "handsfree")
             endHandsFreeListeningUI()
             return
@@ -572,7 +626,7 @@ extension VeloDiveAppController {
         // 5. Run it. While a run is going, the brain decides whether these words continue,
         //    correct or replace it (Agent.run keeps it as the cut-off request).
         if running { Log.info("hands-free: more words while a request runs; the brain decides whether they continue, correct or replace it", "handsfree") }
-        Log.info("hands-free: heard \(words) words", "handsfree")
+        Log.info("hands-free: heard \(SpeechGate.normalize(request).split(separator: " ").count) words", "handsfree")
         handsFreeQuietTimer?.invalidate(); handsFreeQuietTimer = nil
         handsFreeShowsListening = false
         store.lastHeard = request

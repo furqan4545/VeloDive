@@ -195,8 +195,16 @@ public final class VeloDiveAppController: NSObject {
     var handsFreeGeneration = 0
     var handsFreeWatchdog: Timer?
     var handsFreeRetryScheduled = false
-    /// The HUD shows hands-free "Listening" (speech started; no phrase handled yet).
+    /// The HUD shows hands-free "Listening" (the person's own words were understood; no phrase handled yet).
     var handsFreeShowsListening = false
+    /// Counts phrases (a new one starts, or this one ends), so a look at an old one never opens the window.
+    var handsFreePhrase = 0
+    /// When the look at the phrase going on began (0 = none running).
+    var handsFreeLookAt: Double = 0
+    #if DEBUG
+    /// HandsFreeCheck: told every state the window would show, in place of showing it.
+    var hudTrace: ((HUDState) -> Void)?
+    #endif
     var handsFreeQuietTimer: Timer?
     var handsFreeLastLoud: Double = 0
     var handsFreeListeningSince: Double = 0

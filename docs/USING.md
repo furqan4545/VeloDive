@@ -24,7 +24,7 @@ Settings › General › Listening Window). Questions that need your answer alwa
 
 | What you see | What it means |
 |---|---|
-| **Listening**, with a moving waveform | VeloDive hears you. Let go of the key to send. |
+| **Listening**, with a moving waveform | VeloDive hears you. Let go of the key to send. In hands-free mode it shows about a second after you start talking, once VeloDive has understood words (and knows it's you, with **Only Listen to My Voice** on). Typing and other sounds don't show it. |
 | **Transcribing** | Your voice is being turned into text. |
 | A step (point at the window for **Stop**) | VeloDive is working. The text says what it's doing now. In hands-free mode it works in the background, so you can keep typing and using the mouse. |
 | A question, with **Confirm** and **Cancel** | A risky step waits for you. It cancels itself after 15 s. |

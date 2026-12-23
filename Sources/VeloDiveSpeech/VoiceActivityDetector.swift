@@ -15,6 +15,9 @@
 //     last 2 s and delivered, and listening continues with the rest;
 //   - a phrase keeps at most 300 ms of the silence after its last voiced frame (shorter
 //     input = faster transcription);
+//   - while a phrase goes on, its newest 2.5 s are handed over (.soFar): first after 700 ms, then
+//     every 400 ms, and only when there was new sound. So the app can tell whose voice it is, and
+//     whether there are words, before the phrase is over (and soon when typing came before them);
 //   - after reset(holdUntilQuietMillis:) no phrase starts until there has been that much quiet
 //     (below the start threshold): speech already going when listening (re)starts, like the
 //     end of a sentence said past a push-to-talk release, is not taken as a new phrase.
@@ -46,6 +49,10 @@ struct VADConfig {
     var floorMinDB = -85.0
     var floorMaxDB = -30.0
     var levelMillis = 50
+    var firstLookMillis = 700         // speech this long: the phrase so far is handed over
+    var lookMillis = 400              // and again this much later
+    var lookNewVoicedMillis = 200     // new voiced frames a look needs
+    var lookKeepMillis = 2_500        // at most this much of the phrase (its newest part)
 
     func samples(_ millis: Int) -> Int { return millis * sampleRate / 1000 }
 }
@@ -56,6 +63,8 @@ enum VADEvent {
     /// Speech confirmed (120 ms above the threshold). `sample` = first sample of the speech
     /// (absolute index in the stream, before pre-roll).
     case speechStart(sample: Int)
+    /// The phrase that is going on, up to now (its last 2.5 s at most, pre-roll included).
+    case soFar(samples: [Float])
     /// A finished phrase (pre-roll included). Indices are absolute stream positions.
     case utterance(samples: [Float], startSample: Int, endSample: Int, reason: VADEndReason)
     /// Speech that started but was too short to be a phrase.
@@ -109,6 +118,8 @@ final class VoiceActivityDetector {
     private var speechStart = 0                  // detected start (no pre-roll)
     private var lastVoicedEnd = 0                // absolute sample after the last voiced frame
     private var voicedFrames = 0
+    private var nextLook = 0                     // absolute sample at which .soFar is next due
+    private var voicedAtLook = 0                 // voicedFrames at the last one
     private var phraseFrameDB: [Double] = []     // per frame of the phrase since speechStart frame grid
 
     init(config: VADConfig = VADConfig()) {
@@ -189,6 +200,11 @@ final class VoiceActivityDetector {
                 finishPhrase(reason: .silence, emit: emit)
             } else if phrase.count >= config.samples(config.maxPhraseMillis) {
                 cutAtMaxLength(emit: emit)
+            } else if position >= nextLook,
+                      (voicedFrames - voicedAtLook) * config.frameMillis >= config.lookNewVoicedMillis {
+                nextLook = position + config.samples(config.lookMillis)
+                voicedAtLook = voicedFrames
+                emit(.soFar(samples: Array(phrase.suffix(config.samples(config.lookKeepMillis)))))
             }
             return
         }
@@ -231,6 +247,8 @@ final class VoiceActivityDetector {
         phraseFrameDB.removeAll(keepingCapacity: true)
         voicedFrames = candidateAbove
         lastVoicedEnd = position
+        nextLook = speechStart + config.samples(config.firstLookMillis)
+        voicedAtLook = 0
         inSpeech = true
         candidateStart = -1; candidateAbove = 0; candidateGap = 0
         recent.removeAll(keepingCapacity: true)
@@ -289,6 +307,8 @@ final class VoiceActivityDetector {
         phraseFrameDB = restDB
         voicedFrames = restDB.filter { $0 > voicedThresholdDB }.count
         if lastVoicedEnd < phraseStart { lastVoicedEnd = phraseStart }
+        nextLook = phraseStart + config.samples(config.firstLookMillis)
+        voicedAtLook = 0
         emit(.speechStart(sample: speechStart))
     }
 

@@ -28,6 +28,7 @@ import VeloDiveShared
 final class HandsFreeListener: ContinuousListening {
     var onLevel: ((Float) -> Void)?
     var onSpeechStart: (() -> Void)?
+    var onSoFar: (([Float]) -> Void)?
     var onUtterance: (([Float]) -> Void)?
 
     private let audioQueue = DispatchQueue(label: "com.velodive.speech.handsfree.mic", qos: .userInteractive)
@@ -65,6 +66,35 @@ final class HandsFreeListener: ContinuousListening {
     private let vad = VoiceActivityDetector()
     private var vadEpoch = -1
 
+    #if DEBUG
+    /// Tests (SpeechModule.makeListener(playing:)): this recording in place of the microphone.
+    private var recording: [Float]?
+    private var player: DispatchSourceTimer?
+
+    init(playing samples: [Float]) { recording = samples }
+
+    /// 20 ms every 20 ms, kept to the clock; silence once the recording is over.
+    private func play(_ samples: [Float]) {
+        lock.lock(); let e = epoch; lock.unlock()
+        let began = nowMillis()
+        var sent = 0
+        let t = DispatchSource.makeTimerSource(queue: audioQueue)
+        t.schedule(deadline: .now(), repeating: .milliseconds(20))
+        t.setEventHandler { [weak self] in
+            guard let self = self else { return }
+            let due = Int((nowMillis() - began) * 16)
+            while sent + 320 <= due {
+                let chunk = (sent..<(sent + 320)).map { $0 < samples.count ? samples[$0] : 0 }
+                sent += 320
+                self.lock.lock(); self.lastAudioAt = nowMillis(); self.lock.unlock()
+                self.vadQueue.async { self.process(chunk, epoch: e) }
+            }
+        }
+        t.resume()
+        player = t
+    }
+    #endif
+
     init() {
         // The first permission query and CoreAudio call are slow (~20 / ~45 ms): pay them in
         // the background so start() on the main thread stays quick.
@@ -92,6 +122,11 @@ final class HandsFreeListener: ContinuousListening {
     /// Returns at once; the engine starts on the audio queue. Throws only for problems already
     /// known (microphone access denied, no input device). Starting while running is a no-op.
     func start() throws {
+        #if DEBUG
+        if recording != nil {
+            lock.lock(); authCache = .authorized; inputDeviceCache = true; lock.unlock()
+        }
+        #endif
         var auth = cachedAuth()
         if auth == .denied || auth == .restricted {
             auth = AVCaptureDevice.authorizationStatus(for: .audio)
@@ -127,6 +162,9 @@ final class HandsFreeListener: ContinuousListening {
             guard self.isCurrentSession(s) else { return }   // stop() came first
             self.startFailures = 0
             self.silentRestarts = 0
+            #if DEBUG
+            if let r = self.recording { self.play(r); return }
+            #endif
             self.startEngine(session: s)
             if self.isCurrentSession(s) { self.startWatchdog(session: s) }
         }
@@ -145,6 +183,10 @@ final class HandsFreeListener: ContinuousListening {
         lock.unlock()
         if let a = ended { ProcessInfo.processInfo.endActivity(a) }
         audioQueue.async {
+            #if DEBUG
+            self.player?.cancel()
+            if self.recording != nil { return }
+            #endif
             self.stopWatchdog()
             self.teardownEngine()     // releases the input device (the mic indicator goes off)
             self.refreshCachedChecks()
@@ -437,6 +479,11 @@ final class HandsFreeListener: ContinuousListening {
                 DispatchQueue.main.async { [weak self] in
                     guard let self = self, self.isLive(e) else { return }
                     self.onSpeechStart?()
+                }
+            case .soFar(let samples):
+                DispatchQueue.main.async { [weak self] in
+                    guard let self = self, self.isLive(e) else { return }
+                    self.onSoFar?(samples)
                 }
             case .utterance(let samples, _, _, let reason):
                 let seconds = Double(samples.count) / AudioAnalysis.sampleRate

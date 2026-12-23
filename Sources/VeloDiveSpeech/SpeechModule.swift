@@ -18,6 +18,14 @@ public enum SpeechModule {
         return HandsFreeListener()
     }
 
+    #if DEBUG
+    /// Tests: the same listener, with a recording (16 kHz mono) played at real speed and then silence in place of
+    /// the microphone, which is never opened.
+    public static func makeListener(playing samples: [Float]) -> ContinuousListening {
+        return HandsFreeListener(playing: samples)
+    }
+    #endif
+
     /// Finds speech models on this Mac. scan() is synchronous (< 1 s): call it off main.
     public static func makeScanner() -> SpeechModelScanning {
         return SpeechModelScanner()

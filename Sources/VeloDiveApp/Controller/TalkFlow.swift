@@ -573,6 +573,9 @@ extension VeloDiveAppController {
     /// Shows a HUD state, honouring Settings › "Show what VeloDive is doing". Confirmations and
     /// problems always show: they need the user.
     func showHUD(_ s: HUDState, hideAfter: TimeInterval? = nil) {
+        #if DEBUG
+        if let trace = hudTrace { trace(s); return }
+        #endif
         // "This" and "it" mean a file while its card is up. Listening, transcribing and the steps are on the way to
         // the person's words about it, or work on them, so it still counts then; what a request ends with decides.
         if s.isFinal, phase == .finished || phase == .idle { deps.agent.filesOnShow(s.isOpen) }
