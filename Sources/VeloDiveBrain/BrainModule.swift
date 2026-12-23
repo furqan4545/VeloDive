@@ -229,6 +229,20 @@ public enum BrainModule {
     public static func continuesAnswer(_ line: String) -> Bool { AgentRun.continuesAnswer(line) }
     /// The text a request's last "type …" / "write …" asks for (what the done check looks for).
     public static func lastTypedText(_ request: String) -> String? { AgentRun.lastTypedText(request.lowercased()) }
+    /// For the checks: what "yes, …" to VeloDive's own offer means, or nil when it has to be understood first.
+    public static func agreed(_ said: String, offer: String, about file: String?) -> String? { AgentRun.agreed(said, offer: offer, about: file) }
+    /// For the checks: why "done" is refused after an email was opened filled in and `box` is what its text box holds.
+    public static func emailRefused(_ request: String, link: String, box: String) -> String? {
+        AgentRun.factsContradict(request, ["Focused: text field “Message Body”, \(box.count) characters: “\(box.prefix(80))”"], shown: ["Message Body", box], typed: EmailLink.read(link)?.body)
+    }
+    /// For the checks: what goes into a text field of this height when the model types `text` into it.
+    public static func fitted(_ text: String, role: String, height: CGFloat) -> String {
+        let box = UIElement(index: 1, role: role, title: "Message Body", value: nil, frame: CGRect(x: 0, y: 0, width: 800, height: height), enabled: true, focused: true, isSecure: false, context: nil, pid: 0, ax: nil)
+        let s = ScreenSnapshot(timestamp: 0, appName: "Browser", bundleID: nil, pid: 0, windowTitle: "", windowFrame: box.frame, elements: [box], truncated: false,
+                               axAvailable: true, screenFrame: box.frame, readMillis: 0, otherApps: [])
+        if case .typeInto(_, let t) = AgentRun.fitted(.typeInto(1, text), s) { return t }
+        return text
+    }
 
     public static func parseLine(_ line: String) -> Action? {
         return CommandParser.parseAction(line)

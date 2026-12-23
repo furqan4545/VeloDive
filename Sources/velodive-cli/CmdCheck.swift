@@ -107,6 +107,17 @@ enum CheckCommand {
         exit(0)
     }
 
+    /// velodive-cli mail yes "<offer>" "<answer>" | mail done "<request>" "<link>" "<what the box holds>" | mail type <role> <height> "<text>"
+    static func mail(_ a: [String]) {
+        switch (a.first, a.count) {
+        case ("yes", 3): print(BrainModule.agreed(a[2], offer: a[1], about: "Supabase Invoice 1207.pdf") ?? "has to be understood")
+        case ("done", 4): print(BrainModule.emailRefused(a[1], link: a[2], box: a[3]) ?? "accepted")
+        case ("type", 4): print(BrainModule.fitted(a[3], role: a[1], height: CGFloat(Double(a[2]) ?? 0)))
+        default: CLI.usageError("mail needs yes, done or type, and what to check")
+        }
+        exit(0)
+    }
+
     static func shell(_ raw: [String]) {
         // --asked "<request>" --said "<closing words>": the lines as one job, and how its end is judged.
         let args = Args(raw, flags: ["--run"], values: ["--asked", "--said"])

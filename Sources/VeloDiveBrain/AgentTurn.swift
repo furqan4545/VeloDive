@@ -1019,8 +1019,15 @@ extension AgentRun {
         case .type: box = s.elements.first { $0.focused }
         default: return false
         }
-        return !["textfield", "searchfield", "combobox", "field", "search"].contains(box?.role.lowercased() ?? "") && box?.isSecure != true
+        guard let b = box else { return true }
+        if b.isSecure { return false }
+        // Gmail's message box comes as a "textfield" too: only "Hello," of the text went in, over the finished
+        // email (live 23 Dec 2026). A box several lines high takes lines, whatever it is called.
+        if ["textfield", "field"].contains(b.role.lowercased()) { return b.frame.height >= severalLines }
+        return !["searchfield", "combobox", "search"].contains(b.role.lowercased())
     }
+    /// The height (points) from which a text field is no longer a one-line one: the tallest of those are about 56.
+    static let severalLines: CGFloat = 80
 
     /// The line breaks a box can't take become spaces; a terminal gets the first line alone.
     static func fitted(_ a: Action, _ s: ScreenSnapshot) -> Action {
@@ -1740,6 +1747,9 @@ extension AgentRun {
                 }
                 switch action {
                 case .type(let s), .typeInto(_, let s): t.typed = true; self.lastRunTyped = s
+                // The text of an email opened filled in counts as typed: it was looked for in the person's own
+                // words, a finished email was refused, and the model wrote over it (live 23 Dec 2026).
+                case .open(let s): if let mail = EmailLink.read(s), !mail.body.isEmpty { self.lastRunTyped = mail.body }
                 default: break
                 }
                 t.noteFocus(after: action)

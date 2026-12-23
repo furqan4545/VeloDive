@@ -358,16 +358,29 @@ final class AgentRun {
         guard let start = starts.max() else { return nil }
         var want = String(r[start...])
         let quotes = CharacterSet(charactersIn: "\"“”")
-        if let q = want.unicodeScalars.firstIndex(where: { quotes.contains($0) }) {
+        var from = want.unicodeScalars.startIndex
+        while let q = want.unicodeScalars[from...].firstIndex(where: { quotes.contains($0) }) {
             // The quoted text, when the quote opens before any other sentence ("type in the body: "…"").
             let before = String(want.unicodeScalars[..<q])
-            if !before.contains(". ") {      // "sam@example.com … saying "…"": a full stop, not a dot in an address
-                let inner = want.unicodeScalars[want.unicodeScalars.index(after: q)...]
-                want = String(String.UnicodeScalarView(inner.prefix { !quotes.contains($0) }))
-                want = want.trimmingCharacters(in: CharacterSet(charactersIn: " '‘’"))
-                // A long text: its start is enough (the focused fact shows only its first ~80 characters).
-                return want.count > 60 ? (String(want.prefix(40)), true) : (want.count >= 2 ? (want, true) : nil)
+            if before.contains(". ") { break }       // "sam@example.com … saying "…"": a full stop, not a dot in an address
+            let inner = want.unicodeScalars[want.unicodeScalars.index(after: q)...].prefix { !quotes.contains($0) }
+            // `a draft email about "/Users/…/Invoice 1207.pdf"`, `my name in "notes.txt"`: a name, not what to write.
+            // Looked for in the email, a finished one was refused and written over (live 23 Dec 2026).
+            if let name = before.range(of: #"(?:^|\s)(?:about|regarding|re|for|from|to|in|into|inside|on|onto|of|under|called|named|titled|attached|attaching)(?:\s+(?:the|my|this|that))?(?:\s+(?:file|folder|document|note|app|page|site|window|tab|field|box|invoice|pdf))?\s*$"#, options: .regularExpression) {
+                from = inner.endIndex < want.unicodeScalars.endIndex ? want.unicodeScalars.index(after: inner.endIndex) : inner.endIndex
+                // `type in the box "hello"`: nothing else there to write, so it is the text after all.
+                let place = before[name].range(of: #"^\s*(?:in|into|inside|on|onto)\s"#, options: .regularExpression) != nil
+                if place, name.lowerBound == before.startIndex, String(want.unicodeScalars[from...]).allSatisfy({ !$0.isLetter && !$0.isNumber }) {
+                    want = String(String.UnicodeScalarView(inner)).trimmingCharacters(in: CharacterSet(charactersIn: " '‘’"))
+                    return want.count > 60 ? (String(want.prefix(40)), true) : (want.count >= 2 ? (want, true) : nil)
+                }
+                if !want.unicodeScalars[from...].contains(where: { quotes.contains($0) }) { want = String(before[..<name.lowerBound]); break }
+                continue
             }
+            want = String(String.UnicodeScalarView(inner))
+            want = want.trimmingCharacters(in: CharacterSet(charactersIn: " '‘’"))
+            // A long text: its start is enough (the focused fact shows only its first ~80 characters).
+            return want.count > 60 ? (String(want.prefix(40)), true) : (want.count >= 2 ? (want, true) : nil)
         }
         for stop in [", then", " then ", ", and ", " and then", " and ", " into ", " in the ", " in a ", " in my ",
                      " on the ", " in safari", " in textedit", " in notes", ",", "."] {
@@ -376,7 +389,9 @@ final class AgentRun {
         want = want.trimmingCharacters(in: CharacterSet(charactersIn: " \"'“”‘’"))
         // "write an email to Sam …": what to write, not the words themselves. Looked for on the page, a
         // finished email was refused and the model went on to press Send (live 22 Dec 2026).
-        if ["a ", "an ", "some ", "something"].contains(where: { want.hasPrefix($0) }) { return nil }
+        // The same for "write to them that I'll pay next month" and "write back that …".
+        if ["a ", "an ", "some ", "something", "to them", "to him", "to her", "them ", "him ", "her ", "back "].contains(where: { want.hasPrefix($0) })
+            || want.range(of: #"^to\s.*\s(?:that|saying|about)\s"#, options: .regularExpression) != nil { return nil }
         return want.count >= 2 && want.count <= 80 ? (want, false) : nil
     }
 
@@ -600,15 +615,26 @@ final class AgentRun {
     /// both halves are clear, so nothing has to be understood first (it took a third of the whole time).
     static func agreed(_ said: String, to memory: ConversationMemory, about file: String?) -> String? {
         guard memory.askedJustNow, let e = memory.file.entries.last, e.file == .words else { return nil }
-        let q = PlannerPrompt.oneLine(question(in: e.asked ?? ""))
+        return agreed(said, offer: question(in: e.asked ?? ""), about: file)
+    }
+
+    static func agreed(_ said: String, offer asked: String, about file: String?) -> String? {
+        let q = PlannerPrompt.oneLine(asked)
         guard let lead = q.range(of: #"^(?:would you like me to|do you want me to|should i|shall i|want me to) "#, options: [.regularExpression, .caseInsensitive]),
               let yes = said.range(of: #"^\W*(?:(?:yes|yeah|yep|sure|ok|okay|please|and|then)\b\W*)+"#, options: [.regularExpression, .caseInsensitive]) else { return nil }
-        let rest = said[yes.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines), w = PlannerPrompt.words(rest).map { $0.lowercased() }
+        var rest = said[yes.upperBound...].trimmingCharacters(in: .whitespacesAndNewlines)
+        // "…, but don't send it yet": a yes all the same, with the Send left to the person.
+        var hold = ""
+        if let r = rest.range(of: #"(?:[,;.]|\s+(?:but|and))\s+(?:(?:but|and|just)\s+)*(?:please\s+)?(?:just\s+)?(?:don['’]?t|do not|never)\s+send\s+(?:it|that|this|the\s+(?:email|mail|message))(?:\s+(?:just|yet|now|for|out|off|please))*\s*[.!]*$"#, options: [.regularExpression, .caseInsensitive]) {
+            rest = String(rest[..<r.lowerBound])
+            hold = ". Leave it open and don't send it."
+        }
+        let w = PlannerPrompt.words(rest).map { $0.lowercased() }
         guard w.count > 3, ["write", "tell", "say", "email", "mail", "send", "reply", "answer", "let", "ask", "thank"].contains(w[0]), w[1] != "me",
               !rest.contains("?"), !w.contains(where: { ["not", "don't", "dont", "instead", "first", "but"].contains($0) }) else { return nil }
         let offer = q[lead.upperBound...].dropLast()
         let name = file.map { " (\(($0 as NSString).deletingPathExtension); say in it which one it is)" } ?? ""
-        return offer.prefix(1).uppercased() + offer.dropFirst() + name + ": " + rest
+        return offer.prefix(1).uppercased() + offer.dropFirst() + name + ": " + rest + hold
     }
 
     private func understandFirst(_ client: LLMClient, said given: String? = nil) {
