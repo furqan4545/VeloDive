@@ -77,6 +77,7 @@ final class HandsFreeListener: ContinuousListening {
     private var voiceVADEpoch = -1                   // vadQueue only
     private var overVoice = false                    // guarded by `lock`
     private var resumeAfterPhrase = false            // guarded by `lock`
+    private var overVoiceAudioAt = 0.0               // guarded by `lock`
 
     #if DEBUG
     /// Tests (SpeechModule.makeListener(playing:)): this recording in place of the microphone.
@@ -230,7 +231,11 @@ final class HandsFreeListener: ContinuousListening {
             // The person may be in the middle of what they cut in with: that phrase first.
             resumeAfterPhrase = true
             lock.unlock()
-            vadQueue.async { if !self.voiceVAD.inSpeech { self.endOverVoice() } }
+            // (A phrase of an earlier reply doesn't count: the detector is only emptied by this one's first sound.)
+            vadQueue.async {
+                self.lock.lock(); let e = self.epoch; self.lock.unlock()
+                if self.voiceVADEpoch != e || !self.voiceVAD.inSpeech { self.endOverVoice() }
+            }
             return
         }
         paused = false
@@ -301,6 +306,7 @@ final class HandsFreeListener: ContinuousListening {
             memcpy(to, from, Int(buffer.frameLength) * MemoryLayout<Float>.size)
             let chunk = AudioRecorder.convert(one, with: capture.converter)
             guard !chunk.isEmpty, self.isOverVoice(e) else { return }
+            self.lock.lock(); self.overVoiceAudioAt = nowMillis(); self.lock.unlock()
             self.vadQueue.async { self.process(chunk, epoch: e, over: true) }
         }
         v.prepare()
@@ -462,7 +468,13 @@ final class HandsFreeListener: ContinuousListening {
             let now = nowMillis()
             let silentFor = now - self.lastAudioAt
             let heardSinceRestart = self.lastAudioAt > self.lastRestartAt
+            let stuck = self.overVoice && self.resumeAfterPhrase && now - self.overVoiceAudioAt > 1_500
             self.lock.unlock()
+            // The second microphone went away in the middle of a phrase: its end never comes.
+            if stuck {
+                Log.info("hands-free: the microphone used while VeloDive speaks went quiet; back to the usual one", "speech")
+                self.endOverVoice()
+            }
             if heardSinceRestart { self.silentRestarts = 0 }
             guard silentFor > 3_000 else { return }
             if self.silentRestarts >= HandsFreeListener.maxSilentRestarts {
